@@ -287,7 +287,7 @@ Not tested in any spike: SonarQube, a real model, Docker, the `drain` option, `a
 
 ## 4. Repository layout and modules
 
-TypeScript, ESM, Node 22.18 or later, strict mode. Runtime dependencies are kept to `@future-agi/omega-core` (exact version `1.4.2`, pinned) and `zod` for config validation. Everything that touches the outside world sits behind an interface (a "port") so tests can swap in a fake.
+TypeScript, ESM, Node 22.18 or later, strict mode. Runtime dependencies are kept to `@future-agi/omega-core` (exact version `1.4.2`, pinned) and `zod` for config and agent-output validation. Everything that touches the outside world sits behind an interface (a "port") so tests can swap in a fake.
 
 ```
 src/
@@ -297,6 +297,7 @@ src/
   log/            events.ts, render.ts, redact.ts             section 10
   night/          driver.ts, caps.ts, orphans.ts              sections 6.5, 9
   workflows/      bug.ts, triage.ts, report.ts, runner.ts     sections 5.2, 6.2
+  agents/         specs.ts (the three AgentSpecs), schemas.ts (zod output schemas), provider.ts (metering + memo wrapper)   section 5.7
   roles/          triage.ts, reproducer.ts, fixer.ts, skeptic.ts, reporter.ts
   proof/          rules.ts, tamper.ts, vitest-json.ts          section 7
   ports/          github.ts, sonar.ts, tirion.ts, git.ts, testbox.ts, clock.ts
@@ -350,16 +351,18 @@ export interface TriagedBug {
 export type BugState =
   | "queued" | "reproducing" | "reproduced" | "not_reproduced"
   | "fixing" | "checking" | "rejected" | "accepted"
-  | "published" | "publish_skipped_cap" | "gave_up" | "skipped_cap" | "errored";
+  | "published" | "publish_skipped_cap" | "disputed" | "gave_up" | "skipped_cap" | "errored";
 
 export const TERMINAL_STATES: readonly BugState[] =
-  ["not_reproduced", "published", "publish_skipped_cap", "gave_up", "skipped_cap", "errored"];
+  ["not_reproduced", "published", "publish_skipped_cap", "disputed", "gave_up", "skipped_cap", "errored"];
 
 export interface BugLedgerEntry {
   readonly key: BugKey;
   readonly state: BugState;
   readonly attempts: number;                // fix attempts started
+  readonly vetoes: number;                  // Skeptic reviewer vetoes on attempts whose rules passed
   readonly reason?: string;                 // last rejection, give-up or error reason, written by our code
+  readonly reviewerNote?: Untrusted;        // last veto reason from the reviewer agent (derived from issue text)
   readonly pr?: { readonly number: number; readonly url: string; readonly branch: string; readonly headSha: string };
   readonly questionPath?: string;           // runs/<night>/questions/<key>.md
   readonly updatedAt: string;
@@ -376,7 +379,10 @@ export interface Ledger {
   readonly deadlineAt: string;              // absolute, fixed when the night starts
   readonly backlog: readonly TriagedBug[];  // empty until triage finishes
   readonly bugs: Readonly<Record<BugKey, BugLedgerEntry>>;
-  readonly counters: { readonly tirionCalls: number; readonly prsOpened: number; readonly spendUsd: number };
+  readonly counters: {
+    readonly tirionCalls: number; readonly agentCalls: number; readonly prsOpened: number;
+    readonly spendUsd: { readonly agents: number; readonly tirion: number; readonly tirionUnmeasuredCalls: number };
+  };
   readonly processes: readonly { readonly pid: number; readonly startedAt: string; readonly endedAt?: string; readonly endReason?: string }[];
 }
 ```
