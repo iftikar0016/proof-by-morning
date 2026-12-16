@@ -950,7 +950,7 @@ Checked by `src/night/caps.ts`, a pure function of the ledger, the config and th
 | `night.maxMinutesPerBug` | before each Tirion call within a bug | The step returns `capped: true`; the bug goes to `gave_up` with reason `bug time cap`. |
 | `tirion.maxCallsPerNight` | before each Tirion call (the counter is incremented and saved **before** the call, so a crash cannot under-count) | Step returns `capped: true`; remaining bugs → `skipped_cap`. |
 | `tirion.maxCallsPerBug` | same | Step returns `capped: true`; bug → `gave_up`. |
-| `agents.maxCallsPerNight` | in the provider wrapper, before each model call (5.7) | That agent step falls back (triage: deterministic ranking; reviewer: no review, logged; reporter: template). |
+| `agents.maxCallsPerNight` | in the provider wrapper, before each model call (5.7) | The wrapper returns the `capped` unusable marker: triage falls back to the deterministic ranking, the reporter to the template, and a bug waiting for review ends `unreviewed` (never published). |
 | `spend.maxUsdPerNight` | before each Tirion or agent call, against `spendUsd.agents + spendUsd.tirion` | Same as the night call caps. Agent spend is counted from usage × `agents.pricing`. Tirion spend is counted from its result if it reports cost [unverified]; each Tirion call is also capped inside Tirion by `TIRION_SESSION_COST_CAP_USD` = min(`tirion.maxUsdPerCall`, what the night has left) (3.11), so even unmeasured Tirion spend is bounded by calls × that cap, and the report says which calls were unmeasured. |
 | `night.maxDraftPrs` | in `publish` | Bug → `publish_skipped_cap`; its proven patches stay in `.pbm` and are listed in the report. |
 

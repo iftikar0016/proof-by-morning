@@ -18,7 +18,7 @@ Run a coding CLI through Omega's `SubagentSupervisor` the way the spike proved w
 ## Tests (integration, with fake-tirion from task 04)
 
 - `tirionArgs` snapshot: contains `--prompt -`, `--in-process`, `--session-id` with the night, bug, role, attempt and try, and never the prompt text.
-- Exit 0 → `ok`; exit 143 → `timed_out`; exit 1 → `failed`; exit 75 twice then 0 → `ok` after 3 tries; exit 75 three times → `retryable` after `retryOnExit75 + 1` tries.
+- Exit 0 → `ok`; exit 143 → `timed_out`; exit 1 → `failed`; exit 75 twice then 0 → `ok` after 3 tries with the waits of SPEC 5.6 (injected sleep), each try with a new `--session-id`, none counted against the call caps; exit 75 for longer than `outage.budgetMinutes` → `retryable` (the step turns that into `TransientOutageError`, SPEC 9.3); a deadline sooner than the budget cuts the waits short.
 - A hang with a short timeout → `timed_out`, and fake-tirion's pid is dead afterwards.
 - `tirionEnv` drops `GITHUB_TOKEN`, `SONAR_TOKEN` and `ANTHROPIC_API_KEY` and keeps only the allowlist; set a fake `GITHUB_TOKEN` in the test process and assert fake-tirion did not see it (fake-tirion should record its env keys in the calls file for this).
 - Profile `env.HOME` overrides `HOME` in the child (SPEC 3.9 (d)); keep this as a regression test for Omega upgrades.
