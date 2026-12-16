@@ -42,36 +42,42 @@ Marks used throughout:
 pbm run ──▶ Night driver (one Node process, lock: .pbm/lock)
              │  ledger.json (night state, atomic writes)          events.jsonl (append-only run log)
              │
-             ├─ Phase 1  Triage workflow (Omega)   GitHub issues + SonarQube issues → ranked, de-duplicated backlog
+             ├─ Phase 1  Triage workflow (Omega)
+             │      collect_github ─▶ collect_sonar ─▶ candidates ─▶ [Triage agent] ─▶ finalize
+             │      (deterministic dedupe/rank)          (model: duplicates, severity)   (schema check; fallback = deterministic)
              │
              ├─ Phase 2  for each bug in rank order, while caps allow:
              │             Bug workflow (Omega AgentWorkflowRunner, checkpoint after every superstep)
              │
-             │      in ─▶ reproduce ─(reproduced)─▶ fix ─▶ skeptic ─(accepted)─▶ publish ─▶ out
-             │                │                      ▲         │
-             │                │                      └─(loop: not accepted, at most N passes)
-             │                └─(fallback)─▶ question ─▶ out   └─(fallback after N)─▶ giveup ─▶ out
+             │   in ─▶ reproduce ─(reproduced)─▶ fix ─▶ skeptic ─(rules pass)─▶ [Skeptic reviewer agent] ─▶ verdict
+             │             │                      ▲         └──(rules fail)───────────────────────────────▶ verdict
+             │             │                      └──────────── loop: not accepted, at most N passes ────────┘
+             │             │                      verdict ─(accepted)─▶ publish ─▶ out
+             │             │                      verdict ─(disputed)─▶ dispute ─▶ out
+             │             └─(fallback)─▶ question ─▶ out     verdict ─(fallback after N)─▶ giveup ─▶ out
              │
-             │           reproduce, fix: Tirion headless via Omega SubagentSupervisor, wrapped by pbm-guard
-             │           skeptic: deterministic proof rules; tests run in a sandbox (Docker, no network)
-             │           publish: git push + GitHub draft PR, idempotent, at most 5 a night
+             │      reproduce, fix: Tirion headless, an Omega-supervised subagent (SubagentSupervisor + pbm-guard)
+             │      skeptic: deterministic proof rules; tests run in a sandbox (Docker, no network)
+             │      Skeptic reviewer: Omega agent, can only veto
+             │      publish: git push + GitHub draft PR, idempotent, at most 5 a night
              │
-             └─ Phase 3  Report workflow (Omega)   morning-report.md, question drafts, final events
+             └─ Phase 3  Report workflow (Omega)
+                    facts ─▶ [Reporter agent] ─▶ render     (summary paragraph + question drafts; code renders every number, state, link)
 
-pbm city (separate process, later) ──▶ tails events.jsonl, draws the night city
+pbm city (separate process) ──▶ tails events.jsonl, draws the night city
 ```
 
-**Roles.** Each of the five roles in the README is one module with one Omega node (or, for Triage and Reporter, one small workflow). The node label is the role name, so traces and the run log read by role.
+**Roles.** Each of the five roles in the README is a module with its own Omega nodes. Node labels are role names, so traces and the run log read by role. Three roles use a model through an Omega `agentStep`; two drive Tirion as a supervised subagent; the gate itself stays deterministic.
 
 | Role | Omega node(s) | Who does the work | Can change code? |
 |---|---|---|---|
-| Triage | `triage` workflow: `collect_github`, `collect_sonar`, `dedupe_rank` | deterministic code (optional LLM agent later, section 14) | no |
-| Reproducer | `reproduce` | Tirion (`--mode build`) in a fresh worktree | test files only (enforced, 7.2) |
-| Fixer | `fix` | Tirion with Vortex in a fresh worktree | source files only (enforced, 7.2) |
-| Skeptic | `skeptic` | deterministic code; runs tests in the sandbox | no |
-| Reporter | `publish`, `question`, `giveup` nodes + `report` workflow | deterministic code | no; pushes a branch it built from proven patches |
+| Triage | `pbm-triage` workflow: `collect_github`, `collect_sonar`, `candidates` (tools), `triage_agent` (**agent**), `finalize` (tool) | deterministic dedupe and rank, then the **Triage agent** judges duplicates and likely severity; invalid or missing agent output falls back to the deterministic result | no |
+| Reproducer | `reproduce` | Tirion (`--mode build`), an Omega-supervised subagent, in a fresh worktree | test files only (enforced, 7.2) |
+| Fixer | `fix` | Tirion with Vortex, an Omega-supervised subagent, in a fresh worktree | source files only (enforced, 7.2) |
+| Skeptic | `skeptic` (tool: proof rules P0 to P5), `review` (**agent**), `verdict` (tool) | deterministic rules decide; the **Skeptic reviewer agent** runs only after they pass and can only veto | no |
+| Reporter | `publish`, `question`, `dispute`, `giveup` (tools) + `pbm-report` workflow: `facts` (tool), `reporter_agent` (**agent**), `render` (tool) | deterministic publishing; the **Reporter agent** writes the report's summary paragraph and the question drafts from structured facts | no; pushes a branch it built from proven patches |
 
-The Skeptic is code, not a model, on purpose: issue text is untrusted, and nothing in it can talk the gate into accepting.
+**The gate stays code.** Acceptance needs every deterministic rule (section 7) to pass. The reviewer agent sees untrusted issue text, so it is only allowed to say no: whatever an issue makes it write, it cannot turn a failing proof into a pass. Section 5.7 has the agent contracts.
 
 **One workflow run per bug** (decision, section 3.3). The night driver is ordinary code that loops over the backlog; it is not itself an Omega workflow.
 
