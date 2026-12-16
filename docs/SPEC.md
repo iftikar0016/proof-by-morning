@@ -398,7 +398,7 @@ any non-terminal ─▶ errored       (infrastructure failure twice, 9.3)
 queued ─▶ skipped_cap             (a night cap was hit before the bug started)
 ```
 
-`BugState` in the ledger is written by the driver from step results (5.3); it is what the run log, the report and the city show. The Omega graph decides control flow; the ledger records where each bug is.
+`BugState` in the ledger is written by the tools during a bug and by the driver when the bug's workflow ends (5.3); it is what the run log, the report and the city show. The Omega graph decides control flow; the ledger records where each bug is.
 
 ### 5.2 The Omega graph (`src/workflows/bug.ts`)
 

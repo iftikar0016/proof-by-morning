@@ -14,7 +14,7 @@ You point it at a small TypeScript repository before bed. By morning:
 4. **Skeptic** accepts a fix only when the new test failed before the fix and passes after it, the rest of the suite still passes, and SonarQube is clean. Otherwise it sends the bug back with the reason, a capped number of times.
 5. **Reporter** opens draft pull requests (at most five a night, never merged) and writes a morning report. For a bug it could not reproduce, it drafts a question for the person who reported it, and does not post it.
 
-The agents run on [Omega](https://github.com/future-agi/omega). Progress is saved after every step, so if the process is killed it resumes where it stopped without redoing finished work.
+The agents will run on [Omega](https://github.com/future-agi/omega). Progress is saved after every step, so if the process is killed it resumes where it stopped without redoing finished work.
 
 ## Documents
 
@@ -23,9 +23,9 @@ The agents run on [Omega](https://github.com/future-agi/omega). Progress is save
 
 ## How it is built
 
-- **Tirion** (Sonar's coding agent) is the main coding tool and writes the product code from the tasks in `docs/tasks/`. At runtime, the agents also call Tirion to write tests and fixes.
-- **SonarQube Cloud** checks every change, both while the project is built and at runtime through Vortex.
-- **Omega** (Future AGI) runs the agents and saves their progress.
+- **Tirion** (Sonar's coding agent) is the main coding tool: it will write the product code from the tasks in `docs/tasks/`. At runtime, the agents will also call Tirion to write tests and fixes.
+- **SonarQube Cloud** will check every change, both while the project is built and at runtime through Vortex.
+- **Omega** (Future AGI) will run the agents and save their progress.
 
 ### Other AI tools used
 
