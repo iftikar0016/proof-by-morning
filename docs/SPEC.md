@@ -458,29 +458,35 @@ export interface ClockPort { now(): Date }
 ```
 queued ─▶ reproducing ─┬─▶ reproduced ─▶ fixing ─▶ checking ─┬─▶ accepted ─┬─▶ published
                        │                    ▲                 │             └─▶ publish_skipped_cap   (PR cap reached)
-                       │                    └──── rejected ◀──┤
-                       │                    (attempt < max)   └─▶ gave_up     (attempt = max, or a cap hit mid-bug)
-                       └─▶ not_reproduced   (question drafted)
+                       │                    └──── rejected ◀──┤             (rules failed, or reviewer vetoed, attempt < max)
+                       │                                      ├─▶ disputed    (rules passed, but the reviewer vetoed maxVetoes times)
+                       │                                      └─▶ gave_up     (attempt = max, or a cap hit mid-bug)
+                       └─▶ not_reproduced   (question drafted in phase 3)
 any non-terminal ─▶ errored       (infrastructure failure twice, 9.3)
 queued ─▶ skipped_cap             (a night cap was hit before the bug started)
 ```
 
 `BugState` in the ledger is written by the tools during a bug and by the driver when the bug's workflow ends (5.3); it is what the run log, the report and the city show. The Omega graph decides control flow; the ledger records where each bug is.
 
+**Disputed.** The proof passed but the reviewer vetoed. A veto sends the bug back to the Fixer with the veto reason (as `Untrusted` text). After `config.agents.reviewer.maxVetoes` vetoes on one bug (default 2), the bug stops as `disputed`: no PR; the report lists it with the proof evidence and the reviewer's reasons, for a person to decide. Each veto uses a fix attempt, so `maxFixAttempts` still bounds the loop.
+
 ### 5.2 The Omega graph (`src/workflows/bug.ts`)
 
 Workflow id `pbm-bug`, version `1`. All work nodes are `toolStep`s whose tools are registered on the runner's `ToolRegistry`; the tools call into `roles/*`. Arguments are `{ nightId: "{{input.nightId}}", bugKey: "{{input.bugKey}}" }` for every tool: tools read everything else from disk (6.3), so the checkpoint stays small.
 
-| Node | Tool output (`output.content`) |
-|---|---|
-| `in` | input step: `{ nightId, bugKey }` |
-| `reproduce` | `{ reproduced: boolean, capped: boolean, reason: string, testPatch?: PatchRef }` |
-| `fix` | `{ attempt: number, capped: boolean, fixPatch?: PatchRef, reason?: string }` |
-| `skeptic` | `{ attempt: number, accepted: boolean, capped: boolean, verdict: ProofVerdict }` |
-| `publish` | `{ state: "published" \| "publish_skipped_cap", pr?: {...} }` |
-| `question` | `{ state: "not_reproduced", questionPath: string }` |
-| `giveup` | `{ state: "gave_up", reason: string }` |
-| `out` | output step, `inputFrom: "nodes"` |
+| Node | Kind | Output (`output.content`) |
+|---|---|---|
+| `in` | input | `{ nightId, bugKey }` |
+| `reproduce` | tool | `{ reproduced: boolean, capped: boolean, reason: string, testPatch?: PatchRef }` |
+| `fix` | tool | `{ attempt: number, capped: boolean, fixPatch?: PatchRef, reason?: string }` |
+| `skeptic` | tool | `{ attempt: number, rulesPassed: boolean, capped: boolean, verdict: ProofVerdict, reviewInput?: string }` |
+| `review` | **agent** (Skeptic reviewer) | text that should be `ReviewerOutput` JSON (5.7); input `{{nodes.skeptic.content.reviewInput}}` |
+| `verdict` | tool | `{ attempt, accepted: boolean, disputed: boolean, capped: boolean, vetoed: boolean, reason: string }`; arguments include `review: "{{nodes.review.content}}"` |
+| `publish` | tool | `{ state: "published" \| "publish_skipped_cap", pr?: {...} }` |
+| `question` | tool | `{ state: "not_reproduced" }` (the draft text is written by the Reporter agent in phase 3) |
+| `dispute` | tool | `{ state: "disputed", reason: string }` |
+| `giveup` | tool | `{ state: "gave_up", reason: string }` |
+| `out` | output | `inputFrom: "nodes"` |
 
 Edges:
 
@@ -489,43 +495,61 @@ workflowEdge("in", "reproduce"),
 workflowEdge("reproduce", "fix", { condition: { path: "output.content.reproduced", equals: true } }),
 workflowEdge("reproduce", "question", { kind: "fallback" }),
 workflowEdge("fix", "skeptic"),
-{ id: "skeptic-retry", source: "skeptic", target: "fix",
+workflowEdge("skeptic", "review", { condition: { path: "output.content.rulesPassed", equals: true } }),
+workflowEdge("skeptic", "verdict", { kind: "fallback" }),              // rules failed or capped: no model call
+workflowEdge("review", "verdict"),
+{ id: "verdict-retry", source: "verdict", target: "fix",
   loop: { until: { any: [ { path: "output.content.accepted", equals: true },
+                          { path: "output.content.disputed", equals: true },
                           { path: "output.content.capped",   equals: true } ] },
-          maxPasses: config.night.maxFixAttempts } },          // `any` in a loop condition: [verified, 3.9]
-workflowEdge("skeptic", "publish", { condition: { path: "output.content.accepted", equals: true } }),
-workflowEdge("skeptic", "giveup", { kind: "fallback" }),       // REQUIRED: see 3.2
-workflowEdge("publish", "out"), workflowEdge("question", "out"), workflowEdge("giveup", "out"),
+          maxPasses: config.night.maxFixAttempts } },                    // `any` in a loop condition: [verified, 3.9]
+workflowEdge("verdict", "publish", { condition: { path: "output.content.accepted", equals: true } }),
+workflowEdge("verdict", "dispute", { condition: { path: "output.content.disputed", equals: true } }),
+workflowEdge("verdict", "giveup", { kind: "fallback" }),               // REQUIRED: see 3.2
+workflowEdge("publish", "out"), workflowEdge("question", "out"), workflowEdge("dispute", "out"), workflowEdge("giveup", "out"),
 ```
+
+The shape (conditional agent step, fallback around it, loop from `verdict`) was run in the spike (3.10).
 
 Rules:
 
-- A `fix` with `capped: true` must still flow into `skeptic`, which then returns `{ accepted: false, capped: true }` without running tests, so the loop exits to `giveup`.
+- **`verdict` logic** (pure function in `src/roles/skeptic.ts`): if this attempt's `rulesPassed` is false → `accepted: false`, reason = first failing rule. If true → parse `review` with the `ReviewerOutput` schema; the review counts only if it parses **and** its `attempt` equals this attempt (otherwise it may be a stale answer from an earlier pass, 3.10). A valid review with `veto: true` → `vetoed: true`, `vetoes + 1`, `disputed` when `vetoes` reaches `maxVetoes`. A missing, invalid or stale review → treated as no veto, logged as `review.invalid`, and the report marks the bug "accepted without review". The reviewer can therefore only ever turn a yes into a no.
+- A `fix` or `skeptic` with `capped: true` goes to `verdict` through the fallback (no model call) and the loop exits to `giveup`.
 - Tool steps do not use Omega `retry`. Retrying Tirion on exit 75 happens inside the Tirion adapter (5.6), so a retry never re-runs a finished part of the step.
 - Every tool is registered with `annotations: { idempotent: true }` (true by construction, section 6) and the runner gets `journal: false` (3.4).
-- The runner gets `maxSupersteps: 64` (the default); the largest path is 2 + 2 × maxFixAttempts + 2 supersteps, so `maxFixAttempts` is capped at 10 in the config schema.
+- The runner gets `maxSupersteps: 64` (the default); the largest path is 2 + 4 × maxFixAttempts + 2 supersteps, so `maxFixAttempts` is capped at 10 in the config schema.
 
 ### 5.3 How the driver reads a bug's result
 
 After `run()` or `resume()` returns:
 
 1. If `status === "failed"`: infrastructure failure (a tool threw). Handle as in 9.3.
-2. Otherwise find the last succeeded step among `publish`, `question`, `giveup` in `output.steps` and take its `output.content.state`. If none is found (should be impossible with the fallback edges), treat it as an infrastructure failure with reason `no terminal step`.
+2. Otherwise find the last succeeded step among `publish`, `question`, `dispute`, `giveup` in `output.steps` and take its `output.content.state`. If none is found (should be impossible with the fallback edges), treat it as an infrastructure failure with reason `no terminal step`.
 3. Write the ledger entry, then append the `bug.state` event (10.2).
 
 Intermediate states (`reproducing`, `reproduced`, `fixing`, `checking`, `rejected`, `accepted`) are written by the tools themselves at the start and end of each step, through the ledger store (6.1), so the run log and the city see progress during a bug.
 
 ### 5.4 Triage workflow (`src/workflows/triage.ts`)
 
-Id `pbm-triage`. Steps: `collect_github` → `collect_sonar` → `dedupe_rank` → `out`. Each tool writes its result to `.pbm/nights/<id>/triage/<step>.json` (6.3). `dedupe_rank` is a pure function:
+Id `pbm-triage`. Steps: `collect_github` → `collect_sonar` → `candidates` → `triage_agent` → `finalize` → `out`. Each tool writes its result to `.pbm/nights/<id>/triage/<step>.json` (6.3).
+
+`candidates` is a pure function and is also the fallback result:
 
 - **Merge** two reports when any holds: same Sonar rule and file; a GitHub issue body names the other report's key or URL; GitHub label `duplicate` with a reference; normalised titles with token Jaccard similarity ≥ 0.6 and at least one shared file path or identifier in a code span.
 - **Score** (higher first): Sonar severity (BLOCKER 50, CRITICAL 40, MAJOR 25, MINOR 10, INFO 0); GitHub labels from `config.triage.labelWeights`; +15 if the report has a code block or stack trace; +10 if it names a file that exists in the repo; +5 per merged duplicate (max 15); −20 if labelled `needs-info` or similar (`config.triage.penaltyLabels`). Ties break on older `createdAt`, then key.
-- Keep the first `config.night.maxBugs`.
+- Keep the first `config.night.maxBugs × 2` as candidates (the agent sees more than will run).
+
+`triage_agent` (**Triage agent**, 5.7) gets the candidates as framed untrusted data and answers `TriageOutput`: extra duplicate groups and a likely-severity band per key.
+
+`finalize` validates the answer and applies it within bounds: merges only between keys that are in the candidate list (unknown keys are dropped); a severity band moves a bug's score by at most ±20; ranks are recomputed by code; the first `maxBugs` are kept. If the answer is missing or invalid, `finalize` returns the `candidates` ranking unchanged and logs `triage.fallback`. The ledger records which happened.
 
 ### 5.5 Report workflow (`src/workflows/report.ts`)
 
-Id `pbm-report`. Steps: `render_report` → `out`. Writes `runs/<nightId>/morning-report.md` from the ledger and events. Rewriting it is idempotent. Contents in 10.5.
+Id `pbm-report`. Steps: `facts` → `reporter_agent` → `render` → `out`.
+
+- `facts` (tool) builds `ReportFacts` from the ledger and events: counts, per-bug states, attempts, first failing rules, PR links, caps hit, resumes. Pure.
+- `reporter_agent` (**Reporter agent**, 5.7) gets the facts and, for each `not_reproduced` bug, the framed issue text and the reproducer's reason. It answers `ReporterOutput`: one summary paragraph and one question draft per such bug.
+- `render` (tool) validates the answer and writes `runs/<nightId>/morning-report.md` and `runs/<nightId>/questions/<key>.md`. Every number, state, key and link in the report is rendered by code from `facts`; the agent's prose is inserted as text only (redacted, mentions neutralised, links not rendered). If the answer is missing or invalid, a fixed template fills the summary and the question drafts. Rewriting is idempotent. Contents in 10.5.
 
 ### 5.6 The Tirion adapter (`src/adapters/tirion-omega.ts`) and `pbm-guard`
 
@@ -540,22 +564,30 @@ const profile = createShellSubagentProfile({
   id: `tirion-${role}`, name: `Tirion ${role}`,
   command: process.execPath,
   args: [guardPath, config.tirion.command,
-         "--prompt", prompt, "--prompt-permission-mode", "fail-on-ask",
-         "--format", "result-json", "--timeout", String(Math.floor(timeoutMs / 1000)),
-         "--cd", worktree],
-  env: tirionEnv(),                                                  // allowlist only, 12.2
+         "--prompt", "-",                                            // prompt on stdin (3.11), not in argv
+         "--cd", worktree, "--mode", "build", "--in-process",        // --in-process: no background service outside our process group (3.11)
+         "--access", "workspace", "--shell-sandbox", "required",
+         "--prompt-permission-mode", "fail-on-ask",
+         "--format", "result-json", "--result-file", resultFile, "--output-last-message", answerFile,
+         "--timeout", String(Math.floor(timeoutMs / 1000)),
+         "--max-model-requests", String(config.tirion.maxModelRequestsPerTurn),
+         "--session-id", `pbm-${nightId}-${bugKey}-${role}-a${attempt}-t${tryNo}`,   // tryNo from the ledger counter, so always new
+         "--session-storage-dir", `${stateDir}/nights/${nightId}/tirion-sessions`],
+  env: tirionEnv(),                                                  // allowlist only, 12.2; includes TIRION_SESSION_COST_CAP_USD (9.1)
   timeoutMs: timeoutMs + 30_000,                                     // Omega's limit is the backstop; Tirion's own --timeout fires first
 });
 const sandbox = new LocalSandbox({ mode: "local", root: worktree, inheritEnv: false });
-const session = await supervisor.start({ task: req.prompt, stdin: "", profile, sandbox, signal, trace,
+const session = await supervisor.start({ task: req.prompt, profile, sandbox, signal, trace,
                                          parent: { workflowRunId, workflowNodeId: role } });
 const done = await supervisor.wait(session.id);
 ```
 
-- **Status mapping:** `done.status === "timed_out"` → `timed_out`; `"cancelled"` → `cancelled`; else by `done.result.exitCode`: 0 → `ok`, 75 → `retryable`, else `failed`.
+All flags above appear in Tirion 0.5.0.983's help (3.11). Which of them a real run needs (for example whether `fail-on-ask` trips when Tirion runs the tests, and the allow rules that avoid it) is settled in task 02.
+
+- **Status mapping:** `done.status === "timed_out"` → `timed_out`; `"cancelled"` → `cancelled`; else by `done.result.exitCode`: 0 → `ok`, 75 → `retryable`, 143 → `timed_out` (Tirion's own `--timeout`), 130 → `cancelled`, else `failed`. Exit codes from Tirion's help (3.11).
 - **Retry:** on `retryable`, wait 30 s, then 120 s, and try again, at most `config.tirion.retryOnExit75` times. Each try counts against the Tirion call caps (9.1).
-- **Parsing:** stdout is expected to be one JSON object with `final_text` and `outcome` [unverified until task 15 runs real Tirion]. If stdout does not parse, the result is `failed` with reason `unparseable tirion output`, and the step still diffs the worktree: the Skeptic, not Tirion's word, decides.
-- **Prompt in argv:** the prompt goes in `--prompt` as one argv element (no shell). It is visible to `ps` for the user who owns the process; it never contains secrets (12.2).
+- **Parsing:** read `--result-file` (`schema_version` 1; `outcome.status`, `exit_code`, `exit_classification`, `usage`, `error` seen in 3.11) and the answer text from `--output-last-message`. Unknown fields are ignored; a missing or unparseable file gives `failed` with reason `unparseable tirion result`, and the step still diffs the worktree: the Skeptic, not Tirion's word, decides. Cost is read from `usage` if a real run shows it there [unverified].
+- **Dependencies in the worktree:** Tirion runs the tests while it works, so `freshWorktree` links `node_modules` from the night's dependency cache (12.4) into each worktree.
 
 **`bin/pbm-guard.mjs`** (plain JS, about 40 lines, reviewed by hand because it runs at the edge of the crash path):
 
