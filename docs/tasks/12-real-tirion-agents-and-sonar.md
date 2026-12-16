@@ -1,20 +1,21 @@
-# Task 15: Real Tirion and the SonarQube check
+# Task 12: Real Tirion, real agents and the SonarQube check
 
 ## Goal
 
-Replace assumptions with facts: run the real Tirion headless through the adapter, and implement P5.
+Replace the fakes with the real things on real bugs: Tirion headless through the adapter, the three agents on the Anthropic API, and P5 through a scratch SonarQube Cloud project. Target: real Tirion fixing real bugs by the end of Dec 19.
 
 ## Read first
 
-`docs/SPEC.md` sections 3.5, 5.6, 7.1 (P5), 15.1 and 15.2. Tirion's own docs: headless mode and Vortex.
+`docs/SPEC.md` sections 3.11, 5.6, 5.7, 7.1 (P5), 7.3, 9.1, 15.1, 15.2 and 15.4, and what task 02 recorded.
 
 ## Do
 
-1. With Tirion installed and Vortex configured by the user, run the adapter once by hand against the fixture repo with a reproducer prompt (a small script in `scripts/try-tirion.ts`; it prints the parsed `TirionResult` and the files changed). Record in `docs/SPEC.md` section 3 a new subsection "3.10 Tirion headless [verified]" with the real output lines: exit code, JSON fields present (`final_text`, `outcome`, session id, cost, any Vortex result), whether stdin is read, whether `--cd` and the separate `HOME` work. Update every [unverified] mark this resolves.
-2. Update `src/adapters/tirion-omega.ts` parsing to the real fields, with a recorded real output as a test fixture (redacted).
-3. Implement `SonarPort.checkChange` with the option the user chose in SPEC 15.2 (do not start this step until the decision is written in the spec). Record a verified run in the spec.
-4. Run one real night on the fixture repo with a GitHub test repository the user owns, `maxBugs: 2`, and `publish.mode: "dry-run"` first, then `draft-pr`. Commit the run log to `runs/`.
+1. If task 02 part B has not run yet, run it now and record it.
+2. Update `src/adapters/tirion-omega.ts` parsing to the real `result-json` fields, with the recorded real output as a test fixture (redacted). Read cost from it if present and add it to `spendUsd.tirion`; otherwise count the call as unmeasured.
+3. Agents for real: run each agent once on the fixture through `scripts/try-agents.ts` with `ANTHROPIC_API_KEY` from `.env`. Record in SPEC 3.10 the real output lines: answer validity, tokens, cost, the memo hit on a rerun, and the agent names in the trace. Confirm the request carried no server tools. Tune the three prompts until each answer parses on the fixture; keep the prompts' version lines up to date.
+4. Implement `SonarPort.checkChange` in `src/adapters/sonar-scratch.ts` exactly as SPEC 7.3: SonarScanner CLI in Docker, the scratch project key, wait on the compute task, baseline cached per night, issues matched on (rule, file, message, line text), a lock so checks never overlap. Test against a local HTTP server standing in for the Web API. Then run it for real once on a clean change and once on a change that adds an obvious code smell, and record both in SPEC 7.3, including time per analysis. If the scratch project does not work, implement the local SonarQube Community Build fallback of SPEC 7.3 and record why.
+5. Run one real night on the fixture repo with a GitHub test repository the user owns, `maxBugs: 2`, `publish.mode: "dry-run"`. Commit its `runs/<nightId>/` folder.
 
 ## Done when
 
-`npm run check` passes; the spec has section 3.10 with real output; no [unverified] mark remains about Tirion's flags, exit codes or JSON fields; one real night's run log is committed.
+`npm run check` passes; SPEC 3.10, 3.11 and 7.3 hold real output; no [unverified] mark remains about Tirion's flags, exit codes or result fields, or about Omega's Anthropic provider; one real dry-run night is committed.

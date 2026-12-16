@@ -1,29 +1,34 @@
-# Task 10: Run log and morning report
+# Task 14: Run log, morning report and caps
 
 ## Goal
 
-A log a person can read at 7 a.m., and a full morning report.
+A log a person can read at 7 a.m., a full morning report, and a night that stops on time and within budget and says why.
 
 ## Read first
 
-`docs/SPEC.md` sections 10 (all) and 12.3.
+`docs/SPEC.md` sections 5.5, 5.7, 9.1, 9.2, 10 (all) and 12.3.
 
 ## Files
 
 - `src/log/events.ts`: type `EventData` per event type from SPEC 10.2 (replace the loose `Record<string, unknown>`), so a wrong payload does not compile.
-- `src/log/render.ts`: one line per event, `HH:MM:SS  <bug key or ->  <role and attempt>  <text>`, as in SPEC 10.1. `run.log` is written next to `events.jsonl` on every append.
-- `src/log/redact.ts`: SPEC 10.4. Every write to `runs/` goes through it (event writer, report, questions, PR bodies).
+- `src/log/render.ts`: one line per event, `HH:MM:SS  <bug key or ->  <role and attempt>  <text>`, as in SPEC 10.1. `run.log` is written next to `events.jsonl` on every append. Agent events read by role ("Skeptic reviewer vetoed attempt 2").
+- `src/log/redact.ts`: SPEC 10.4. Every write to `runs/` goes through it (event writer, report, questions, PR bodies, agent prose).
 - Heartbeat: the driver appends `heartbeat` every 15 s while a night runs, with the current bug and step.
-- `src/workflows/report.ts`: all seven parts of SPEC 10.5.
-- `src/roles/reporter.ts`: question drafts with what was tried, the reproducer's last reason, and two or three specific questions built from a template (not from issue text).
+- `src/workflows/report.ts`: all parts of SPEC 10.5, including disputed bugs. The Reporter agent's summary and question drafts are inserted as sanitised text; every number, state and link comes from `facts`. The template fallback covers every part the agent would write.
+- `src/night/caps.ts`: `checkNightCaps(ledger, config, now)` and `checkCallCaps(ledger, bugKey, config, now)` returning `{ ok: true } | { ok: false, cap, detail, scope: "night" | "bug" }`. Pure. Covers Tirion calls, agent calls and the shared spend cap.
+- The Tirion adapter increments `counters.tirionCalls` (and a per-bug count) **before** each call, and sets `TIRION_SESSION_COST_CAP_USD` from what the night has left (SPEC 9.1). The agent provider wrapper from task 07 uses the same `checkCallCaps`.
+- Steps return `capped: true` as SPEC 5.2 describes; the driver marks remaining bugs `skipped_cap` on a night cap; `cap.hit` is logged once per cap. The hard stop at `maxHours + 15 min` aborts the current workflow through the same path as SIGINT (task 10) and goes to the report.
 
 ## Tests
 
-- Redaction: each pattern in SPEC 10.4, and the literal value of a set env var named in `.env.example`.
+- Redaction: each pattern in SPEC 10.4, and the literal value of a set env var named in `.env.example` (including `ANTHROPIC_API_KEY`).
 - Render: a golden file for a recorded `events.jsonl` covering every event type (`test/fixtures/events/night.jsonl` → `night.run.log`).
-- Report: a golden file from a recorded ledger and events covering every final state, a resume, and a cap hit.
+- Report: a golden file from a recorded ledger and events covering every final state (including `disputed`), a resume, a cap hit, and both the agent summary and the template fallback. A Reporter answer that contains a number or a link does not change the rendered counts or add a link.
+- `caps.ts` table-driven over every cap with an injected clock, including a deadline after midnight, and spend split between agents and Tirion.
+- E2e with fake-tirion: `maxCallsPerNight: 2` and a two-bug backlog → the first bug proceeds until the cap, the second is `skipped_cap`, the report lists the cap. `agents.maxCallsPerNight: 0` → every agent step falls back and the night still finishes.
+- A crash right after a counter increment and before the call does not let the night exceed the cap after restart.
 - Heartbeat interval uses the injectable clock; no real 15 s waits in tests.
 
 ## Done when
 
-`npm run check` passes and the thin-slice e2e test from task 08 also checks that `run.log` exists and has one line per event.
+`npm run check` passes and the thin-slice e2e test from task 09 also checks that `run.log` exists and has one line per event.

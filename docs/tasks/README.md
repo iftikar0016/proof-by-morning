@@ -2,27 +2,33 @@
 
 Prompts for Tirion, in order. Each one is sized for one Tirion session and names the spec sections it implements, the files it touches and the checks that show it is done. Run them in `/build` mode with Vortex connected, from the repository root.
 
-| # | Task | Reaches |
-|---|---|---|
-| 01 | [Project setup](01-project-setup.md) | `npm run check` green on an empty project; CI with SonarQube Cloud |
-| 02 | [State primitives](02-state-primitives.md) | atomic JSON, ledger, step memo, lock, event log |
-| 03 | [Config](03-config.md) | `pbm.config.json` schema, loader, hash |
-| 04 | [Fixtures and git adapter](04-fixtures-and-git.md) | fixture target repo, fake Tirion, worktrees and patches |
-| 05 | [Tirion adapter and guard](05-tirion-adapter-and-guard.md) | Omega `SubagentSupervisor`, `pbm-guard`, orphan kill |
-| 06 | [Proof rules](06-proof-rules.md) | local test box, Vitest JSON, tamper checks, P0 to P4 |
-| 07 | [Bug workflow](07-bug-workflow.md) | the Omega per-bug graph with checkpoints and step memos |
-| 08 | [Night driver: thin slice](08-night-driver-thin-slice.md) | `pbm run --fake`: one bug through all five roles |
-| 09 | [Pull the plug](09-pull-the-plug.md) | SIGKILL mid-fix, resume, no repeated work, no orphans |
-| 10 | [Run log and morning report](10-run-log-and-report.md) | `run.log`, heartbeat, redaction, full report |
-| 11 | [Triage sources](11-triage-sources.md) | GitHub and SonarQube issues, dedupe and rank |
-| 12 | [Publish to GitHub](12-publish-to-github.md) | idempotent branch push and draft PR, cap of 5 |
-| 13 | [Caps](13-caps.md) | deadline, call caps, spend, per-bug time |
-| 14 | [Sandbox hardening](14-sandbox-hardening.md) | Docker test box, Tirion `HOME`, PR text sanitising |
-| 15 | [Real Tirion and the SonarQube check](15-real-tirion-and-sonar-check.md) | headless contract verified, P5 |
-| 16 | [Overnight run](16-overnight-run.md) | setup command, scheduling, six-hour run, README run guide |
-| 17 | [City screen](17-city-screen.md) | the live night city |
+Submissions close **Wed Dec 23, 23:59 IST**. Each task has a target date (end of that day) and a mark: **must** tasks are the cut line for submitting; **should** tasks are dropped first if time runs out.
 
-Tasks 01 to 09 reach the thin end-to-end slice: one hard-coded bug through all five roles with fake agents, surviving a SIGKILL.
+| # | Task | Reaches | Target | Mark |
+|---|---|---|---|---|
+| 01 | [Project setup](01-project-setup.md) | `npm run check` green on an empty project; CI with SonarQube Cloud | Dec 17 | must |
+| 02 | [Real Tirion headless check](02-tirion-headless-check.md) | flags, results and isolation checked on the real CLI; part B once a key exists | Dec 17 (A), Dec 18 (B) | must |
+| 03 | [State primitives and config](03-state-and-config.md) | atomic JSON, ledger, step memo, lock, event log, `pbm.config.json` | Dec 17 | must |
+| 04 | [Fixtures and git adapter](04-fixtures-and-git.md) | fixture target repo, fake Tirion, worktrees and patches | Dec 18 | must |
+| 05 | [Tirion adapter and guard](05-tirion-adapter-and-guard.md) | Omega `SubagentSupervisor`, `pbm-guard`, orphan kill | Dec 18 | must |
+| 06 | [Proof rules](06-proof-rules.md) | local test box, Vitest JSON, tamper checks, P0 to P4 | Dec 18 | must |
+| 07 | [Omega agents](07-omega-agents.md) | Triage, Skeptic reviewer and Reporter agents; schemas; metering and memo provider; stub model | Dec 18 | must |
+| 08 | [Bug workflow](08-bug-workflow.md) | the Omega per-bug graph with the reviewer agent, checkpoints and step memos | Dec 18 | must |
+| 09 | [Night driver: thin slice](09-night-driver-thin-slice.md) | `pbm run --fake`: one bug through all five roles and three agents | Dec 18 | must |
+| 10 | [Pull the plug](10-pull-the-plug.md) | SIGKILL mid-fix and mid-agent, resume, no repeated work, no orphans | Dec 18 | must |
+| 11 | [Triage sources](11-triage-sources.md) | GitHub and SonarQube issues, dedupe and rank, Triage agent bounds | Dec 19 | must |
+| 12 | [Real Tirion, real agents and SonarQube](12-real-tirion-agents-and-sonar.md) | real runs on real bugs, P5 through a scratch SonarQube project | Dec 19 | must |
+| 13 | [Publish to GitHub](13-publish-to-github.md) | idempotent branch push and draft PR, cap of 5 | Dec 19 | must |
+| 14 | [Run log, report and caps](14-run-log-report-and-caps.md) | `run.log`, heartbeat, redaction, full report, every cap | Dec 20 | must |
+| 15 | [Sandbox hardening](15-sandbox-hardening.md) | Docker test box, isolated `TIRION_HOME`, injection tests | Dec 20 | must |
+| 16 | [Overnight run](16-overnight-run.md) | rehearsal on the night of Dec 20, final six-hour run on the night of Dec 21 | Dec 21 | must |
+| 17 | [City screen](17-city-screen.md) | the live night city | Dec 21, in parallel from Dec 19 | should |
+
+Milestones: thin slice with pull-the-plug (tasks 01 to 10) by **Dec 18**; real Tirion on real bugs (11 to 13) by **Dec 19**; first full six-hour rehearsal on the **night of Dec 20**; final run by **Dec 21**.
+
+Where a should-level cut is needed inside a must task, these parts go first: the local SonarQube fallback in task 12 (if the scratch project works), `pbm status --watch` in task 16, and the golden-file breadth in task 14 (keep one golden file per output).
+
+The city screen (17) reads only `events.jsonl`, so it can be built from a recorded log while tasks 12 to 16 and the nights run.
 
 ## Rules for every task
 
