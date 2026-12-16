@@ -208,3 +208,389 @@ sweepStaleSessions: swept 1 -> failed
 | Not mentioned | `runOmegaDurableTaskEpoch` (journaled activity steps with idempotency keys and recovery plans) exists [unverified, docs only]. A candidate for the publish step later. |
 
 Not tested in the spike: Tirion itself, SonarQube, a real model, Docker, the `signal`/`drain` cancellation options of a workflow run, `allowGraphChange`, the `any`/`all` loop conditions, Omega's OpenTelemetry or Future AGI cloud trace export, and runs longer than a minute.
+
+---
+
+## 4. Repository layout and modules
+
+TypeScript, ESM, Node 22.18 or later, strict mode. Runtime dependencies are kept to `@future-agi/omega-core` (exact version `1.4.2`, pinned) and `zod` for config validation. Everything that touches the outside world sits behind an interface (a "port") so tests can swap in a fake.
+
+```
+src/
+  cli/            pbm.ts (entry: run, status), args.ts
+  config/         schema.ts, load.ts                         section 8
+  state/          atomic.ts, ledger.ts, memo.ts, lock.ts       section 6
+  log/            events.ts, render.ts, redact.ts             section 10
+  night/          driver.ts, caps.ts, orphans.ts              sections 6.5, 9
+  workflows/      bug.ts, triage.ts, report.ts, runner.ts     sections 5.2, 6.2
+  roles/          triage.ts, reproducer.ts, fixer.ts, skeptic.ts, reporter.ts
+  proof/          rules.ts, tamper.ts, vitest-json.ts          section 7
+  ports/          github.ts, sonar.ts, tirion.ts, git.ts, testbox.ts, clock.ts
+  adapters/       github-rest.ts, sonar-rest.ts, tirion-omega.ts, git-cli.ts,
+                  testbox-local.ts, testbox-docker.ts
+  fakes/          in-memory and file-backed fakes of every port (used by tests and `--fake` mode)
+bin/
+  pbm-guard.mjs   section 5.6 (plain JS, no build step, so it runs even if the build is broken)
+test/
+  unit/  integration/  e2e/  fixtures/
+    fixtures/target-ts/    a tiny TypeScript library with Vitest and two known bugs
+    fixtures/fake-tirion/  a scriptable stand-in for the Tirion CLI
+docs/
+runs/             committed run logs: runs/<nightId>/...
+.pbm/             local state, git-ignored
+```
+
+### 4.1 Core types
+
+```ts
+// ---- identity ----
+export type BugKey = `gh-${number}` | `sq-${string}`;   // sq- keys use the SonarQube issue key, [A-Za-z0-9_-] only
+export type NightId = string;                          // "2026-12-18" (local date the night started), plus "-2", "-3" if repeated
+
+// ---- triage ----
+export interface Untrusted { readonly text: string; readonly untrusted: true }  // never interpolated into a prompt without framing (12.3)
+
+export interface BugReport {
+  readonly key: BugKey;
+  readonly source: "github" | "sonar";
+  readonly url: string;
+  readonly title: Untrusted;
+  readonly body: Untrusted;                 // GitHub issue body, or the Sonar rule message
+  readonly labels: readonly string[];
+  readonly createdAt: string;               // ISO
+  readonly sonar?: { readonly rule: string; readonly severity: SonarSeverity; readonly file: string; readonly line?: number };
+}
+export type SonarSeverity = "BLOCKER" | "CRITICAL" | "MAJOR" | "MINOR" | "INFO";
+
+export interface TriagedBug {
+  readonly key: BugKey;                     // canonical key: the smallest member key in sort order
+  readonly members: readonly BugKey[];      // all merged reports, canonical first
+  readonly title: Untrusted;
+  readonly rank: number;                    // 1 = first
+  readonly score: number;
+  readonly reasons: readonly string[];      // why it ranks where it does, written by our code, not copied from issues
+  readonly reports: readonly BugReport[];
+}
+
+// ---- per-bug outcome ----
+export type BugState =
+  | "queued" | "reproducing" | "reproduced" | "not_reproduced"
+  | "fixing" | "checking" | "rejected" | "accepted"
+  | "published" | "publish_skipped_cap" | "gave_up" | "skipped_cap" | "errored";
+
+export const TERMINAL_STATES: readonly BugState[] =
+  ["not_reproduced", "published", "publish_skipped_cap", "gave_up", "skipped_cap", "errored"];
+
+export interface BugLedgerEntry {
+  readonly key: BugKey;
+  readonly state: BugState;
+  readonly attempts: number;                // fix attempts started
+  readonly reason?: string;                 // last rejection, give-up or error reason, written by our code
+  readonly pr?: { readonly number: number; readonly url: string; readonly branch: string; readonly headSha: string };
+  readonly questionPath?: string;           // runs/<night>/questions/<key>.md
+  readonly updatedAt: string;
+}
+
+// ---- night ----
+export interface Ledger {
+  readonly version: 1;
+  readonly nightId: NightId;
+  readonly configHash: string;              // sha256 of the normalised config; a resume with a different hash refuses (9.4)
+  readonly baseSha: string;                 // target repo commit every worktree starts from
+  readonly phase: "triage" | "bugs" | "report" | "done";
+  readonly startedAt: string;
+  readonly deadlineAt: string;              // absolute, fixed when the night starts
+  readonly backlog: readonly TriagedBug[];  // empty until triage finishes
+  readonly bugs: Readonly<Record<BugKey, BugLedgerEntry>>;
+  readonly counters: { readonly tirionCalls: number; readonly prsOpened: number; readonly spendUsd: number };
+  readonly processes: readonly { readonly pid: number; readonly startedAt: string; readonly endedAt?: string; readonly endReason?: string }[];
+}
+```
+
+### 4.2 Ports
+
+```ts
+export interface TirionPort {
+  run(req: TirionRequest, signal?: AbortSignal): Promise<TirionResult>;
+}
+export interface TirionRequest {
+  readonly role: "reproducer" | "fixer";
+  readonly bugKey: BugKey;
+  readonly attempt: number;                 // 0 for the reproducer
+  readonly worktree: string;                // absolute path; Tirion runs with --cd <worktree>
+  readonly prompt: string;                  // built by roles/*.ts (12.3)
+  readonly timeoutMs: number;
+}
+export interface TirionResult {
+  readonly status: "ok" | "failed" | "retryable" | "timed_out" | "cancelled";
+  // ok: exit 0. retryable: exit 75. failed: 1, 2, 3 or anything else. timed_out / cancelled: from the Omega session status.
+  readonly exitCode: number;
+  readonly finalText: Untrusted;            // from --format result-json .final_text
+  readonly outcome?: string;                // .outcome
+  readonly sessionId?: string;              // Tirion's session id, if the JSON has one [unverified]
+  readonly costUsd?: number;                // if the JSON reports cost [unverified]; otherwise undefined
+  readonly durationMs: number;
+  readonly stderrTail: string;              // last 4 KB, redacted (10.4)
+}
+
+export interface GitPort {
+  resolve(ref: string): Promise<string>;                                    // sha
+  freshWorktree(path: string, baseSha: string): Promise<void>;              // removes any existing worktree at path first
+  applyPatch(worktree: string, patchFile: string): Promise<void>;
+  diffToPatch(worktree: string, patchFile: string): Promise<PatchRef>;      // all changes vs HEAD, incl. untracked files
+  commit(worktree: string, msg: string, at: string): Promise<string>;       // fixed author/committer date => same tree gives same sha
+  pushBranch(worktree: string, branch: string, sha: string): Promise<"pushed" | "already">;
+  remoteBranchSha(branch: string): Promise<string | undefined>;
+}
+export interface PatchRef { readonly path: string; readonly sha256: string; readonly files: readonly string[] }
+
+export interface TestBoxPort {
+  // Runs the configured test command in `worktree` with the JSON reporter, inside the sandbox (12.4).
+  run(worktree: string, opts: { readonly only?: readonly string[]; readonly timeoutMs: number }): Promise<TestRun>;
+}
+export interface TestRun {
+  readonly ok: boolean;                     // process exit 0
+  readonly timedOut: boolean;
+  readonly files: readonly { readonly file: string; readonly loadError?: string }[];
+  readonly tests: readonly { readonly file: string; readonly name: string; readonly status: "passed" | "failed" | "skipped" | "todo";
+                             readonly failure?: { readonly kind: "assertion" | "error"; readonly message: string } }[];
+}
+
+export interface GitHubPort {
+  listOpenIssues(q: { readonly labels: readonly string[]; readonly max: number }): Promise<readonly BugReport[]>;
+  findOpenPrByHead(branch: string): Promise<{ number: number; url: string; headSha: string } | undefined>;
+  openDraftPr(p: { readonly branch: string; readonly base: string; readonly title: string; readonly body: string; readonly labels: readonly string[] }): Promise<{ number: number; url: string }>;
+}
+export interface SonarPort {
+  listOpenIssues(q: { readonly types: readonly string[]; readonly severities: readonly SonarSeverity[]; readonly max: number }): Promise<readonly BugReport[]>;
+  // P5 of the proof (7.1). Implementation choice is open (15.2).
+  checkChange(worktree: string, changedFiles: readonly string[]): Promise<{ readonly clean: boolean; readonly newIssues: readonly string[]; readonly source: string }>;
+}
+export interface ClockPort { now(): Date }
+```
+
+---
+
+## 5. The per-bug workflow and state machine
+
+### 5.1 State machine
+
+```
+queued ─▶ reproducing ─┬─▶ reproduced ─▶ fixing ─▶ checking ─┬─▶ accepted ─┬─▶ published
+                       │                    ▲                 │             └─▶ publish_skipped_cap   (PR cap reached)
+                       │                    └──── rejected ◀──┤
+                       │                    (attempt < max)   └─▶ gave_up     (attempt = max, or a cap hit mid-bug)
+                       └─▶ not_reproduced   (question drafted)
+any non-terminal ─▶ errored       (infrastructure failure twice, 9.3)
+queued ─▶ skipped_cap             (a night cap was hit before the bug started)
+```
+
+`BugState` in the ledger is written by the driver from step results (5.3); it is what the run log, the report and the city show. The Omega graph decides control flow; the ledger records where each bug is.
+
+### 5.2 The Omega graph (`src/workflows/bug.ts`)
+
+Workflow id `pbm-bug`, version `1`. All work nodes are `toolStep`s whose tools are registered on the runner's `ToolRegistry`; the tools call into `roles/*`. Arguments are `{ nightId: "{{input.nightId}}", bugKey: "{{input.bugKey}}" }` for every tool: tools read everything else from disk (6.3), so the checkpoint stays small.
+
+| Node | Tool output (`output.content`) |
+|---|---|
+| `in` | input step: `{ nightId, bugKey }` |
+| `reproduce` | `{ reproduced: boolean, capped: boolean, reason: string, testPatch?: PatchRef }` |
+| `fix` | `{ attempt: number, capped: boolean, fixPatch?: PatchRef, reason?: string }` |
+| `skeptic` | `{ attempt: number, accepted: boolean, capped: boolean, verdict: ProofVerdict }` |
+| `publish` | `{ state: "published" \| "publish_skipped_cap", pr?: {...} }` |
+| `question` | `{ state: "not_reproduced", questionPath: string }` |
+| `giveup` | `{ state: "gave_up", reason: string }` |
+| `out` | output step, `inputFrom: "nodes"` |
+
+Edges:
+
+```ts
+workflowEdge("in", "reproduce"),
+workflowEdge("reproduce", "fix", { condition: { path: "output.content.reproduced", equals: true } }),
+workflowEdge("reproduce", "question", { kind: "fallback" }),
+workflowEdge("fix", "skeptic"),
+{ id: "skeptic-retry", source: "skeptic", target: "fix",
+  loop: { until: { any: [ { path: "output.content.accepted", equals: true },
+                          { path: "output.content.capped",   equals: true } ] },
+          maxPasses: config.night.maxFixAttempts } },          // `any` in a loop condition: [unverified], test it in task 07
+workflowEdge("skeptic", "publish", { condition: { path: "output.content.accepted", equals: true } }),
+workflowEdge("skeptic", "giveup", { kind: "fallback" }),       // REQUIRED: see 3.2
+workflowEdge("publish", "out"), workflowEdge("question", "out"), workflowEdge("giveup", "out"),
+```
+
+Rules:
+
+- A `fix` with `capped: true` must still flow into `skeptic`, which then returns `{ accepted: false, capped: true }` without running tests, so the loop exits to `giveup`.
+- Tool steps do not use Omega `retry`. Retrying Tirion on exit 75 happens inside the Tirion adapter (5.6), so a retry never re-runs a finished part of the step.
+- Every tool is registered with `annotations: { idempotent: true }` (true by construction, section 6) and the runner gets `journal: false` (3.4).
+- The runner gets `maxSupersteps: 64` (the default); the largest path is 2 + 2 × maxFixAttempts + 2 supersteps, so `maxFixAttempts` is capped at 10 in the config schema.
+
+### 5.3 How the driver reads a bug's result
+
+After `run()` or `resume()` returns:
+
+1. If `status === "failed"`: infrastructure failure (a tool threw). Handle as in 9.3.
+2. Otherwise find the last succeeded step among `publish`, `question`, `giveup` in `output.steps` and take its `output.content.state`. If none is found (should be impossible with the fallback edges), treat it as an infrastructure failure with reason `no terminal step`.
+3. Write the ledger entry, then append the `bug.state` event (10.2).
+
+Intermediate states (`reproducing`, `reproduced`, `fixing`, `checking`, `rejected`, `accepted`) are written by the tools themselves at the start and end of each step, through the ledger store (6.1), so the run log and the city see progress during a bug.
+
+### 5.4 Triage workflow (`src/workflows/triage.ts`)
+
+Id `pbm-triage`. Steps: `collect_github` → `collect_sonar` → `dedupe_rank` → `out`. Each tool writes its result to `.pbm/nights/<id>/triage/<step>.json` (6.3). `dedupe_rank` is a pure function:
+
+- **Merge** two reports when any holds: same Sonar rule and file; a GitHub issue body names the other report's key or URL; GitHub label `duplicate` with a reference; normalised titles with token Jaccard similarity ≥ 0.6 and at least one shared file path or identifier in a code span.
+- **Score** (higher first): Sonar severity (BLOCKER 50, CRITICAL 40, MAJOR 25, MINOR 10, INFO 0); GitHub labels from `config.triage.labelWeights`; +15 if the report has a code block or stack trace; +10 if it names a file that exists in the repo; +5 per merged duplicate (max 15); −20 if labelled `needs-info` or similar (`config.triage.penaltyLabels`). Ties break on older `createdAt`, then key.
+- Keep the first `config.night.maxBugs`.
+
+### 5.5 Report workflow (`src/workflows/report.ts`)
+
+Id `pbm-report`. Steps: `render_report` → `out`. Writes `runs/<nightId>/morning-report.md` from the ledger and events. Rewriting it is idempotent. Contents in 10.5.
+
+### 5.6 The Tirion adapter (`src/adapters/tirion-omega.ts`) and `pbm-guard`
+
+Built only on what 3.5 and 3.6 verified.
+
+```ts
+const supervisor = new SubagentSupervisor({
+  supervisorId: `pbm-${nightId}`,                                   // stable: lets sweepStaleSessions find a dead run's sessions (3.6)
+  store: new FileSubagentSessionStore(`${stateDir}/nights/${nightId}/subagent-sessions.json`),
+});
+const profile = createShellSubagentProfile({
+  id: `tirion-${role}`, name: `Tirion ${role}`,
+  command: process.execPath,
+  args: [guardPath, config.tirion.command,
+         "--prompt", prompt, "--prompt-permission-mode", "fail-on-ask",
+         "--format", "result-json", "--timeout", String(Math.floor(timeoutMs / 1000)),
+         "--cd", worktree],
+  env: tirionEnv(),                                                  // allowlist only, 12.2
+  timeoutMs: timeoutMs + 30_000,                                     // Omega's limit is the backstop; Tirion's own --timeout fires first
+});
+const sandbox = new LocalSandbox({ mode: "local", root: worktree, inheritEnv: false });
+const session = await supervisor.start({ task: req.prompt, stdin: "", profile, sandbox, signal, trace,
+                                         parent: { workflowRunId, workflowNodeId: role } });
+const done = await supervisor.wait(session.id);
+```
+
+- **Status mapping:** `done.status === "timed_out"` → `timed_out`; `"cancelled"` → `cancelled`; else by `done.result.exitCode`: 0 → `ok`, 75 → `retryable`, else `failed`.
+- **Retry:** on `retryable`, wait 30 s, then 120 s, and try again, at most `config.tirion.retryOnExit75` times. Each try counts against the Tirion call caps (9.1).
+- **Parsing:** stdout is expected to be one JSON object with `final_text` and `outcome` [unverified until task 14 runs real Tirion]. If stdout does not parse, the result is `failed` with reason `unparseable tirion output`, and the step still diffs the worktree: the Skeptic, not Tirion's word, decides.
+- **Prompt in argv:** the prompt goes in `--prompt` as one argv element (no shell). It is visible to `ps` for the user who owns the process; it never contains secrets (12.2).
+
+**`bin/pbm-guard.mjs`** (plain JS, about 40 lines, reviewed by hand because it runs at the edge of the crash path):
+
+1. Usage: `pbm-guard <command> [args...]`. Reads `PBM_GUARD_PIDFILE` from its env.
+2. Writes `{ pid, pgid: pid, startedAt, command: basename }` to the pidfile with an atomic rename.
+3. Spawns the command with `stdio: "inherit"` and **without** `detached`, so it stays in the guard's process group (Omega made the guard the group leader).
+4. Every 250 ms, if `process.ppid` differs from its value at start, sends SIGTERM to `-pid` (the group), then SIGKILL after 1.5 s, and exits 137.
+5. Forwards SIGTERM, SIGINT and SIGHUP to the child; exits with the child's code (or 128 + signal number); removes its pidfile on a normal exit.
+
+---
+
+## 6. Persistence, idempotency and resume
+
+### 6.1 Files and when they are written
+
+All JSON state files are written with `atomicWriteJson(path, value)`: write `path.tmp-<pid>`, `fsync` it, `rename` over `path`, then `fsync` the directory. A reader never sees a half-written file.
+
+| File | Written when | Contents |
+|---|---|---|
+| `.pbm/lock` | at start; removed at clean exit | `{ pid, startedAt, hostname }` |
+| `.pbm/current-night` | when a night starts | the `NightId` |
+| `.pbm/nights/<id>/ledger.json` | after triage; at every bug state change; after each publish; at each phase change; when a process starts or ends | `Ledger` (4.1) |
+| `.pbm/nights/<id>/triage/checkpoint.json` | after every superstep of `pbm-triage` | `SavedCheckpoint` |
+| `.pbm/nights/<id>/bugs/<key>/checkpoint.json` | after every superstep of `pbm-bug` (`durability: "sync"`) | `SavedCheckpoint` |
+| `.pbm/nights/<id>/bugs/<key>/<step>[-a<n>].json` | at the end of a step, before the tool returns | step memo (6.3) |
+| `.pbm/nights/<id>/bugs/<key>/test.patch`, `fix-a<n>.patch` | inside the step, before its memo | patches (`git diff --binary`) |
+| `.pbm/nights/<id>/bugs/<key>/trace.json` | by Omega's `FileTraceSink` | Omega trace for that bug |
+| `.pbm/nights/<id>/subagent-sessions.json` | by Omega's `FileSubagentSessionStore` | Tirion sessions |
+| `.pbm/nights/<id>/guards/<sessionKey>.json` | by `pbm-guard` at start; removed at normal exit | pidfile |
+| `.pbm/worktrees/<key>/{repro,a<n>,proof}` | recreated from scratch at the start of each step that uses them | git worktrees |
+| `runs/<id>/events.jsonl`, `runs/<id>/run.log` | append, one line per event (10) | run log |
+| `runs/<id>/morning-report.md`, `runs/<id>/questions/<key>.md` | by the Reporter; full rewrite | report, drafts |
+
+```ts
+interface SavedCheckpoint {
+  readonly workflowId: string;              // must equal the top-level workflow id (3.3)
+  readonly workflowVersion: string;
+  readonly savedAt: string;
+  readonly checkpoint: AgentWorkflowCheckpoint;   // from @future-agi/omega-core
+}
+```
+
+### 6.2 Runner factory (`src/workflows/runner.ts`)
+
+One function builds every runner, so the checkpoint rule lives in one place:
+
+```ts
+export function createRunner(o: { workflowId: string; checkpointFile: string; tools: ToolRegistry;
+                                   onEvent: (e: AgentWorkflowStreamEvent) => void; traceFile: string }) {
+  return new AgentWorkflowRunner({
+    runtime: new OmegaRuntime({ tools: o.tools, trace: new FileTraceSink(o.traceFile) }),
+    durability: "sync",
+    journal: false,
+    onCheckpoint: (checkpoint, ctx) => {
+      if (ctx.workflowId !== o.workflowId) return;                    // ignore child runners (3.3)
+      atomicWriteJson(o.checkpointFile, { workflowId: ctx.workflowId, workflowVersion: "1", savedAt: nowIso(), checkpoint });
+    },
+    onEvent: o.onEvent,
+  });
+}
+// run or resume:
+const saved = readJsonIfExists<SavedCheckpoint>(checkpointFile);
+const out = saved
+  ? await runner.resume(workflow, { input: saved.checkpoint.state.input }, { checkpoint: saved.checkpoint })
+  : await runner.run(workflow, { input });
+```
+
+If `resume` throws because the graph changed (a code update between kill and restart) [unverified error shape], the driver logs `bug.restarted` with the reason, deletes that bug's checkpoint, and runs the bug again from `in`. The step memos make this cheap: finished steps return their memo without calling Tirion.
+
+### 6.3 Step memo: how each step is idempotent
+
+Omega re-runs the step that was in flight at a crash (3.1). A crash can also land after a step finished but before its checkpoint was saved, which also re-runs it. Each step therefore follows one pattern:
+
+```
+memo = read(<bugDir>/<step>[-a<n>].json)
+if memo exists and memo.inputsHash == hash(inputs): return memo.output      // finished before the crash
+do the work from a clean start (fresh worktree, no reuse of partial files)
+write artifacts (patches) atomically, then write the memo atomically, then return
+```
+
+Attempt numbers are derived from disk, never from a counter in memory, so a re-run of an interrupted step gets the same number:
+
+- `fix` attempt `n` = 1 + number of `skeptic-a*.json` memos for the bug.
+- `skeptic` checks attempt `n` = number of `fix-a*.json` memos.
+
+| Step | Work | Inputs hash covers |
+|---|---|---|
+| `reproduce` | fresh worktree `repro` at `baseSha`; Tirion (reproducer prompt); `diffToPatch` → `test.patch`; tamper check (7.2) for test-only changes; run P1 (7.1) | baseSha, bug key, reproducer prompt version |
+| `fix` a`n` | fresh worktree `a<n>` at `baseSha`; apply `test.patch`; Tirion (fixer prompt with previous verdict reasons); `diffToPatch` minus the test patch → `fix-a<n>.patch` | baseSha, test.patch sha, previous verdict hashes, fixer prompt version |
+| `skeptic` a`n` | fresh worktree `proof`; rules P0 to P5 (7.1) | baseSha, test.patch sha, fix-a<n>.patch sha |
+| `publish` | 6.4 | baseSha, test.patch sha, accepted fix patch sha |
+| `question` | write `runs/<id>/questions/<key>.md` | bug key, reproduce memo hash |
+| `giveup` | none besides the ledger | last verdict hash |
+
+### 6.4 Idempotency keys for side effects outside the machine
+
+| Side effect | Key | Check before acting | If it already exists |
+|---|---|---|---|
+| Branch on the remote | `pbm/<bugKey>` (one per bug, not per attempt) | `git ls-remote origin refs/heads/pbm/<bugKey>` | Same sha as ours: skip push. Different sha and an open PR whose body carries our marker for **this** night: push with `--force-with-lease=<their sha>`. Otherwise (another night's PR, or not ours): do not touch it; state `publish_skipped_cap` with reason `branch exists`. |
+| Commit | Deterministic: tree from `baseSha` + `test.patch` + `fix-a<n>.patch`; message from a template; author and committer `Proof by Morning <pbm@users.noreply.github.com>`; both dates = the ledger's `startedAt` | none needed | The same inputs give the same sha, so a re-run produces an identical commit. |
+| Draft PR | head branch `pbm/<bugKey>`; body contains `<!-- pbm:key=<bugKey> night=<nightId> -->` | `findOpenPrByHead("pbm/<bugKey>")` | Record its number and URL; do not create another. Count it toward the cap only if its marker names this night. |
+| PR count | `ledger.counters.prsOpened` | read the ledger; at `>= maxDraftPrs` skip | Incremented in the same atomic ledger write that records the PR. If a crash lands between the GitHub call and the ledger write, the re-run finds the PR by head (row above) and records it then. |
+| Question draft | `runs/<id>/questions/<bugKey>.md` | none needed | Overwritten with identical content. |
+| Issue comment | none: never posted in v1 | | |
+
+Order inside `publish`: check cap → build commit → check remote branch → push → find or open PR → atomic ledger write. Every step before the ledger write is safe to repeat.
+
+### 6.5 Startup and resume algorithm (`pbm run`)
+
+1. **Lock.** Create `.pbm/lock` with `O_EXCL`. If it exists and its pid is alive and is a `pbm` process (checked with `ps -o command= -p <pid>`), exit with code 3 `already running`. Otherwise take it over and log the stale lock.
+2. **Orphans.** For every pidfile in `.pbm/nights/*/guards/`: if the pid is alive and `ps -o command=` contains `pbm-guard`, SIGTERM its group, wait up to 2 s, SIGKILL the group. Delete the pidfile. Then `supervisor.sweepStaleSessions("orchestrator restarted")`. Log `orphan.killed` for each group killed. The guard (5.6) normally exits within 2 s of the parent dying; this step covers the case where it could not.
+3. **Pick the night.** Read `.pbm/current-night`. If that night's ledger exists and `phase !== "done"`: resume it (event `night.resumed`, with the last `seq` seen and the time since the last event). Else, if `--new` is given or no night exists for today: start a new night (event `night.started`). Else print the summary and exit 0.
+4. **Config check.** If the config hash differs from the ledger's, exit with code 4 unless `--accept-config-change` is given (then log `config.changed`).
+5. **Phase `triage`**: run or resume `pbm-triage`; write the backlog to the ledger with every bug `queued`; set phase `bugs`.
+6. **Phase `bugs`**: for each bug in rank order whose state is not terminal: check night caps (9.1); if a cap is hit, mark all remaining bugs `skipped_cap` and stop the loop; else run or resume its `pbm-bug` workflow and record the result (5.3).
+7. **Phase `report`**: run `pbm-report`; set phase `done`; log `night.finished`; remove the lock.
+
+SIGINT and SIGTERM: abort the current workflow's `signal` (which cancels Tirion through the supervisor) [unverified that the workflow passes the signal into tool steps; task 08 tests it], log `night.interrupted`, remove the lock, exit 130. The saved checkpoints are already on disk, so the next `pbm run` resumes the same way as after `kill -9`.
