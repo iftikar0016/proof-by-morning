@@ -597,6 +597,49 @@ All flags above appear in Tirion 0.5.0.983's help (3.11). Which of them a real r
 4. Every 250 ms, if `process.ppid` differs from its value at start, sends SIGTERM to `-pid` (the group), then SIGKILL after 1.5 s, and exits 137.
 5. Forwards SIGTERM, SIGINT and SIGHUP to the child; exits with the child's code (or 128 + signal number); removes its pidfile on a normal exit.
 
+### 5.7 The three Omega agents (`src/agents/`)
+
+```ts
+// src/agents/specs.ts: built with agent({...}) from @future-agi/omega-core; the runner gets agent(...).spec (3.10)
+export const triageAgent   = (model: string) => agent({ id: "triage-agent",     name: "Triage agent",     model, tools: [], instructions: TRIAGE_PROMPT });
+export const reviewerAgent = (model: string) => agent({ id: "skeptic-reviewer", name: "Skeptic reviewer", model, tools: [], instructions: REVIEWER_PROMPT });
+export const reporterAgent = (model: string) => agent({ id: "reporter-agent",   name: "Reporter agent",   model, tools: [], instructions: REPORTER_PROMPT });
+
+// src/agents/schemas.ts: zod schemas, checked by the tool step after each agent (agent({ output }) is not enforced in a workflow, 3.10)
+export interface TriageOutput {
+  readonly duplicates: readonly (readonly BugKey[])[];            // groups of keys the agent thinks are the same bug
+  readonly severity: Readonly<Record<BugKey, "high" | "medium" | "low">>;
+  readonly notes: Readonly<Record<BugKey, string>>;               // one sentence each, max 200 chars; Untrusted
+}
+export interface ReviewerOutput {
+  readonly attempt: number;                                       // must echo the attempt in the input (stale-answer check, 5.2)
+  readonly veto: boolean;
+  readonly capturesReportedBug: boolean;                          // does the new test exercise what the report describes?
+  readonly specialCasesTest: boolean;                             // does the fix only make this test pass (hard-coded values, test-only branches)?
+  readonly reason: string;                                        // max 600 chars; Untrusted; given to the next Fixer attempt
+}
+export interface ReporterOutput {
+  readonly summary: string;                                       // max 1200 chars, no numbers required: code adds them
+  readonly questions: readonly { readonly key: BugKey; readonly body: string }[];   // max 1500 chars each
+}
+```
+
+**Rules for all three**
+
+- `tools: []`: Omega offers no tool and refuses any tool call (types documentation; the spike agents had none). They read only what the step input gives them.
+- **Input** is built by our code: fixed instructions plus data in the untrusted-data frame of section 11. The reviewer gets the bug report, the new test file, the fix diff and the rule results; the triage agent gets candidate titles, bodies (cut to 2 KB each) and keys; the reporter gets `ReportFacts` and, for unreproduced bugs, the report text.
+- **Output** is text expected to be one JSON object. The next tool step extracts the first JSON object, validates it with zod, applies length limits, and on failure uses the fallback of that step (5.2, 5.4, 5.5). No repair call is made in v1.
+- Everything an agent writes is `Untrusted`, because it was produced while reading issue text: the veto reason given to the Fixer goes inside the untrusted frame of the fixer prompt; notes and prose are redacted and sanitised before they reach `runs/`, PR bodies or question drafts.
+- **Model:** `config.agents.model` (an Anthropic model id), through Omega's Anthropic provider with the key from `ANTHROPIC_API_KEY` [unverified: the exact Omega constructor and env name; task 12 verifies with a real key]. In `--fake` mode the provider is a `functionModel` stub from `@future-agi/omega-core/testing` with scripted answers per agent id [verified as a provider in 3.10].
+
+**Metering and memo wrapper** (`src/agents/provider.ts`), wrapping whichever provider is configured, so every agent call goes through one place:
+
+1. Key = sha256 of `{ agentId, model, promptVersion, messages }`. If `.pbm/nights/<id>/model-memo/<key>.json` exists, return it: a finished call is never paid twice, even when Omega re-runs the step after a crash (3.10).
+2. Otherwise check the caps (9.1: `agents.maxCallsPerNight`, the night spend cap). If a cap is hit, return a fixed answer that fails schema validation on purpose, so the step falls back (triage: deterministic ranking; reviewer: treated as no review, logged; reporter: template). Log `cap.hit`.
+3. Increment `counters.agentCalls` in the ledger **before** the call; call the provider with `config.agents.timeoutSeconds` and `maxOutputTokens`; add the cost from the response's usage × `config.agents.pricing` to `counters.spendUsd.agents`; write the memo atomically; log `agent.call`.
+
+A call cut off by a crash is made again on resume and counted twice, which keeps the caps conservative.
+
 ---
 
 ## 6. Persistence, idempotency and resume
