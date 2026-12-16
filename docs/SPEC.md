@@ -283,7 +283,7 @@ Still unverified until a provider key exists (task 02): a successful run's JSON,
 
 ### 3.12 Omega's Anthropic provider: request shape and failure modes [verified with `fetch` replaced; nothing sent]
 
-Omega 1.4.2's `AnthropicMessagesProvider` for `claude-opus-5-5` on the real base URL, with `globalThis.fetch` replaced by a stub that records the request and returns a canned answer (first run by the coordinator, then repeated in a second spike with our own provider wrapper in front).
+Omega 1.4.2's `AnthropicMessagesProvider` for `claude-opus-5-5` on the real base URL, with `globalThis.fetch` replaced by a stub that records the request and returns a canned answer (first run during review, then repeated in a second spike with our own provider wrapper in front).
 
 Request shape:
 
