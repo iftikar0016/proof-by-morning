@@ -16,7 +16,7 @@ A log a person can read at 7 a.m., a full morning report, and a night that stops
 - Heartbeat: the driver appends `heartbeat` every 15 s while a night runs, with the current bug and step.
 - `src/workflows/report.ts`: all parts of SPEC 10.5, including disputed bugs. The Reporter agent's summary and question drafts are inserted as sanitised text; every number, state and link comes from `facts`. The template fallback covers every part the agent would write.
 - `src/night/caps.ts`: `checkNightCaps(ledger, config, now)` and `checkCallCaps(ledger, bugKey, config, now)` returning `{ ok: true } | { ok: false, cap, detail, scope: "night" | "bug" }`. Pure. Covers Tirion calls, agent calls and the shared spend cap.
-- The Tirion adapter increments `counters.tirionCalls` (and a per-bug count) **before** each call, and sets `TIRION_SESSION_COST_CAP_USD` from what the night has left (SPEC 9.1). The agent provider wrapper from task 07 uses the same `checkCallCaps`.
+- The Tirion adapter increments `counters.tirionCalls` (and a per-bug count) **before** each call, and sets `TIRION_SESSION_COST_CAP_USD` from what the night has left (SPEC 9.1). The agent provider wrapper from task 07 gets `checkCallCaps` as its `checkCaps` function.
 - Steps return `capped: true` as SPEC 5.2 describes; the driver marks remaining bugs `skipped_cap` on a night cap; `cap.hit` is logged once per cap. The hard stop at `maxHours + 15 min` aborts the current workflow through the same path as SIGINT (task 10) and goes to the report.
 
 ## Tests

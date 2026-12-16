@@ -681,9 +681,12 @@ One function builds every runner, so the checkpoint rule lives in one place:
 
 ```ts
 export function createRunner(o: { workflowId: string; checkpointFile: string; tools: ToolRegistry;
+                                   agents: readonly AgentSpec[];               // agent(...).spec of the agents this workflow uses (3.10)
+                                   providers: ProviderRegistry;                // holds the metering + memo wrapper (5.7)
                                    onEvent: (e: AgentWorkflowStreamEvent) => void; traceFile: string }) {
   return new AgentWorkflowRunner({
-    runtime: new OmegaRuntime({ tools: o.tools, trace: new FileTraceSink(o.traceFile) }),
+    runtime: new OmegaRuntime({ tools: o.tools, providers: o.providers, trace: new FileTraceSink(o.traceFile) }),
+    agents: o.agents,
     durability: "sync",
     journal: false,
     onCheckpoint: (checkpoint, ctx) => {
@@ -1149,4 +1152,4 @@ Decided: v1 has three model-backed Omega agents using the Anthropic API (5.7), s
 - The six-hour run needs enough real bugs. A target repo with a seeded backlog (issues written by us) must be clearly labelled as such in the README and the demo.
 - The guard polls every 250 ms; Tirion can write files for up to about 1.75 s after the orchestrator dies. The in-flight step always rebuilds its worktree from scratch (6.3), so those writes are discarded.
 - `FileTraceSink` rewrites one JSON array per write; per-bug files keep them small, but this is unmeasured over a long night.
-- Omega 1.4.x is moving fast. Pin `1.4.2` exactly; upgrading mid-hackathon needs the spike's checks re-run (they are encoded as integration tests in tasks 05 and 07).
+- Omega 1.4.x is moving fast. Pin `1.4.2` exactly; upgrading mid-hackathon needs the spike's checks re-run (they are encoded as integration tests in tasks 05, 07 and 08).
