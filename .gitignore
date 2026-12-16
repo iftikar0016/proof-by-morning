@@ -1,0 +1,25 @@
+# dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# secrets: only .env.example is committed
+.env
+.env.*
+!.env.example
+
+# night state: checkpoints, ledgers, worktrees, Omega stores, traces
+.pbm/
+.omega/
+*.tmp
+
+# run logs are committed on purpose (runs/<date>/), but not scratch output inside them
+runs/**/scratch/
+
+# editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.log
+!runs/**/*.log
