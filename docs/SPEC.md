@@ -474,7 +474,7 @@ const done = await supervisor.wait(session.id);
 
 - **Status mapping:** `done.status === "timed_out"` → `timed_out`; `"cancelled"` → `cancelled`; else by `done.result.exitCode`: 0 → `ok`, 75 → `retryable`, else `failed`.
 - **Retry:** on `retryable`, wait 30 s, then 120 s, and try again, at most `config.tirion.retryOnExit75` times. Each try counts against the Tirion call caps (9.1).
-- **Parsing:** stdout is expected to be one JSON object with `final_text` and `outcome` [unverified until task 14 runs real Tirion]. If stdout does not parse, the result is `failed` with reason `unparseable tirion output`, and the step still diffs the worktree: the Skeptic, not Tirion's word, decides.
+- **Parsing:** stdout is expected to be one JSON object with `final_text` and `outcome` [unverified until task 15 runs real Tirion]. If stdout does not parse, the result is `failed` with reason `unparseable tirion output`, and the step still diffs the worktree: the Skeptic, not Tirion's word, decides.
 - **Prompt in argv:** the prompt goes in `--prompt` as one argv element (no shell). It is visible to `ps` for the user who owns the process; it never contains secrets (12.2).
 
 **`bin/pbm-guard.mjs`** (plain JS, about 40 lines, reviewed by hand because it runs at the edge of the crash path):
@@ -593,7 +593,7 @@ Order inside `publish`: check cap → build commit → check remote branch → p
 6. **Phase `bugs`**: for each bug in rank order whose state is not terminal: check night caps (9.1); if a cap is hit, mark all remaining bugs `skipped_cap` and stop the loop; else run or resume its `pbm-bug` workflow and record the result (5.3).
 7. **Phase `report`**: run `pbm-report`; set phase `done`; log `night.finished`; remove the lock.
 
-SIGINT and SIGTERM: abort the current workflow's `signal` (which cancels Tirion through the supervisor) [unverified that the workflow passes the signal into tool steps; task 08 tests it], log `night.interrupted`, remove the lock, exit 130. The saved checkpoints are already on disk, so the next `pbm run` resumes the same way as after `kill -9`.
+SIGINT and SIGTERM: abort the current workflow's `signal` (which cancels Tirion through the supervisor) [unverified that the workflow passes the signal into tool steps; task 09 tests it], log `night.interrupted`, remove the lock, exit 130. The saved checkpoints are already on disk, so the next `pbm run` resumes the same way as after `kill -9`.
 
 ---
 
@@ -849,7 +849,7 @@ GitHub issue text (and, to a lesser degree, SonarQube messages and the target re
 | Model provider key | Tirion only (`PBM_TIRION_PROVIDER_KEY`) | tests, GitHub, logs |
 
 - Tirion runs with `inheritEnv: false` [verified: a parent secret was not visible, 3.5] and an explicit `env` allowlist: `PBM_TIRION_PROVIDER_KEY`, `TIRION_VORTEX_*`, `HOME` (overridden, next point), `PBM_GUARD_PIDFILE`, `TERM=dumb`, `NO_COLOR=1`.
-- `HOME` for Tirion is `config.tirion.home` (`.pbm/tirion-home`), containing only Tirion's `user-settings.toml` (copied by `pbm setup`), so Tirion cannot read `~/.ssh` or `~/.config/gh` through `$HOME`. [unverified: that a profile `env.HOME` overrides the sandbox's `HOME`, and where Tirion reads its settings from; task 05 tests the first, task 14 the second.] This does not stop a process from opening absolute paths; see 12.5.
+- `HOME` for Tirion is `config.tirion.home` (`.pbm/tirion-home`), containing only Tirion's `user-settings.toml` (copied by `pbm setup`), so Tirion cannot read `~/.ssh` or `~/.config/gh` through `$HOME`. [unverified: that a profile `env.HOME` overrides the sandbox's `HOME`, and where Tirion reads its settings from; task 05 tests the first, task 15 the second.] This does not stop a process from opening absolute paths; see 12.5.
 - The target clone at `target.repoPath` is dedicated to pbm: its `origin` URL has no credentials and it has no credential helper configured (`pbm setup` checks with `git config --get-regexp credential` and refuses if one is set). Worktrees share this clone's `.git/config`, so this matters.
 - The orchestrator never logs its environment; redaction (10.4) covers accidents.
 
@@ -920,7 +920,7 @@ Goal: SonarQube's default gate ("Sonar way") on new code: coverage ≥ 80%, dupl
 
 ### 15.1 Tirion's headless contract is unverified
 
-`--prompt`, `--format result-json`, `--cd`, `--timeout`, `--prompt-permission-mode fail-on-ask`, exit codes 0/1/2/3/75/130/143 and the `final_text` / `outcome` fields come from Tirion's docs, not from a run. Whether Tirion reads stdin, reports cost, or exposes Vortex results in its JSON is unknown. Task 14 verifies them and must update this spec.
+`--prompt`, `--format result-json`, `--cd`, `--timeout`, `--prompt-permission-mode fail-on-ask`, exit codes 0/1/2/3/75/130/143 and the `final_text` / `outcome` fields come from Tirion's docs, not from a run. Whether Tirion reads stdin, reports cost, or exposes Vortex results in its JSON is unknown. Task 15 verifies them and must update this spec.
 
 ### 15.2 How P5 (SonarQube clean) is checked
 

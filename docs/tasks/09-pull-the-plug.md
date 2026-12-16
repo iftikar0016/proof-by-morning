@@ -32,4 +32,4 @@ The hackathon's restart test, automated: kill the process mid-job, restart, and 
 
 ## Done when
 
-`npm run check` passes, the three kill tests pass five times in a row (`vitest run --repeat` or a loop in CI is not required; run it locally and say so in the session), and `scripts/pull-the-plug.sh` works on macOS.
+`npm run check` passes, the kill tests pass five runs in a row locally (say so in the session; CI runs them once), and `scripts/pull-the-plug.sh` works on macOS.

@@ -19,7 +19,7 @@
 
 ## Tests
 
-- `test/e2e/thin-slice.e2e.test.ts`: copy the fixture repo into a temp git repo, write a config with `--fake` paths and fake-tirion script `repro-then-fix.json`, run the built CLI (`node dist/cli/pbm.js run --fake`) as a child process. Assert: exit 0; ledger phase `done`; the bug is `published`; the fake GitHub holds exactly one draft PR for `pbm/gh-1`; `morning-report.md` exists and names the bug; `events.jsonl` contains, in order, `night.started`, `triage.finished`, `bug.state` to `reproducing`, `reproduced`, `fixing`, `checking`, `accepted`, `published`, and `night.finished`.
+- `test/e2e/thin-slice.e2e.test.ts`: copy the fixture repo into a temp git repo, write a config with `--fake` paths and fake-tirion script `repro-then-fix.json`, run the built CLI (`node dist/cli/pbm.js run --fake`) as a child process. Build once in a Vitest `globalSetup` (`test/e2e/global-setup.ts`) so the e2e tests always run the current code. Assert: exit 0; ledger phase `done`; the bug is `published`; the fake GitHub holds exactly one draft PR for `pbm/gh-1`; `morning-report.md` exists and names the bug; `events.jsonl` contains, in order, `night.started`, `triage.finished`, `bug.state` to `reproducing`, `reproduced`, `fixing`, `checking`, `accepted`, `published`, and `night.finished`.
 - Running `pbm run --fake` again on the finished night does nothing and exits 0.
 - `pbm status` prints the bug and its state.
 
