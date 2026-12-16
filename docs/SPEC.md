@@ -146,7 +146,7 @@ resume: status=failed ... "Durable tool step tool-node-... is started; its exter
 
 With the same journal and the tools annotated `annotations: { idempotent: true }`, the resume re-ran the step and succeeded. Without any journal, Omega prints the warning `OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT ... tool calls re-run on resume` and re-runs the step.
 
-**Decision:** do not use the Omega tool journal in v1. Our steps are idempotent by construction and keep their own step memo (section 6.3), which also lets a step know its attempt number. Pass `journal: false` to the runner; it runs without the journal warning [verified, 3.9]. Revisit if judges value the journal (section 15).
+**Decision:** do not use the Omega tool journal in v1. Our steps are idempotent by construction and keep their own step memo (section 6.3), which also lets a step know its attempt number. Pass `journal: false` to the runner; it runs without the journal warning [verified, 3.9]. Revisit for the publish step later (section 14).
 
 ### 3.5 Supervising an external CLI [verified]
 
@@ -945,7 +945,7 @@ See 12.5. Running Tirion in a container is possible but adds setup risk to a six
 
 ### 15.4 A model key for Omega agents
 
-v1 is deterministic and keyless on the Omega side. Adding LLM agent steps (14) would show more Omega features but puts a model key in the process that reads untrusted text.
+v1 is deterministic and keyless on the Omega side. Adding LLM agent steps (14) would let Triage and the Reporter use judgement, but puts a model key in the process that reads untrusted text.
 
 ### 15.5 Other risks
 
