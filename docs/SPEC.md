@@ -281,6 +281,38 @@ Read from `tirion --help`, `tirion help <topic>`, `tirion config schema` and `ti
 
 Still unverified until a provider key exists (task 02): a successful run's JSON, whether `usage` carries cost, whether the session cap stops a run cleanly and with which exit code, whether `--in-process` leaves no service process behind, Vortex in headless mode, and whether `fail-on-ask` trips on running the tests.
 
+### 3.12 Omega's Anthropic provider: request shape and failure modes [verified with `fetch` replaced; nothing sent]
+
+Omega 1.4.2's `AnthropicMessagesProvider` for `claude-opus-5-5` on the real base URL, with `globalThis.fetch` replaced by a stub that records the request and returns a canned answer (first run by the coordinator, then repeated in a second spike with our own provider wrapper in front).
+
+Request shape:
+
+```
+options {}                                              → max_tokens 4096, Omega's context-management and compaction betas
+options { thinkingEffort:"medium", maxTokens:16000 }    → thinking {type:"adaptive"}, output_config {effort:"medium"}, max_tokens 32000
+options { ..., contextManagement:false }                → no context_management, no betas
+options { thinkingEffort:"low", maxTokens:2000|4000|16000 } → max_tokens 32000      maxTokens:40000 → max_tokens 40000
+with serverTools:false, clientTools:false               → no tools field; no sampling parameters
+wrapper exposing only generate()                        → "stream" not set (a non-streaming request)
+```
+
+- With adaptive thinking Omega raises `max_tokens` to at least 32,000, whatever smaller value is set. The config therefore sets `maxTokens: 32000` explicitly, and the spend cap assumes up to 32,000 output tokens per call (9.1).
+
+Failure modes, through a workflow `agentStep`:
+
+```
+stop_reason "refusal"     → step succeeded, content ""             ; response.decline   = { kind: "classifier_refusal", ... }
+stop_reason "max_tokens"  → step succeeded, content '{"veto":tr'   ; response.truncation = { kind: "max_tokens", ... }
+HTTP 529, Omega defaults  → 4 requests over about 5.5 s, then the agent step and the whole workflow FAIL
+HTTP 529 ×5 then 200, runtime modelRetry:false, our wrapper retrying with growing waits
+                          → 6 requests, step succeeded with the answer
+HTTP 401                  → 1 request, step failed; modelErrorHttpStatus(error) = 401
+```
+
+- A refusal and a cut-off answer both look like **success** to the workflow. Only the provider response carries the signal (`decline`, `truncation`), so our wrapper must read it there (5.7).
+- `OmegaRuntime({ modelRetry: false })` turns Omega's own model retries off, so the wrapper is the one place that retries and counts requests. `modelErrorHttpStatus(error)` (exported from `@future-agi/omega-core`) gives the HTTP status without parsing messages.
+- A five-second outage with Omega's defaults kills the workflow: the reason for the outage policy in 9.3.
+
 Not tested in any spike: SonarQube, a real model, Docker, the `drain` option, `allowGraphChange`, Omega's OpenTelemetry or Future AGI cloud trace export, and runs longer than a minute.
 
 ---
@@ -351,10 +383,10 @@ export interface TriagedBug {
 export type BugState =
   | "queued" | "reproducing" | "reproduced" | "not_reproduced"
   | "fixing" | "checking" | "rejected" | "accepted"
-  | "published" | "publish_skipped_cap" | "disputed" | "gave_up" | "skipped_cap" | "errored";
+  | "published" | "publish_skipped_cap" | "disputed" | "unreviewed" | "gave_up" | "skipped_cap" | "errored";
 
 export const TERMINAL_STATES: readonly BugState[] =
-  ["not_reproduced", "published", "publish_skipped_cap", "disputed", "gave_up", "skipped_cap", "errored"];
+  ["not_reproduced", "published", "publish_skipped_cap", "disputed", "unreviewed", "gave_up", "skipped_cap", "errored"];
 
 export interface BugLedgerEntry {
   readonly key: BugKey;
@@ -460,15 +492,18 @@ queued ─▶ reproducing ─┬─▶ reproduced ─▶ fixing ─▶ checking 
                        │                    ▲                 │             └─▶ publish_skipped_cap   (PR cap reached)
                        │                    └──── rejected ◀──┤             (rules failed, or reviewer vetoed, attempt < max)
                        │                                      ├─▶ disputed    (rules passed, but the reviewer vetoed maxVetoes times)
+                       │                                      ├─▶ unreviewed  (rules passed, but no usable review could be had)
                        │                                      └─▶ gave_up     (attempt = max, or a cap hit mid-bug)
                        └─▶ not_reproduced   (question drafted in phase 3)
-any non-terminal ─▶ errored       (infrastructure failure twice, 9.3)
+any non-terminal ─▶ errored       (a non-transient failure twice, 9.3)
 queued ─▶ skipped_cap             (a night cap was hit before the bug started)
 ```
 
 `BugState` in the ledger is written by the tools during a bug and by the driver when the bug's workflow ends (5.3); it is what the run log, the report and the city show. The Omega graph decides control flow; the ledger records where each bug is.
 
 **Disputed.** The proof passed but the reviewer vetoed. A veto sends the bug back to the Fixer with the veto reason (as `Untrusted` text). After `config.agents.reviewer.maxVetoes` vetoes on one bug (default 2), the bug stops as `disputed`: no PR; the report lists it with the proof evidence and the reviewer's reasons, for a person to decide. Each veto uses a fix attempt, so `maxFixAttempts` still bounds the loop.
+
+**Unreviewed.** The review fails closed. Issue text reaches the reviewer, so a hostile report could aim for a refusal or broken JSON; that must never become a way past the review. If the rules passed and, after one fresh retry (5.7), there is still no usable review, or the agent cap is hit, the bug stops as `unreviewed`: no PR, patches kept, listed in the report as "proven, not reviewed" with the reason (`refusal`, `cut_off`, `invalid`, `stale`, `rejected`, `capped`).
 
 ### 5.2 The Omega graph (`src/workflows/bug.ts`)
 
