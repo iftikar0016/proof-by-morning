@@ -8,13 +8,13 @@ Overnight agents that take a bug backlog and leave behind fixes that are already
 
 You point it at a small TypeScript repository before bed. By morning:
 
-1. **Triage** collects bugs from GitHub issues and SonarQube, merges duplicates and ranks them.
+1. **Triage** collects bugs from GitHub issues and SonarQube. Code ranks them and merges obvious duplicates; a Triage agent then judges less obvious duplicates and likely severity.
 2. **Reproducer** has [Tirion](https://www.tirioncode.com) write a test that fails because of the bug.
 3. **Fixer** has Tirion fix the bug, with SonarQube (Vortex) checking the change.
-4. **Skeptic** accepts a fix only when the new test failed before the fix and passes after it, the rest of the suite still passes, and SonarQube is clean. Otherwise it sends the bug back with the reason, a capped number of times.
-5. **Reporter** opens draft pull requests (at most five a night, never merged) and writes a morning report. For a bug it could not reproduce, it drafts a question for the person who reported it, and does not post it.
+4. **Skeptic** accepts a fix only when the new test failed before the fix and passes after it, the rest of the suite still passes, and SonarQube is clean. These rules are code. When they pass, a reviewer agent reads the report, the test and the diff, and can veto a fix that misses the reported bug or only special-cases the test. It can never accept a fix the rules rejected. A rejected fix goes back with the reason, a capped number of times; a fix the reviewer keeps vetoing is listed as "disputed", with no pull request.
+5. **Reporter** opens draft pull requests (at most five a night, never merged) and writes a morning report. A Reporter agent writes the summary and, for a bug it could not reproduce, a question for the person who reported it, which is not posted. Every number, state and link in the report comes from code.
 
-The agents will run on [Omega](https://github.com/future-agi/omega). Progress is saved after every step, so if the process is killed it resumes where it stopped without redoing finished work.
+The agents will run on [Omega](https://github.com/future-agi/omega). The Triage, Skeptic reviewer and Reporter agents are model-backed Omega agents (Anthropic API) with no tools. The Reproducer and Fixer run Tirion as Omega-supervised subprocesses. Progress is saved after every step, so if the process is killed it resumes where it stopped, without redoing finished work or paying twice for a finished model call.
 
 ## Documents
 
@@ -26,6 +26,7 @@ The agents will run on [Omega](https://github.com/future-agi/omega). Progress is
 - **Tirion** (Sonar's coding agent) is the main coding tool: it will write the product code from the tasks in `docs/tasks/`. At runtime, the agents will also call Tirion to write tests and fixes.
 - **SonarQube Cloud** will check every change, both while the project is built and at runtime through Vortex.
 - **Omega** (Future AGI) will run the agents and save their progress.
+- **Anthropic API** will power the three Omega agents at runtime.
 
 ### Other AI tools used
 
