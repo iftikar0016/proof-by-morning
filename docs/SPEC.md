@@ -170,7 +170,7 @@ cancel: session=cancelled exitCode=130 cancelled=true
 trace kinds: agent.task.delegated, subagent.started, subagent.finished, agent.task.completed, agent.commitment.updated, subagent.failed, subagent.timed_out, subagent.cancelled
 ```
 
-- **Task passing:** the `task` string is written to the child's **stdin**; `stdin: ""` on `start()` replaces it. `args` are passed as an argv array with no shell. We pass the prompt with `--prompt` in `args` and send an empty stdin, because Tirion's documented headless interface is `--prompt` [unverified that Tirion ignores stdin].
+- **Task passing:** the `task` string is written to the child's **stdin**; `stdin: ""` on `start()` replaces it. `args` are passed as an argv array with no shell. Tirion reads piped stdin (3.11), so we pass `--prompt -` and send the prompt as the task on stdin, which also keeps it out of `ps` output.
 - **Exit codes:** Omega maps only 0 to `succeeded`; every other code is `failed`. Exit 75 (Tirion "provider connection lost, safe to retry") is **not** distinguished: our adapter reads `result.exitCode` itself. A timeout reports `exitCode: 1`, not 143; use `status === "timed_out"`.
 - **Timeout and cancel** kill the whole process group (SIGTERM, then SIGKILL after 1.5 s), grandchildren included. The child is spawned `detached`, as its own process group leader (read in `sandbox.js`).
 - **Env isolation:** with `inheritEnv: false` the child gets only `PATH`, `HOME`, temp-dir variables, Omega's own variables and the profile's `env`. A secret set in the parent (`PARENT_SECRET`) was not visible. **`HOME` is the real home directory**, so the child can read `~/.ssh`, `~/.config/gh` and the like. Section 12 addresses this.
@@ -226,7 +226,62 @@ sweepStaleSessions: swept 1 -> failed
 - (c) Aborting the `signal` passed to `runner.run(workflow, { input, signal })` reaches a tool step as `context.signal`; the run ends `failed` within milliseconds. A tool must pass `context.signal` on to `SubagentSupervisor.start({ signal })`.
 - (d) A profile's `env.HOME` overrides the `HOME` that `LocalSandbox` passes to the child.
 
-Not tested in the spike: Tirion itself, SonarQube, a real model, Docker, the `drain` option, `allowGraphChange`, Omega's OpenTelemetry or Future AGI cloud trace export, and runs longer than a minute.
+### 3.10 Model-backed agent steps [verified]
+
+An `agentStep` built from `agent({ id: "triage-agent", name: "Triage agent", model, tools: [], instructions })` ran inside a checkpointed workflow with a keyless stub provider (`functionModel` from `@future-agi/omega-core/testing`). The agent's answer feeds a `validate` tool step that schema-checks it and falls back.
+
+```
+[valid] status=succeeded judge=succeeded output={"source":"agent","duplicates":[["gh-3","gh-9"]],"severity":{"gh-3":"high"}}
+[invalid text] status=succeeded judge=succeeded output={"source":"fallback","duplicates":[],"severity":{}}
+[invalid text, agent output schema set] status=succeeded judge=succeeded output={"source":"fallback",...}
+[kill] child 7037 SIGKILL while the Triage agent's model call was in flight
+[kill] saved checkpoint: phase=after_superstep completed=[in] next=[judge]
+resume pid 7040: status=succeeded output={"source":"agent",...}
+[kill] model calls: triage-agent@7037 triage-agent@7040
+[memo] after re-resume from the pre-agent checkpoint: model calls=2 memo hits=1
+[trace] run.started data: {"agentId":"triage-agent","agentName":"Triage agent",...}
+[trace] events naming the agent: agent.context_lease.created, agent.message.sent, agent.task.delegated, run.started, agent.contract.evaluated, run.checkpointed, workflow.step.finished
+[events] agent node: {"kind":"workflow.step.started","nodeId":"judge","nodeKind":"agent"}
+```
+
+- A model call cut off by the kill is made again on resume (`triage-agent@7037`, then `@7040`): that call is paid twice, unavoidably.
+- A call that **finished** is not paid twice when a memoising wrapper sits around the provider: re-resuming from the checkpoint taken before the agent step gave a memo hit and no new call. The wrapper keys on the agent id and the request messages (section 5.7).
+- **`agent({ output: ... })` is not enforced inside a workflow `agentStep`**: with a schema set and non-JSON text returned, the step still succeeded. Validation must be our own tool step after the agent.
+- `agents:` on `AgentWorkflowRunner` takes `AgentSpec`s: pass `agent(...).spec` (passing the `agent(...)` object gave `references unknown agent`).
+- The agent's id and name appear in Omega's trace (`run.started`), and `onEvent` marks the node `nodeKind: "agent"`.
+
+A second spike put the reviewer agent into the skeptic loop (`fix → skeptic → review (only if rules passed) → verdict`, loop from `verdict` back to `fix`):
+
+```
+steps=in>fix>skeptic>verdict>fix>skeptic>review>verdict>fix>skeptic>review>verdict>publish>out
+verdict pass 1 got review=null                      (rules failed; reviewer skipped)
+verdict pass 2 got review="{"veto":true,...}"       (rules passed; reviewer vetoed)
+verdict pass 3 got review="{"veto":false,...}"      (accepted)
+reviewer calls=2
+```
+
+- A template that names a node that has not run in this run (`{{nodes.review.content}}` on pass 1) resolves to `null`, not an error.
+- On a later pass where the rules fail, `nodes.review` still holds the **previous** pass's answer. The `verdict` tool therefore reads the review only when this attempt's rules passed (then the review is from this pass), and checks that the answer echoes the attempt number.
+
+### 3.11 Tirion 0.5.0.983: what its help and `doctor` settle [verified from help text; no model call]
+
+Read from `tirion --help`, `tirion help <topic>`, `tirion config schema` and `tirion doctor`, all run with `TIRION_HOME` and `HOME` pointed at a scratch folder so the user's `~/.tirion` was not read or changed. No provider key was available, so nothing here comes from a real model run.
+
+| Question | Answer |
+|---|---|
+| Headless flags | `-p/--prompt <text>`; `--prompt -` reads the prompt from stdin, and "without `--prompt -`, piped stdin is read automatically and prepended to the first prompt". `-C/--cd <dir>`. `--mode ask\|plan\|build\|orchestrate\|freehand`. `--format text\|jsonl\|result-json`. `--result-file <file>`. `-o/--output-last-message <file>`. `--output-schema <json\|@file>`. `--timeout <seconds>` (exits 143). `--ephemeral`. `--session-id <id>` (caller-chosen, must not start with `sess_`) with `--resume-existing`. `--session-storage-dir`. |
+| Exit codes | 0 success; 1 failed; 2 usage error; 3 not found; 75 provider unreachable after retrying, safe to re-run; 130 SIGINT; 143 SIGTERM, `--timeout` expiry, or stopped by an update. |
+| Access levels | `--access manual\|workspace\|auto\|full` (full only when `permissions.full_access_available`). `--access-profile <name>` for a custom level. |
+| `--prompt-permission-mode` | `auto-approve-ask`, `allow-and-record` (default), `fail-on-ask`. Help: "fail-on-ask therefore does not make policy stricter by itself—it fails the run when the selected preset or configured rules produce an Ask." Network asks are refused in unattended runs unless `--allow-network[=hosts]` or `permissions.unattended_network_consent`. |
+| OS sandbox | `--shell-sandbox required\|best-effort\|off\|external`. `doctor` on this Mac: "backend macos-sandbox-exec: sandbox-exec present; deny-default Seatbelt profile enforces filesystem + network; configured mode=best_effort network=registries_by_default". |
+| Cost caps | No per-run cost flag. Setting `limits.session_cost_cap_usd`, env `TIRION_SESSION_COST_CAP_USD`: "Stop any request to the model that could take spending past this cap". `--max-model-requests <N>` limits model requests per turn. `limits.max_tool_calls_per_turn` (`TIRION_MAX_TOOL_CALLS_PER_TURN`). |
+| Isolation | `TIRION_HOME` holds settings, auth, state and every workspace's data; `tirion storage paths` honoured a scratch `TIRION_HOME`. It is the better isolation handle; also override `HOME` so `$HOME` does not lead to `~/.ssh`. `permissions.shell_sandbox.hide_credentials_from_commands = true` keeps credential variables away from commands Tirion runs (default "Automatic": shared while the sandbox keeps commands offline). `TIRION_DISABLE_TELEMETRY`, `TIRION_DISABLE_UPDATE_CHECK`, `TIRION_DISABLE_SELF_UPDATE` are honoured (doctor lists them as overrides). |
+| Background service | Help for sessions: interactive sessions run in a background service that outlives the terminal; `--in-process` keeps the session in the launching process. Whether a `--prompt` run uses the service by default is not stated; **always pass `--in-process`**, or our process-group kill and guard would not reach the real work. |
+| `result-json` shape | From a run that failed before any model call (no provider configured), exit 1: `{"schema_version":1,"outcome":{"status":"failed"},"exit_code":1,"exit_classification":"failure","tools":{...},"permissions":{"mode":"fail-on-ask",...},"usage":{},"model_steps":0,"sandbox_degraded":false,"approval_bypass":false,"error":"..."}`. Fields of a successful run (answer text, cost) are not seen yet; read the answer from `--output-last-message`. |
+
+Still unverified until a provider key exists (task 02): a successful run's JSON, whether `usage` carries cost, whether the session cap stops a run cleanly and with which exit code, whether `--in-process` leaves no service process behind, Vortex in headless mode, and whether `fail-on-ask` trips on running the tests.
+
+Not tested in any spike: SonarQube, a real model, Docker, the `drain` option, `allowGraphChange`, Omega's OpenTelemetry or Future AGI cloud trace export, and runs longer than a minute.
 
 ---
 
