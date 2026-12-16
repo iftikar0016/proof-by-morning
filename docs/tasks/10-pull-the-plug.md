@@ -28,6 +28,7 @@ The hackathon's restart test, automated: kill the process mid-job, restart, and 
 - Kill during `reproduce` instead: after restart, reproduce runs again from a fresh worktree and the end state is the same.
 - Kill twice (during reproduce, then during fix): still one PR, still `published`.
 - Kill while the Skeptic reviewer's stub model call hangs: after restart the bug is `published`, and fake-tirion was not called again.
+- Kill during an outage wait inside the agent wrapper: after restart the wait starts again from zero (it is not stored), and the bug finishes once the stub recovers.
 - A second `pbm run` while the first is alive exits 3.
 - SIGINT during `fix`: exit 130, `night.interrupted` logged, lock released, no fake-tirion left; restart finishes the night.
 

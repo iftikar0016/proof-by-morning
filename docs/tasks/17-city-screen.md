@@ -16,6 +16,7 @@ A live view of the night: a city skyline at night with one window per bug, which
 
 ## Tests
 
+- The reducer over a recorded night with a pause (`night.paused`, heartbeats with `waiting`, `night.unpaused`): the city shows "waiting", never a blackout.
 - The reducer over a recorded night with a kill and resume: window colours after each event; blackout after 30 s without events (injected clock); relight on `night.resumed`.
 - The tail reader: appended lines are emitted once, a partial last line is held until complete.
 - Server: SSE endpoint sends existing events then new ones (start the server on port 0 in the test).
