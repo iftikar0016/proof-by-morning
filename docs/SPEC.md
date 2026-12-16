@@ -873,11 +873,11 @@ One file, `pbm.config.json` at the working directory (or `--config <path>`), val
     "home": ".pbm/tirion-home"                 // TIRION_HOME given to Tirion; HOME = <home>/home (12.2)
   },
   "agents": {
-    "model": "claude-sonnet-4-5",              // an Anthropic model id; checked against Omega's provider in task 12
-    "timeoutSeconds": 120,
-    "maxOutputTokens": 2000,
+    "model": "claude-opus-5-5",                // Anthropic model id; Omega's provider wiring checked in task 12
+    "timeoutSeconds": 180,
+    "maxOutputTokens": 16000,                  // room for adaptive thinking; answers themselves are short
     "maxCallsPerNight": 80,
-    "pricing": { "inputUsdPerMTok": 3, "outputUsdPerMTok": 15 },   // used to count agent spend; set to the model's real price
+    "pricing": { "inputUsdPerMTok": 4, "outputUsdPerMTok": 20 },   // Claude Opus 5.5 list price; counts agent spend
     "reviewer": { "maxVetoes": 2 }
   },
   "spend": { "maxUsdPerNight": 15 },           // agents + Tirion together (9.1)
