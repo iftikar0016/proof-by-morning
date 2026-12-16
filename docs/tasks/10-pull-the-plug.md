@@ -1,4 +1,4 @@
-# Task 09: Pull the plug
+# Task 10: Pull the plug
 
 ## Goal
 
@@ -10,7 +10,7 @@ The hackathon's restart test, automated: kill the process mid-job, restart, and 
 
 ## Files
 
-- `src/night/driver.ts`: add SPEC 6.5 step 1 (lock, using `acquireLock` from task 02, with an `isOurProcess` that checks the command line), step 2 (`killOrphans` from task 05, logging `orphan.killed`) and `night.resumed` with `lastSeq`, `gapMs`, `previousPid`, `bugsDone`, `currentBug`. Record each process start and end in `ledger.processes`.
+- `src/night/driver.ts`: add SPEC 6.5 step 1 (lock, using `acquireLock` from task 03, with an `isOurProcess` that checks the command line), step 2 (`killOrphans` from task 05, logging `orphan.killed`) and `night.resumed` with `lastSeq`, `gapMs`, `previousPid`, `bugsDone`, `currentBug`. Record each process start and end in `ledger.processes`.
 - SIGINT and SIGTERM handling: abort the running workflow's `signal`, log `night.interrupted`, release the lock, exit 130. The abort reaches tools as `context.signal` (SPEC 3.9 (c)); pass it to the Tirion adapter's `supervisor.start({ signal })`.
 - `src/fakes/`: a fake-tirion script `hang-on-fix.json` (call 1 writes the test, call 2 hangs forever writing `heartbeat.log`, call 3 writes the fix).
 - `scripts/pull-the-plug.sh`: a manual demo for the video: starts `pbm run --fake` on a scratch copy of the fixture, waits for `step.started` of `fix` in `events.jsonl`, `kill -9`s the pbm process by its pid, shows that no fake-tirion is left, restarts, and prints the resumed run log lines.
@@ -27,6 +27,7 @@ The hackathon's restart test, automated: kill the process mid-job, restart, and 
   - `step.finished` for `reproduce` in the second process has `memo: true`, or `reproduce` did not start at all in the second process.
 - Kill during `reproduce` instead: after restart, reproduce runs again from a fresh worktree and the end state is the same.
 - Kill twice (during reproduce, then during fix): still one PR, still `published`.
+- Kill while the Skeptic reviewer's stub model call hangs: after restart the bug is `published`, and fake-tirion was not called again.
 - A second `pbm run` while the first is alive exits 3.
 - SIGINT during `fix`: exit 130, `night.interrupted` logged, lock released, no fake-tirion left; restart finishes the night.
 
