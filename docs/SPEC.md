@@ -403,11 +403,11 @@ export interface TirionRequest {
 }
 export interface TirionResult {
   readonly status: "ok" | "failed" | "retryable" | "timed_out" | "cancelled";
-  // ok: exit 0. retryable: exit 75. failed: 1, 2, 3 or anything else. timed_out / cancelled: from the Omega session status.
+  // ok: exit 0. retryable: exit 75. timed_out: 143 or Omega timeout. cancelled: 130 or Omega cancel. failed: anything else (3.11).
   readonly exitCode: number;
-  readonly finalText: Untrusted;            // from --format result-json .final_text
-  readonly outcome?: string;                // .outcome
-  readonly sessionId?: string;              // Tirion's session id, if the JSON has one [unverified]
+  readonly finalText: Untrusted;            // from --output-last-message
+  readonly outcome?: string;                // result-json .outcome.status
+  readonly sessionId: string;               // the --session-id we passed
   readonly costUsd?: number;                // if the JSON reports cost [unverified]; otherwise undefined
   readonly durationMs: number;
   readonly stderrTail: string;              // last 4 KB, redacted (10.4)
@@ -1066,7 +1066,7 @@ GitHub issue text (and, to a lesser degree, SonarQube messages and the target re
 ### 12.3 Untrusted text handling
 
 - Issue text is typed `Untrusted` and reaches a prompt only through the framing in section 11.
-- Tirion's `final_text` is also `Untrusted`: never executed, never parsed for decisions, only shown (redacted, truncated) in the run log.
+- Tirion's answer text (`finalText`) is also `Untrusted`: never executed, never parsed for decisions, only shown (redacted, truncated) in the run log.
 - The gate is deterministic code. Its rules (section 7) look only at test results and diffs. The Skeptic reviewer agent reads the issue text but can only veto (5.2), so an injection can at worst block a fix, never pass one.
 - The three agents have `tools: []` and answer schema-checked JSON; their text is `Untrusted` wherever it goes next (5.7).
 - PR titles are built by us: `fix: <bug key> <issue title, first 60 chars, with "@" replaced by "＠" and backticks removed>`. PR bodies are templates; any quoted issue text is put in a fenced block, with `@` mentions neutralised and links not rendered as links. PRs are drafts and never merged by pbm.
