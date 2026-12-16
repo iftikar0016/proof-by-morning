@@ -412,7 +412,7 @@ export interface Ledger {
   readonly backlog: readonly TriagedBug[];  // empty until triage finishes
   readonly bugs: Readonly<Record<BugKey, BugLedgerEntry>>;
   readonly counters: {
-    readonly tirionCalls: number; readonly agentCalls: number; readonly prsOpened: number;
+    readonly tirionCalls: number; readonly agentCalls: number; readonly agentRequests: number; readonly prsOpened: number;
     readonly spendUsd: { readonly agents: number; readonly tirion: number; readonly tirionUnmeasuredCalls: number };
   };
   readonly processes: readonly { readonly pid: number; readonly startedAt: string; readonly endedAt?: string; readonly endReason?: string }[];
@@ -623,7 +623,7 @@ const done = await supervisor.wait(session.id);
 All flags above appear in Tirion 0.5.0.983's help (3.11). Which of them a real run needs (for example whether `fail-on-ask` trips when Tirion runs the tests, and the allow rules that avoid it) is settled in task 02.
 
 - **Status mapping:** `done.status === "timed_out"` → `timed_out`; `"cancelled"` → `cancelled`; else by `done.result.exitCode`: 0 → `ok`, 75 → `retryable`, 143 → `timed_out` (Tirion's own `--timeout`), 130 → `cancelled`, else `failed`. Exit codes from Tirion's help (3.11).
-- **Retry:** on `retryable`, wait 30 s, then 120 s, and try again, at most `config.tirion.retryOnExit75` times. Each try counts against the Tirion call caps (9.1).
+- **Retry:** on `retryable` (exit 75: the provider was unreachable after Tirion's own retries; Tirion's help says the same command is safe to run again), follow the outage policy of 9.3: wait 30 s, 60 s, 120 s, then every 5 min, within `config.outage.budgetMinutes` and the night deadline, then report `retryable` to the step. A try that exits 75 is **not** counted against the Tirion call caps (it got no model answer), but each try still runs under the per-call `TIRION_SESSION_COST_CAP_USD`, and any cost its result reports is added to `spendUsd.tirion`. Each try uses a new `--session-id` (`-t<try>`).
 - **Parsing:** read `--result-file` (`schema_version` 1; `outcome.status`, `exit_code`, `exit_classification`, `usage`, `error` seen in 3.11) and the answer text from `--output-last-message`. Unknown fields are ignored; a missing or unparseable file gives `failed` with reason `unparseable tirion result`, and the step still diffs the worktree: the Skeptic, not Tirion's word, decides. Cost is read from `usage` if a real run shows it there [unverified].
 - **Dependencies in the worktree:** Tirion runs the tests while it works, so `freshWorktree` links `node_modules` from the night's dependency cache (12.4) into each worktree.
 
@@ -911,21 +911,23 @@ One file, `pbm.config.json` at the working directory (or `--config <path>`), val
     "command": "tirion",
     "timeoutMinutes": 15,                      // per Tirion call
     "maxCallsPerNight": 60,
-    "maxCallsPerBug": 6,                       // reproduce + fixes + exit-75 retries
-    "retryOnExit75": 2,
+    "maxCallsPerBug": 6,                       // reproduce + fixes (exit-75 tries are not counted, 5.6)
     "maxModelRequestsPerTurn": 80,             // --max-model-requests
     "maxUsdPerCall": 2.0,                      // TIRION_SESSION_COST_CAP_USD, lowered to what the night has left (9.1)
     "home": ".pbm/tirion-home"                 // TIRION_HOME given to Tirion; HOME = <home>/home (12.2)
   },
   "agents": {
     "model": "claude-opus-5-5",                // Anthropic model id; Omega's provider wiring checked in task 12
-    "timeoutSeconds": 180,
-    "maxOutputTokens": 16000,                  // room for adaptive thinking; answers themselves are short
-    "maxCallsPerNight": 80,
+    "timeoutSeconds": 300,                     // per request (non-streaming, 3.12)
+    "maxTokens": 32000,                        // what Omega sends anyway with adaptive thinking (3.12); the spend check assumes it
+    "effort": { "triage": "low", "reviewer": "medium", "reporter": "low" },   // adaptive thinking at this effort
+    "contextManagement": false,                // single short calls: no clearing, no compaction betas
+    "maxCallsPerNight": 80,                    // logical calls (5.7); the usability retry counts as one
     "pricing": { "inputUsdPerMTok": 4, "outputUsdPerMTok": 20 },   // Claude Opus 5.5 list price; counts agent spend
     "reviewer": { "maxVetoes": 2 }
   },
   "spend": { "maxUsdPerNight": 15 },           // agents + Tirion together (9.1)
+  "outage": { "budgetMinutes": 20, "pauseMinutes": 5 },   // 9.3: retry window per call; pause between health checks
   "sandbox": { "tests": "docker", "image": "node:22-bookworm-slim", "memory": "2g", "cpus": 2, "testTimeoutMinutes": 10 },
   "publish": { "mode": "draft-pr", "label": "proof-by-morning" },   // "dry-run": everything except push and PR
   "paths": { "state": ".pbm", "runs": "runs" }
@@ -958,11 +960,22 @@ Checked by `src/night/caps.ts`, a pure function of the ledger, the config and th
 - Tests: the sandbox kills the container after `sandbox.testTimeoutMinutes`; a timed-out run fails the rule that needed it, with reason `tests timed out`.
 - No step-level `config.timeout` in the Omega graph in v1 [unverified interplay with tool steps].
 
-### 9.3 Infrastructure failures
+### 9.3 Failures and outages
 
-A tool that throws (Docker down, git error, GitHub 5xx after its own retries) fails the Omega run (`status: "failed"`, checkpoint phase `failed`). The driver resumes it once from the failed checkpoint (Omega re-runs only the failed node, per the `resume` docs). A second failure marks the bug `errored` with the message (redacted) and moves on. Three `errored` bugs in a row stop the night with reason `infrastructure unhealthy`.
+A six-hour unattended night must ride out short outages and stop only for problems that will not fix themselves.
 
-GitHub and SonarQube HTTP calls retry 429 and 5xx three times with backoff (1 s, 4 s, 16 s) inside the adapter.
+**Transient failures** (the model API answering 429, 5xx or 529, a network error, Tirion exit 75, Docker not answering, GitHub or SonarQube 5xx):
+
+1. **Inside the call.** The agent wrapper (5.7) and the Tirion adapter (5.6) wait and retry with growing delays (agents: 5 s doubling to at most 2 min between requests; Tirion: 30 s, 60 s, 120 s, then 5 min) for up to `outage.budgetMinutes` (20) per call, never past the night deadline. Every wait is logged as `provider.waiting { who, status, attempt, delayMs, waitedMs }`. GitHub and SonarQube adapters retry 429 and 5xx three times (1 s, 4 s, 16 s) and then report a transient failure.
+2. **When a call's budget runs out**, the tool throws `TransientOutageError` and the Omega run fails. The driver does **not** count this against the bug. It enters a **pause**: logs `night.paused { reason, since }`, waits `outage.pauseMinutes`, runs a cheap health check, and repeats until the check passes or the deadline comes. Then it logs `night.unpaused { pausedMs }` and resumes the same bug's workflow from its checkpoint (the failed node re-runs, finished nodes do not).
+3. **Health check** (`src/night/health.ts`), no model tokens spent: `GET https://api.anthropic.com/v1/models` with the agents' key (free); a TCP+TLS connection to Tirion's provider host taken from its settings; `docker version`; `git ls-remote` on the target remote only if a publish is next.
+4. **Heartbeats continue** during every wait and pause (the heartbeat timer runs independently of the awaited call), with `waiting: { reason, since }` in the heartbeat data, so the city screen shows "waiting" and not a blackout.
+
+**Unrecoverable failures** stop the night at once, with reason, a morning report and exit code 5: the model API answering 401 or 403 (`ProviderAuthError`: a bad or revoked key will not fix itself), Tirion failing the same way, the config failing validation, the disk full (`ENOSPC`), or the lock taken by another process. Three 400 answers in a row from the model API on different calls are also treated as a configuration error (for example a wrong model id) and stop the night.
+
+**Bug-level failures** (anything else a tool throws: a git error on that bug's worktree, an unparseable Tirion result twice, a proof run that crashes): the driver resumes once from the failed checkpoint; a second failure marks the bug `errored` with the redacted message and moves on. There is no longer an "errored in a row" stop: repeated errors that are really an outage are caught by the health check before the next bug starts (the driver runs it after any `errored` bug, and pauses if it fails).
+
+**Deadline.** Waits and pauses never extend the night: when the deadline passes during a pause, the driver goes straight to phase 3 (the report), and the bug in progress keeps its last state.
 
 ---
 
@@ -998,7 +1011,8 @@ export type EventType =
   | "bug.state" | "bug.restarted"
   | "step.started" | "step.finished"
   | "tirion.started" | "tirion.finished"
-  | "agent.call" | "triage.fallback" | "review.result" | "review.invalid"
+  | "agent.call" | "agent.unusable" | "provider.waiting" | "night.paused" | "night.unpaused" | "night.stopped"
+  | "triage.fallback" | "review.result" | "review.unusable"
   | "proof.result" | "pr.opened" | "question.drafted" | "sonar.disagreed";
 ```
 
@@ -1010,7 +1024,7 @@ export type EventType =
 | `night.resumed` | `{ lastSeq, gapMs, previousPid, bugsDone, currentBug?: BugKey }` |
 | `night.interrupted` | `{ signal }` |
 | `night.finished` | `{ counts: Record<BugState, number>, prs, tirionCalls, durationMs }` |
-| `heartbeat` | `{ intervalMs: 15000, currentBug?: BugKey, step?: string }` (written every 15 s) |
+| `heartbeat` | `{ intervalMs: 15000, currentBug?: BugKey, step?: string, waiting?: { reason, since } }` (written every 15 s, also during waits and pauses) |
 | `orphan.killed` | `{ pid, pgid }` |
 | `cap.hit` | `{ cap: string, detail: string }` |
 | `triage.finished` | `{ bugs: { key, rank, title, members, source }[] }` (titles redacted and cut to 120 chars) |
@@ -1018,10 +1032,14 @@ export type EventType =
 | `bug.restarted` | `{ reason }` |
 | `step.started` / `step.finished` | `{ role: "triage" \| "reproducer" \| "fixer" \| "skeptic" \| "reporter", node: string, pass?: number, durationMs?: number, memo?: boolean }` (`memo: true` when the step returned its memo without working) |
 | `tirion.started` / `tirion.finished` | `{ role, try: number, exitCode?, status?, durationMs?, costUsd? }` |
-| `agent.call` | `{ agent: "triage-agent" \| "skeptic-reviewer" \| "reporter-agent", memo: boolean, durationMs, inputTokens?, outputTokens?, costUsd? }` |
+| `agent.call` | `{ agent: "triage-agent" \| "skeptic-reviewer" \| "reporter-agent", memo: boolean, requests, waitedMs, durationMs, usable: boolean, inputTokens?, outputTokens?, costUsd? }` |
+| `agent.unusable` | `{ agent, reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped", tries }` |
+| `provider.waiting` | `{ who: "agents" \| "tirion" \| "github" \| "sonar" \| "docker", status?, attempt, delayMs, waitedMs }` |
+| `night.paused` / `night.unpaused` | `{ reason, since }` / `{ pausedMs, checks }` |
+| `night.stopped` | `{ reason, unrecoverable: true }` (bad key, config, disk, lock) |
 | `triage.fallback` | `{ reason }` |
 | `review.result` | `{ veto, capturesReportedBug, specialCasesTest, vetoes, disputed }` (the reason text stays out of events; it is in the ledger as `Untrusted`) |
-| `review.invalid` | `{ reason: "missing" \| "schema" \| "stale" \| "capped" }` |
+| `review.unusable` | `{ reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped" }` (the bug ends `unreviewed`) |
 | `sonar.disagreed` | `{ pr, detail }` |
 | `proof.result` | `{ accepted, rules: { id, pass, detail }[] }` |
 | `pr.opened` | `{ number, url, branch, existed: boolean }` |
@@ -1040,9 +1058,10 @@ The screen is a separate process (`pbm city`) that tails `events.jsonl`, so it o
   - dark: `queued`, `reproducing`, `skipped_cap`
   - red: `reproduced`, `fixing`, `checking`, `rejected` (reproduced, not yet proven)
   - green: `accepted`, `published`, `publish_skipped_cap` (fixed and proven)
-  - amber: `disputed` (proven by the rules, vetoed by the reviewer)
+  - amber: `disputed` (proven by the rules, vetoed by the reviewer) and `unreviewed` (proven by the rules, no usable review), with different markers
   - grey (unlit, with a marker): `not_reproduced`, `gave_up`, `errored`
 - **Activity:** `step.started` / `tirion.started` make the current bug's window flicker.
+- **Waiting:** while the latest heartbeat has `waiting`, or between `night.paused` and `night.unpaused`, the city dims and shows "waiting for <who>" with the time waited; it is not a blackout.
 - **Blackout:** when no event (heartbeat included) has arrived for 2 × `intervalMs` (30 s), or the `pid` of the last event is no longer alive (the screen runs on the same machine), all windows go black.
 - **Relight:** on `night.resumed`, windows return to their colours, and a banner shows `gapMs` and that finished bugs were not redone (`step.finished` with `memo: true` count).
 
@@ -1056,7 +1075,7 @@ Applied to every string written to `runs/`, to PR bodies and to question drafts:
 2. Table: rank, key (linked), title, final state, attempts, PR link or reason.
 3. Per proven bug: the new test's name, the red output excerpt (P1), P2 and P3 counts, P5 result, and the PR link.
 4. Per rejected or given-up bug: each attempt's first failing rule.
-5. Disputed bugs: proof evidence and the reviewer's reasons. Questions drafted by the Reporter agent, with paths. Nothing posted.
+5. Disputed and unreviewed bugs: proof evidence, the reviewer's reasons or why no review was usable, and where the patches are. Pauses and waits: how long, for what. Questions drafted by the Reporter agent, with paths. Nothing posted.
 6. Caps hit, Tirion calls, measured spend (or "not measured"), errors.
 7. Footer: how to verify a PR locally (`git fetch origin pbm/<key> && npx vitest run <test file>`).
 
