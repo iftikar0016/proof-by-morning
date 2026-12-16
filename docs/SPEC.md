@@ -75,7 +75,7 @@ pbm city (separate process) ──▶ tails events.jsonl, draws the night city
 | Reproducer | `reproduce` | Tirion (`--mode build`), an Omega-supervised subagent, in a fresh worktree | test files only (enforced, 7.2) |
 | Fixer | `fix` | Tirion with Vortex, an Omega-supervised subagent, in a fresh worktree | source files only (enforced, 7.2) |
 | Skeptic | `skeptic` (tool: proof rules P0 to P5), `review` (**agent**), `verdict` (tool) | deterministic rules decide; the **Skeptic reviewer agent** runs only after they pass and can only veto | no |
-| Reporter | `publish`, `question`, `dispute`, `giveup` (tools) + `pbm-report` workflow: `facts` (tool), `reporter_agent` (**agent**), `render` (tool) | deterministic publishing; the **Reporter agent** writes the report's summary paragraph and the question drafts from structured facts | no; pushes a branch it built from proven patches |
+| Reporter | `publish`, `question`, `dispute`, `unreviewed`, `giveup` (tools) + `pbm-report` workflow: `facts` (tool), `reporter_agent` (**agent**), `render` (tool) | deterministic publishing; the **Reporter agent** writes the report's summary paragraph and the question drafts from structured facts | no; pushes a branch it built from proven patches |
 
 **The gate stays code.** Acceptance needs every deterministic rule (section 7) to pass. The reviewer agent sees untrusted issue text, so it is only allowed to say no: whatever an issue makes it write, it cannot turn a failing proof into a pass. Section 5.7 has the agent contracts.
 
@@ -516,10 +516,11 @@ Workflow id `pbm-bug`, version `1`. All work nodes are `toolStep`s whose tools a
 | `fix` | tool | `{ attempt: number, capped: boolean, fixPatch?: PatchRef, reason?: string }` |
 | `skeptic` | tool | `{ attempt: number, rulesPassed: boolean, capped: boolean, verdict: ProofVerdict, reviewInput?: string }` |
 | `review` | **agent** (Skeptic reviewer) | text that should be `ReviewerOutput` JSON (5.7); input `{{nodes.skeptic.content.reviewInput}}` |
-| `verdict` | tool | `{ attempt, accepted: boolean, disputed: boolean, capped: boolean, vetoed: boolean, reason: string }`; arguments include `review: "{{nodes.review.content}}"` |
+| `verdict` | tool | `{ attempt, accepted: boolean, disputed: boolean, unreviewed: boolean, capped: boolean, vetoed: boolean, reason: string }`; arguments include `review: "{{nodes.review.content}}"` |
 | `publish` | tool | `{ state: "published" \| "publish_skipped_cap", pr?: {...} }` |
 | `question` | tool | `{ state: "not_reproduced" }` (the draft text is written by the Reporter agent in phase 3) |
 | `dispute` | tool | `{ state: "disputed", reason: string }` |
+| `unreviewed` | tool | `{ state: "unreviewed", reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped" }` |
 | `giveup` | tool | `{ state: "gave_up", reason: string }` |
 | `out` | output | `inputFrom: "nodes"` |
 
@@ -536,19 +537,21 @@ workflowEdge("review", "verdict"),
 { id: "verdict-retry", source: "verdict", target: "fix",
   loop: { until: { any: [ { path: "output.content.accepted", equals: true },
                           { path: "output.content.disputed", equals: true },
+                          { path: "output.content.unreviewed", equals: true },
                           { path: "output.content.capped",   equals: true } ] },
           maxPasses: config.night.maxFixAttempts } },                    // `any` in a loop condition: [verified, 3.9]
 workflowEdge("verdict", "publish", { condition: { path: "output.content.accepted", equals: true } }),
 workflowEdge("verdict", "dispute", { condition: { path: "output.content.disputed", equals: true } }),
+workflowEdge("verdict", "unreviewed", { condition: { path: "output.content.unreviewed", equals: true } }),
 workflowEdge("verdict", "giveup", { kind: "fallback" }),               // REQUIRED: see 3.2
-workflowEdge("publish", "out"), workflowEdge("question", "out"), workflowEdge("dispute", "out"), workflowEdge("giveup", "out"),
+workflowEdge("publish", "out"), workflowEdge("question", "out"), workflowEdge("dispute", "out"), workflowEdge("unreviewed", "out"), workflowEdge("giveup", "out"),
 ```
 
 The shape (conditional agent step, fallback around it, loop from `verdict`) was run in the spike (3.10).
 
 Rules:
 
-- **`verdict` logic** (pure function in `src/roles/skeptic.ts`): if this attempt's `rulesPassed` is false → `accepted: false`, reason = first failing rule. If true → parse `review` with the `ReviewerOutput` schema; the review counts only if it parses **and** its `attempt` equals this attempt (otherwise it may be a stale answer from an earlier pass, 3.10). A valid review with `veto: true` → `vetoed: true`, `vetoes + 1`, `disputed` when `vetoes` reaches `maxVetoes`. A missing, invalid or stale review → treated as no veto, logged as `review.invalid`, and the report marks the bug "accepted without review". The reviewer can therefore only ever turn a yes into a no.
+- **`verdict` logic** (pure function in `src/roles/skeptic.ts`): if this attempt's `rulesPassed` is false → `accepted: false`, reason = first failing rule. If true → parse `review` with the `ReviewerOutput` schema; the review counts only if it parses **and** its `attempt` equals this attempt (otherwise it may be a stale answer from an earlier pass, 3.10). A valid review with `veto: false` → `accepted`. A valid review with `veto: true` → `vetoed: true`, `vetoes + 1`, `disputed` when `vetoes` reaches `maxVetoes`. Anything else (the wrapper's unusable marker of 5.7, or text that is still invalid or stale) → `unreviewed: true` with the reason, logged as `review.unusable`. **Acceptance needs a usable review that does not veto**: the reviewer can only turn a yes into a no, and its absence is also a no.
 - A `fix` or `skeptic` with `capped: true` goes to `verdict` through the fallback (no model call) and the loop exits to `giveup`.
 - Tool steps do not use Omega `retry`. Retrying Tirion on exit 75 happens inside the Tirion adapter (5.6), so a retry never re-runs a finished part of the step.
 - Every tool is registered with `annotations: { idempotent: true }` (true by construction, section 6) and the runner gets `journal: false` (3.4).
@@ -559,7 +562,7 @@ Rules:
 After `run()` or `resume()` returns:
 
 1. If `status === "failed"`: infrastructure failure (a tool threw). Handle as in 9.3.
-2. Otherwise find the last succeeded step among `publish`, `question`, `dispute`, `giveup` in `output.steps` and take its `output.content.state`. If none is found (should be impossible with the fallback edges), treat it as an infrastructure failure with reason `no terminal step`.
+2. Otherwise find the last succeeded step among `publish`, `question`, `dispute`, `unreviewed`, `giveup` in `output.steps` and take its `output.content.state`. If none is found (should be impossible with the fallback edges), treat it as an infrastructure failure with reason `no terminal step`.
 3. Write the ledger entry, then append the `bug.state` event (10.2).
 
 Intermediate states (`reproducing`, `reproduced`, `fixing`, `checking`, `rejected`, `accepted`) are written by the tools themselves at the start and end of each step, through the ledger store (6.1), so the run log and the city see progress during a bug.
@@ -766,6 +769,7 @@ Attempt numbers are derived from disk, never from a counter in memory, so a re-r
 | `publish` | 6.4 | baseSha, test.patch sha, accepted fix patch sha |
 | `question` | ledger state only; the draft is written in phase 3 | bug key, reproduce memo hash |
 | `dispute` | ledger state only | last verdict hash |
+| `unreviewed` | ledger state only; patches stay on disk | last verdict hash |
 | `giveup` | none besides the ledger | last verdict hash |
 
 ### 6.4 Idempotency keys for side effects outside the machine
