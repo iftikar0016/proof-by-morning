@@ -19,7 +19,7 @@ The `pbm-bug` workflow from SPEC 5.2, run and resumed through one runner factory
 
 ## Tests
 
-- Graph paths with stub tools (no Tirion): not reproduced → `question`; accepted on pass 2 → `publish`; never accepted with `maxFixAttempts: 3` → `giveup` after exactly 3 fix passes; `capped: true` from `fix` → `giveup` without another pass (this checks the `any` loop condition SPEC 5.2 marks unverified; if Omega does not support it, change the graph and the spec, and say so).
+- Graph paths with stub tools (no Tirion): not reproduced → `question`; accepted on pass 2 → `publish`; never accepted with `maxFixAttempts: 3` → `giveup` after exactly 3 fix passes; `capped: true` from `fix` → `giveup` without another pass (the `any` loop condition, SPEC 3.9 (b); keep it as a regression test).
 - Every step returns its memo without calling Tirion when the memo exists (count fake-tirion calls).
 - In-process resume: run with a tool that throws on the first `fix`, keep the failed checkpoint, resume, assert `reproduce` was not called again.
 - The saver ignores a checkpoint whose `workflowId` differs.

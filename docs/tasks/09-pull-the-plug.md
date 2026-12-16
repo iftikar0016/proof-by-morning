@@ -11,7 +11,7 @@ The hackathon's restart test, automated: kill the process mid-job, restart, and 
 ## Files
 
 - `src/night/driver.ts`: add SPEC 6.5 step 1 (lock, using `acquireLock` from task 02, with an `isOurProcess` that checks the command line), step 2 (`killOrphans` from task 05, logging `orphan.killed`) and `night.resumed` with `lastSeq`, `gapMs`, `previousPid`, `bugsDone`, `currentBug`. Record each process start and end in `ledger.processes`.
-- SIGINT and SIGTERM handling: abort the running workflow's `signal`, log `night.interrupted`, release the lock, exit 130. Verify that the abort reaches the Tirion adapter's `supervisor.start({ signal })` (SPEC 6.5 marks this unverified); if Omega does not pass the signal into tool steps, keep an `AbortController` in the driver that the adapter also listens to, and update the spec.
+- SIGINT and SIGTERM handling: abort the running workflow's `signal`, log `night.interrupted`, release the lock, exit 130. The abort reaches tools as `context.signal` (SPEC 3.9 (c)); pass it to the Tirion adapter's `supervisor.start({ signal })`.
 - `src/fakes/`: a fake-tirion script `hang-on-fix.json` (call 1 writes the test, call 2 hangs forever writing `heartbeat.log`, call 3 writes the fix).
 - `scripts/pull-the-plug.sh`: a manual demo for the video: starts `pbm run --fake` on a scratch copy of the fixture, waits for `step.started` of `fix` in `events.jsonl`, `kill -9`s the pbm process by its pid, shows that no fake-tirion is left, restarts, and prints the resumed run log lines.
 

@@ -146,7 +146,7 @@ resume: status=failed ... "Durable tool step tool-node-... is started; its exter
 
 With the same journal and the tools annotated `annotations: { idempotent: true }`, the resume re-ran the step and succeeded. Without any journal, Omega prints the warning `OMEGA_WORKFLOW_TOOL_JOURNAL_ABSENT ... tool calls re-run on resume` and re-runs the step.
 
-**Decision:** do not use the Omega tool journal in v1. Our steps are idempotent by construction and keep their own step memo (section 6.3), which also lets a step know its attempt number. Pass `journal: false` to the runner [unverified that this silences the warning; harmless if not]. Revisit if judges value the journal (section 15).
+**Decision:** do not use the Omega tool journal in v1. Our steps are idempotent by construction and keep their own step memo (section 6.3), which also lets a step know its attempt number. Pass `journal: false` to the runner; it runs without the journal warning [verified, 3.9]. Revisit if judges value the journal (section 15).
 
 ### 3.5 Supervising an external CLI [verified]
 
@@ -207,7 +207,20 @@ sweepStaleSessions: swept 1 -> failed
 | `DurableRunController` / `DurableRunWorker` for durable runs | They queue **agent runs** (spec + model). Not used (3.3). |
 | Not mentioned | `runOmegaDurableTaskEpoch` (journaled activity steps with idempotency keys and recovery plans) exists [unverified, docs only]. A candidate for the publish step later. |
 
-Not tested in the spike: Tirion itself, SonarQube, a real model, Docker, the `signal`/`drain` cancellation options of a workflow run, `allowGraphChange`, the `any`/`all` loop conditions, Omega's OpenTelemetry or Future AGI cloud trace export, and runs longer than a minute.
+### 3.9 Small checks [verified]
+
+```
+(a) journal:false -> journal warning emitted=false
+(b) any-condition loop: status=succeeded calls=fix>skeptic>fix>skeptic>giveup stop=Finished: loop "retry" exit condition met at pass 2
+(c) abort: status=failed after 309ms; tool ctx signal-present; tool saw abort=true
+(d) child HOME=<root>/tirion-home (wanted <root>/tirion-home) real HOME=/Users/...
+```
+
+- (b) A loop `until: { any: [ {accepted == true}, {capped == true} ] }` exits on `capped` and the fallback edge goes to `giveup`.
+- (c) Aborting the `signal` passed to `runner.run(workflow, { input, signal })` reaches a tool step as `context.signal`; the run ends `failed` within milliseconds. A tool must pass `context.signal` on to `SubagentSupervisor.start({ signal })`.
+- (d) A profile's `env.HOME` overrides the `HOME` that `LocalSandbox` passes to the child.
+
+Not tested in the spike: Tirion itself, SonarQube, a real model, Docker, the `drain` option, `allowGraphChange`, Omega's OpenTelemetry or Future AGI cloud trace export, and runs longer than a minute.
 
 ---
 
@@ -412,7 +425,7 @@ workflowEdge("fix", "skeptic"),
 { id: "skeptic-retry", source: "skeptic", target: "fix",
   loop: { until: { any: [ { path: "output.content.accepted", equals: true },
                           { path: "output.content.capped",   equals: true } ] },
-          maxPasses: config.night.maxFixAttempts } },          // `any` in a loop condition: [unverified], test it in task 07
+          maxPasses: config.night.maxFixAttempts } },          // `any` in a loop condition: [verified, 3.9]
 workflowEdge("skeptic", "publish", { condition: { path: "output.content.accepted", equals: true } }),
 workflowEdge("skeptic", "giveup", { kind: "fallback" }),       // REQUIRED: see 3.2
 workflowEdge("publish", "out"), workflowEdge("question", "out"), workflowEdge("giveup", "out"),
@@ -593,7 +606,7 @@ Order inside `publish`: check cap → build commit → check remote branch → p
 6. **Phase `bugs`**: for each bug in rank order whose state is not terminal: check night caps (9.1); if a cap is hit, mark all remaining bugs `skipped_cap` and stop the loop; else run or resume its `pbm-bug` workflow and record the result (5.3).
 7. **Phase `report`**: run `pbm-report`; set phase `done`; log `night.finished`; remove the lock.
 
-SIGINT and SIGTERM: abort the current workflow's `signal` (which cancels Tirion through the supervisor) [unverified that the workflow passes the signal into tool steps; task 09 tests it], log `night.interrupted`, remove the lock, exit 130. The saved checkpoints are already on disk, so the next `pbm run` resumes the same way as after `kill -9`.
+SIGINT and SIGTERM: abort the current workflow's `signal`, which reaches the running tool as `context.signal` [verified, 3.9]; the tool passes it to `SubagentSupervisor.start`, which cancels Tirion's process group [verified, 3.5]. Log `night.interrupted`, remove the lock, exit 130. The saved checkpoints are already on disk, so the next `pbm run` resumes the same way as after `kill -9`.
 
 ---
 
@@ -849,7 +862,7 @@ GitHub issue text (and, to a lesser degree, SonarQube messages and the target re
 | Model provider key | Tirion only (`PBM_TIRION_PROVIDER_KEY`) | tests, GitHub, logs |
 
 - Tirion runs with `inheritEnv: false` [verified: a parent secret was not visible, 3.5] and an explicit `env` allowlist: `PBM_TIRION_PROVIDER_KEY`, `TIRION_VORTEX_*`, `HOME` (overridden, next point), `PBM_GUARD_PIDFILE`, `TERM=dumb`, `NO_COLOR=1`.
-- `HOME` for Tirion is `config.tirion.home` (`.pbm/tirion-home`), containing only Tirion's `user-settings.toml` (copied by `pbm setup`), so Tirion cannot read `~/.ssh` or `~/.config/gh` through `$HOME`. [unverified: that a profile `env.HOME` overrides the sandbox's `HOME`, and where Tirion reads its settings from; task 05 tests the first, task 15 the second.] This does not stop a process from opening absolute paths; see 12.5.
+- `HOME` for Tirion is `config.tirion.home` (`.pbm/tirion-home`), containing only Tirion's `user-settings.toml` (copied by `pbm setup`), so Tirion cannot read `~/.ssh` or `~/.config/gh` through `$HOME`. A profile `env.HOME` does override the sandbox's `HOME` [verified, 3.9]; where Tirion reads its settings from is [unverified] (task 15). This does not stop a process from opening absolute paths; see 12.5.
 - The target clone at `target.repoPath` is dedicated to pbm: its `origin` URL has no credentials and it has no credential helper configured (`pbm setup` checks with `git config --get-regexp credential` and refuses if one is set). Worktrees share this clone's `.git/config`, so this matters.
 - The orchestrator never logs its environment; redaction (10.4) covers accidents.
 

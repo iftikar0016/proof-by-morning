@@ -20,7 +20,7 @@ Run a coding CLI through Omega's `SubagentSupervisor` the way the spike proved w
 - Exit 0 → `ok`; exit 1 → `failed`; exit 75 twice then 0 → `ok` after 3 tries; exit 75 three times → `retryable` after `retryOnExit75 + 1` tries.
 - A hang with a short timeout → `timed_out`, and fake-tirion's pid is dead afterwards.
 - `tirionEnv` drops `GITHUB_TOKEN` and `SONAR_TOKEN` and keeps only the allowlist; set a fake `GITHUB_TOKEN` in the test process and assert fake-tirion did not see it (fake-tirion should record its env keys in the calls file for this).
-- Profile `env.HOME` overrides `HOME` in the child (SPEC 12.2 marks this unverified: this test verifies it; if it fails, stop and report, do not work around it silently).
+- Profile `env.HOME` overrides `HOME` in the child (SPEC 3.9 (d)); keep this as a regression test for Omega upgrades.
 - **Parent death:** a helper script starts the adapter with a hanging fake-tirion and is SIGKILLed by the test; within 3 s fake-tirion is dead and `heartbeat.log` stops growing. A second case without the guard (call the CLI directly) shows the child survives, then the test kills it by pid: this documents why the guard exists.
 - `killOrphans` kills a live guard group left by a killed parent and ignores a pidfile whose pid is not a guard.
 
