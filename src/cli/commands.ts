@@ -4,6 +4,7 @@ import { loadConfig } from "../config/load.js";
 import { prepareFakePorts } from "../fakes/index.js";
 import { redactorFor } from "../log/redact.js";
 import { runNight, summaryLines } from "../night/driver.js";
+import { classifyFailure, describeError } from "../night/failures.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { LedgerStore } from "../state/ledger.js";
 import { parseArgs } from "./args.js";
@@ -68,9 +69,11 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     }
     return result.exitCode;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = error instanceof Error ? error.message : describeError(error);
     io.err(redact(`pbm: ${oneLine(message)}`));
-    return 1;
+    // A full disk or a refused key stops the night for good (SPEC 9.3), also when it is found outside a workflow.
+    const kind = classifyFailure(error);
+    return kind === "disk" || kind === "auth" ? 5 : 1;
   }
 }
 

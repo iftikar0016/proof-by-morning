@@ -13,6 +13,29 @@ import { ROOT_NODE_MODULES, VITEST_MAIN } from "./testbox.js";
 export const PBM_CLI = fileURLToPath(new URL("../../dist/cli/pbm.js", import.meta.url));
 const AGENT_FIXTURES = fileURLToPath(new URL("../fixtures/agents/", import.meta.url));
 
+/** The answers of a file in `test/fixtures/agents`, ready for `agents`. */
+export function agentFixture(name: string): Record<string, AgentAnswer[]> {
+  return JSON.parse(readFileSync(join(AGENT_FIXTURES, name), "utf8")) as Record<string, AgentAnswer[]>;
+}
+
+/** The behaviours of a script in `test/fixtures/fake-tirion/scripts`. */
+export function tirionFixture(name: string): unknown[] {
+  return JSON.parse(readFileSync(join(FAKE_SCRIPTS, name), "utf8")) as unknown[];
+}
+
+/** A backlog of `count` bug reports about the fixture's cart bug: gh-1, gh-2, ... */
+export function cartBacklog(count: number, title = "Cart total ignores the quantity of a discounted item"): { github: unknown[]; sonar: unknown[] } {
+  const github = Array.from({ length: count }, (_, index) => ({
+    key: `gh-${index + 1}`,
+    url: `https://example.invalid/issues/${index + 1}`,
+    title: index === 0 ? title : `${title} (${index + 1})`,
+    body: "A cart with 3 books at 1000 cents each and 20% off should cost 2400, but total() returns 800.",
+    labels: ["bug"],
+    createdAt: `2026-12-17T00:00:0${index}Z`,
+  }));
+  return { github, sonar: [] };
+}
+
 export interface RunResult {
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
@@ -73,6 +96,8 @@ export interface PbmWorld {
   /** Replaces the answers of the model for the next run. */
   setAgents(agents: Readonly<Record<string, readonly AgentAnswer[]>>): void;
   setTirion(script: string | readonly unknown[]): void;
+  /** The environment a run gets: the world's own plus the path of the current fake Tirion script and `extra`. */
+  envFor(extra?: Readonly<Record<string, string>>): Record<string, string>;
 }
 
 export interface LedgerOnDisk {
@@ -100,11 +125,15 @@ export function createPbmWorld(parent: string, options: PbmWorldOptions = {}): P
   symlinkSync(ROOT_NODE_MODULES, join(repo.path, "node_modules"));
   options.prepareRepo?.(repo.path);
 
+  // The deadline is 12 hours from now on the wall clock, so that no test depends on the time of day it runs at.
+  const later = new Date(Date.now() + 12 * 3_600_000);
+  const deadline = `${String(later.getHours()).padStart(2, "0")}:${String(later.getMinutes()).padStart(2, "0")}`;
   const config = merge(
     {
       target: { repoPath: "repo", github: { owner: "someone", repo: "demo" }, testCommand: [process.execPath, VITEST_MAIN, "run"] },
       sandbox: { tests: "local", testTimeoutMinutes: 2 },
       tirion: { timeoutMinutes: 1 },
+      night: { deadline, maxHours: 20 },
       paths: { state: ".pbm", runs: "runs" },
     },
     options.config ?? {},
@@ -201,5 +230,6 @@ export function createPbmWorld(parent: string, options: PbmWorldOptions = {}): P
     report: () => readFileSync(join(runsDir, nightId(), "morning-report.md"), "utf8"),
     setAgents,
     setTirion,
+    envFor: (extra = {}) => ({ ...env, FAKE_TIRION_SCRIPT: world.tirion, ...extra }),
   };
 }
