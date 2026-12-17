@@ -69,6 +69,9 @@ describe("pbm run --fake: one bug through all five roles", () => {
     expect(status.stdout).toContain("FAKE RUN");
     expect(status.stdout).toMatch(/gh-1\s+published/);
     expect(readFileSync(join(world.runsDir, world.nightId(), "events.jsonl"), "utf8").split("\n").filter(Boolean)).toHaveLength(events.length);
+    const humanLog = readFileSync(join(world.runsDir, world.nightId(), "run.log"), "utf8");
+    expect(humanLog.endsWith("\n")).toBe(true);
+    expect(humanLog.split("\n").filter(Boolean)).toHaveLength(events.length);
   }, NIGHT_TIMEOUT_MS);
 
   it("with a triage agent that answers garbage it still publishes, and logs triage.fallback", async () => {

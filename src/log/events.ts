@@ -1,6 +1,7 @@
-import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { BugKey, EventData, EventType, NightId, PbmEvent } from "../types.js";
+import { renderEvent } from "./render.js";
 
 export interface EventLogOptions {
   readonly nightId: NightId;
@@ -10,6 +11,8 @@ export interface EventLogOptions {
   readonly now?: () => Date;
   /** Applied to every string of every event before it is written. */
   readonly redact?: (text: string) => string;
+  /** Time zone of the time column of `run.log`; the machine's own by default (tests give one). */
+  readonly timeZone?: string;
 }
 
 export interface EventExtra {
@@ -60,6 +63,7 @@ export class EventLog {
   readonly file: string;
   private readonly options: EventLogOptions;
   private lastSeq: number;
+  private readonly listeners: ((event: PbmEvent) => void)[] = [];
 
   private constructor(file: string, options: EventLogOptions, lastSeq: number) {
     this.file = file;
@@ -91,7 +95,38 @@ export class EventLog {
         lastSeq = Math.max(lastSeq, event.seq);
       }
     }
-    return new EventLog(file, options, lastSeq);
+    const log = new EventLog(file, options, lastSeq);
+    log.rebuildHumanLog();
+    return log;
+  }
+
+  /** `run.log`, next to the events. */
+  get humanFile(): string {
+    return join(dirname(this.file), "run.log");
+  }
+
+  /** Called after every event is written, with the event as written. A listener that throws is ignored. */
+  onAppend(listener: (event: PbmEvent) => void): void {
+    this.listeners.push(listener);
+  }
+
+  /** One line per event: a run.log with another number of lines (a kill between the two writes) is written again from the events. */
+  private rebuildHumanLog(): void {
+    try {
+      const events = readEvents(this.file);
+      const text = existsSync(this.humanFile) ? readFileSync(this.humanFile, "utf8") : "";
+      const lines = text === "" ? 0 : text.split("\n").length - 1;
+      if ((text === "" || text.endsWith("\n")) && lines === events.length) {
+        return;
+      }
+      writeFileSync(this.humanFile, events.map((event) => `${renderEvent(event, this.renderOptions())}\n`).join(""));
+    } catch {
+      // The human log never stops the night.
+    }
+  }
+
+  private renderOptions(): { timeZone?: string } {
+    return this.options.timeZone === undefined ? {} : { timeZone: this.options.timeZone };
   }
 
   get lastSequence(): number {
@@ -136,6 +171,18 @@ export class EventLog {
       closeSync(fd);
     }
     this.lastSeq = event.seq;
+    try {
+      appendFileSync(this.humanFile, `${renderEvent(event, this.renderOptions())}\n`);
+    } catch {
+      // The human log never stops the night; the next open rebuilds it.
+    }
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch {
+        // see above
+      }
+    }
     return event;
   }
 }

@@ -1,0 +1,40 @@
+{"v":1,"seq":1,"ts":"2026-12-18T02:00:00.000Z","nightId":"n","pid":1,"type":"night.started","data":{"mode":"fake","fake":true,"baseSha":"abc","configHash":"h","deadlineAt":"2026-12-18T07:00:00.000Z","caps":{"maxBugs":5,"maxFixAttempts":3,"maxDraftPrs":3},"warnings":["one"]}}
+{"v":1,"seq":2,"ts":"2026-12-18T02:00:01.000Z","nightId":"n","pid":1,"type":"orphan.killed","data":{"pid":77,"pgid":77,"signal":"SIGKILL"}}
+{"v":1,"seq":3,"ts":"2026-12-18T02:00:01.100Z","nightId":"n","pid":1,"type":"orphan.unchecked","data":{"reason":"ps is not available","pidfiles":2}}
+{"v":1,"seq":4,"ts":"2026-12-18T02:00:01.200Z","nightId":"n","pid":1,"type":"orphan.containers","data":{"removed":["a","b"],"note":"docker was slow"}}
+{"v":1,"seq":5,"ts":"2026-12-18T02:00:02.000Z","nightId":"n","pid":1,"type":"config.changed","data":{"key":"night.maxBugs","from":3,"to":5}}
+{"v":1,"seq":6,"ts":"2026-12-18T02:00:03.000Z","nightId":"n","pid":1,"type":"sonar.baseline","data":{"issues":12,"seconds":4.2}}
+{"v":1,"seq":7,"ts":"2026-12-18T02:00:04.000Z","nightId":"n","pid":1,"type":"agent.call","data":{"agent":"triage-agent","requests":2,"waitedMs":3000,"costUsd":0.0123,"tries":1,"usable":true}}
+{"v":1,"seq":8,"ts":"2026-12-18T02:00:05.000Z","nightId":"n","pid":1,"type":"agent.unusable","data":{"agent":"triage-agent","reason":"invalid","tries":2}}
+{"v":1,"seq":9,"ts":"2026-12-18T02:00:05.500Z","nightId":"n","pid":1,"type":"triage.fallback","data":{"reason":"the agent's answer was not used"}}
+{"v":1,"seq":10,"ts":"2026-12-18T02:00:06.000Z","nightId":"n","pid":1,"type":"triage.finished","data":{"bugs":[{"key":"gh-12","rank":1,"title":"cart total","members":["gh-12"],"source":"github"}]}}
+{"v":1,"seq":11,"ts":"2026-12-18T02:00:07.000Z","nightId":"n","pid":1,"type":"bug.state","bugKey":"gh-12","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":12,"ts":"2026-12-18T02:00:08.000Z","nightId":"n","pid":1,"type":"step.started","bugKey":"gh-12","data":{"step":"reproduce"}}
+{"v":1,"seq":13,"ts":"2026-12-18T02:00:09.000Z","nightId":"n","pid":1,"type":"tirion.started","bugKey":"gh-12","attempt":1,"data":{"role":"reproducer","firstTry":101}}
+{"v":1,"seq":14,"ts":"2026-12-18T02:00:22.000Z","nightId":"n","pid":1,"type":"tirion.finished","bugKey":"gh-12","attempt":1,"data":{"role":"reproducer","status":"ok","exitCode":0,"tries":1,"waitedMs":0,"durationMs":13000,"costUsd":0.0023}}
+{"v":1,"seq":15,"ts":"2026-12-18T02:00:23.000Z","nightId":"n","pid":1,"type":"step.finished","bugKey":"gh-12","data":{"step":"reproduce","memo":false,"reproduced":true}}
+{"v":1,"seq":16,"ts":"2026-12-18T02:00:24.000Z","nightId":"n","pid":1,"type":"bug.state","bugKey":"gh-12","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":17,"ts":"2026-12-18T02:00:25.000Z","nightId":"n","pid":1,"type":"tirion.started","bugKey":"gh-12","attempt":2,"data":{"role":"fixer","firstTry":201}}
+{"v":1,"seq":18,"ts":"2026-12-18T02:00:26.000Z","nightId":"n","pid":1,"type":"provider.waiting","data":{"who":"agent:skeptic-reviewer","status":529,"attempt":1,"delayMs":20000,"waitedMs":40000}}
+{"v":1,"seq":19,"ts":"2026-12-18T02:14:07.000Z","nightId":"n","pid":1,"type":"tirion.finished","bugKey":"gh-12","attempt":2,"data":{"role":"fixer","status":"ok","exitCode":0,"tries":1,"waitedMs":0,"costUsd":0.5}}
+{"v":1,"seq":20,"ts":"2026-12-18T02:14:08.000Z","nightId":"n","pid":1,"type":"tirion.finished","bugKey":"gh-12","attempt":2,"data":{"role":"fixer","status":"failed","exitCode":1,"tries":1,"waitedMs":0,"reason":"stopped: it asked for a permission"}}
+{"v":1,"seq":21,"ts":"2026-12-18T02:14:09.000Z","nightId":"n","pid":1,"type":"step.finished","bugKey":"gh-12","attempt":2,"data":{"step":"fix","memo":false,"files":2}}
+{"v":1,"seq":22,"ts":"2026-12-18T02:20:40.000Z","nightId":"n","pid":1,"type":"proof.result","bugKey":"gh-12","attempt":2,"data":{"accepted":true,"reason":"ok","rules":[{"id":"P1","pass":true},{"id":"P2","pass":true},{"id":"P3","pass":true},{"id":"P4","pass":true},{"id":"P5","pass":true},{"id":"P6","pass":true}]}}
+{"v":1,"seq":23,"ts":"2026-12-18T02:20:41.000Z","nightId":"n","pid":1,"type":"proof.result","bugKey":"gh-12","attempt":3,"data":{"accepted":false,"reason":"2 existing tests failed (cart.test.ts)","rules":[{"id":"P1","pass":true},{"id":"P3","pass":false}]}}
+{"v":1,"seq":24,"ts":"2026-12-18T02:20:42.000Z","nightId":"n","pid":1,"type":"review.result","bugKey":"gh-12","attempt":2,"data":{"vetoed":true,"accepted":false}}
+{"v":1,"seq":25,"ts":"2026-12-18T02:20:43.000Z","nightId":"n","pid":1,"type":"review.result","bugKey":"gh-12","attempt":2,"data":{"vetoed":false,"accepted":true}}
+{"v":1,"seq":26,"ts":"2026-12-18T02:20:44.000Z","nightId":"n","pid":1,"type":"review.unusable","bugKey":"gh-12","attempt":2,"data":{"reason":"stale"}}
+{"v":1,"seq":27,"ts":"2026-12-18T02:20:45.000Z","nightId":"n","pid":1,"type":"cap.hit","bugKey":"gh-12","data":{"cap":"night.maxDraftPrs"}}
+{"v":1,"seq":28,"ts":"2026-12-18T02:20:46.000Z","nightId":"n","pid":1,"type":"pr.opened","bugKey":"gh-12","attempt":2,"data":{"number":7,"url":"https://github.invalid/fake/pull/7","branch":"pbm/gh-12"}}
+{"v":1,"seq":29,"ts":"2026-12-18T02:20:47.000Z","nightId":"n","pid":1,"type":"pr.label_failed","bugKey":"gh-12","data":{"number":7,"reason":"403"}}
+{"v":1,"seq":30,"ts":"2026-12-18T02:20:48.000Z","nightId":"n","pid":1,"type":"sonar.disagreed","bugKey":"gh-12","data":{"pr":7,"detail":"2 new issues"}}
+{"v":1,"seq":31,"ts":"2026-12-18T02:20:49.000Z","nightId":"n","pid":1,"type":"question.drafted","bugKey":"gh-12","data":{"path":"questions/gh-12.md"}}
+{"v":1,"seq":32,"ts":"2026-12-18T02:20:50.000Z","nightId":"n","pid":1,"type":"bug.state","bugKey":"gh-12","data":{"from":"checking","to":"published","reason":"line one\nline two \u001b[31mred\u001b[0m"}}
+{"v":1,"seq":33,"ts":"2026-12-18T02:20:51.000Z","nightId":"n","pid":1,"type":"bug.restarted","bugKey":"gh-12","data":{"reason":"the workflow changed"}}
+{"v":1,"seq":34,"ts":"2026-12-18T02:20:52.000Z","nightId":"n","pid":1,"type":"night.paused","data":{"reason":"the model API is down","since":"2026-12-18T02:20:52.000Z"}}
+{"v":1,"seq":35,"ts":"2026-12-18T02:20:52.500Z","nightId":"n","pid":1,"type":"heartbeat","data":{"intervalMs":15000,"currentBug":"gh-12","step":"fix","waiting":{"reason":"the model API is down","since":"2026-12-18T02:20:52.000Z"}}}
+{"v":1,"seq":36,"ts":"2026-12-18T02:21:52.000Z","nightId":"n","pid":1,"type":"night.unpaused","data":{"pausedMs":60000,"checks":1}}
+{"v":1,"seq":37,"ts":"2026-12-18T02:22:00.000Z","nightId":"n","pid":1,"type":"night.interrupted","data":{"signal":"SIGINT","phase":"bugs"}}
+{"v":1,"seq":38,"ts":"2026-12-18T02:30:00.000Z","nightId":"n","pid":2,"type":"night.resumed","data":{"lastSeq":37,"gapMs":12000,"previousPid":1,"bugsDone":1,"currentBug":"gh-13"}}
+{"v":1,"seq":39,"ts":"2026-12-18T06:00:00.000Z","nightId":"n","pid":2,"type":"night.finished","data":{"counts":{"published":1,"errored":0,"gave_up":2},"prs":1,"tirionCalls":4,"durationMs":14400000}}
+{"v":1,"seq":40,"ts":"2026-12-18T06:00:01.000Z","nightId":"n","pid":2,"type":"night.stopped","data":{"reason":"the model API refused the key","unrecoverable":true}}
