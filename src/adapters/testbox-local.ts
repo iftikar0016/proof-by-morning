@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { lstatSync, mkdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { TestBoxError } from "../ports/testbox.js";
 import type { TestBoxPort, TestRun } from "../ports/testbox.js";
-import { parseVitestJson } from "../proof/vitest-json.js";
 import { checkExecutableOverride, resolveSystemExecutable, SYSTEM_BIN_DIRS } from "../util/executables.js";
-import { matchesAnyGlob } from "../util/glob.js";
+import { checkOnly, failed, isInside, lstatExists, privateDir, readReport, setup } from "./testbox-shared.js";
 
 /**
  * Runs the target's test command as a plain child process (SPEC 4, 12.4). Used by `--fake` mode and the
@@ -29,7 +28,6 @@ import { matchesAnyGlob } from "../util/glob.js";
  * baseline are the answer; see SPEC 12.4.
  */
 
-const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const DEFAULT_KILL_GRACE_MS = 2000;
 
 export interface LocalTestBoxOptions {
@@ -58,50 +56,6 @@ interface SpawnOutcome {
   readonly signal: NodeJS.Signals | null;
   readonly timedOut: boolean;
   readonly error?: string;
-}
-
-function failed(problem: string, extra: Partial<TestRun> = {}): TestRun {
-  return { ok: false, timedOut: false, files: [], tests: [], problem, ...extra };
-}
-
-function isInside(parent: string, child: string): boolean {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
-function checkOnly(only: readonly string[]): string | undefined {
-  for (const path of only) {
-    const bad =
-      path === "" ||
-      path.length > 500 ||
-      path.startsWith("-") ||
-      isAbsolute(path) ||
-      path.includes("\0") ||
-      path.includes("\n") ||
-      path.split(/[\\/]/).includes("..");
-    if (bad) {
-      return `not a relative test file path: ${JSON.stringify(path.slice(0, 80))}`;
-    }
-  }
-  return undefined;
-}
-
-function privateDir(path: string): string {
-  if (!isAbsolute(path)) {
-    throw new RangeError(`not an absolute path: ${path}`);
-  }
-  mkdirSync(path, { recursive: true, mode: 0o700 });
-  const stat = lstatSync(path);
-  if (!stat.isDirectory() || stat.isSymbolicLink()) {
-    throw new RangeError(`${path} is not a real folder`);
-  }
-  if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
-    throw new RangeError(`${path} belongs to another user`);
-  }
-  if ((stat.mode & 0o077) !== 0) {
-    throw new RangeError(`${path} is open to other users (mode ${(stat.mode & 0o777).toString(8)})`);
-  }
-  return realpathSync(path);
 }
 
 /** Writes the pidfile of a test run, whole or not at all; returns the function that removes it. A folder that cannot be written to is no reason to fail the run. */
@@ -218,7 +172,7 @@ export class LocalTestBox implements TestBoxPort {
       }
       const exit: Partial<TestRun> = outcome.code === null ? {} : { exitCode: outcome.code };
       const how = outcome.code === null ? `was killed by ${outcome.signal ?? "a signal"}` : `exited ${outcome.code}`;
-      return this.#readReport(reportFile, root, outcome.code, how, exit);
+      return readReport({ reportFile, root, code: outcome.code, how, exit, testGlobs: this.#options.testGlobs });
     } finally {
       if (linked) {
         try {
@@ -232,45 +186,6 @@ export class LocalTestBox implements TestBoxPort {
       rmSync(scratch, { recursive: true, force: true });
       rmSync(reportFile, { force: true });
     }
-  }
-
-  #readReport(reportFile: string, root: string, code: number | null, how: string, exit: Partial<TestRun>): TestRun {
-    let stat;
-    try {
-      stat = lstatSync(reportFile);
-    } catch {
-      return failed(`no report was written (the test command ${how})`, exit);
-    }
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      return failed("the report is not a regular file", exit);
-    }
-    if (typeof process.getuid === "function" && stat.uid !== process.getuid()) {
-      return failed("the report belongs to another user", exit);
-    }
-    if (stat.size > MAX_REPORT_BYTES) {
-      return failed("the report is too big", exit);
-    }
-    const globs = this.#options.testGlobs;
-    let text: string;
-    try {
-      text = readFileSync(reportFile, "utf8");
-    } catch {
-      // The file was there a moment ago and is not readable now: whoever ran as this user changed it. The code's side.
-      return failed("the report could not be read", exit);
-    }
-    const parsed = parseVitestJson(text, {
-      root,
-      ...(globs === undefined ? {} : { isTestFile: (rel: string): boolean => matchesAnyGlob(globs, rel) }),
-    });
-    if (parsed.problem !== undefined) {
-      return { ...parsed, ...exit };
-    }
-    // The exit code and the report must say the same: exit 0 with a failure in the report, or a failing
-    // exit with an all-green report, means something other than Vitest wrote one of them.
-    if ((code === 0) !== parsed.ok) {
-      return { ...parsed, ...exit, ok: false, problem: `the test command ${how} but the report says it ${parsed.ok ? "passed" : "failed"}` };
-    }
-    return { ...parsed, ...exit };
   }
 
   #spawnAndWait(
@@ -317,23 +232,5 @@ export class LocalTestBox implements TestBoxPort {
       child.once("error", (error) => settle({ code: null, signal: null, error: error.message }));
       child.once("exit", (code, signal) => settle({ code, signal }));
     });
-  }
-}
-
-/** Runs a piece of the box's own set-up; whatever it throws is a `TestBoxError` that names the part. */
-function setup<T>(what: string, action: () => T): T {
-  try {
-    return action();
-  } catch (error) {
-    throw new TestBoxError(`${what}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`, { cause: error });
-  }
-}
-
-function lstatExists(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch {
-    return false;
   }
 }
