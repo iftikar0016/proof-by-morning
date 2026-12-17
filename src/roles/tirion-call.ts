@@ -22,10 +22,83 @@ export class TirionOutageError extends Error {
   }
 }
 
+const REASON_MAX_CHARS = 300;
+
+function oneLine(text: string): string {
+  let out = "";
+  let space = false;
+  for (const ch of text) {
+    if (ch === " " || ch === "\n" || ch === "\r" || ch === "\t") {
+      space = out !== "";
+    } else {
+      out += space ? ` ${ch}` : ch;
+      space = false;
+    }
+    if (out.length > REASON_MAX_CHARS) {
+      break;
+    }
+  }
+  return out.slice(0, REASON_MAX_CHARS);
+}
+
+function wordOf(token: string): string {
+  let start = 0;
+  let end = token.length;
+  const edge = "\"'`()[]{}:,;=";
+  while (start < end && edge.includes(token.charAt(start))) {
+    start += 1;
+  }
+  while (end > start && edge.includes(token.charAt(end - 1))) {
+    end -= 1;
+  }
+  return token.slice(start, end);
+}
+
+/** The tool a permission request named in the stderr tail (`tool shell`, `tool=shell`, `tool: "shell"`), or undefined. */
+function permissionTool(stderrTail: string): string | undefined {
+  for (const line of stderrTail.split("\n")) {
+    if (!line.toLowerCase().includes("permission")) {
+      continue;
+    }
+    const tokens = line.split(" ").filter((token) => token !== "");
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i] ?? "";
+      const lower = token.toLowerCase();
+      if (!lower.startsWith("tool")) {
+        continue;
+      }
+      const rest = wordOf(token.slice(4));
+      const name = rest !== "" ? rest : wordOf(tokens[i + 1] ?? "");
+      if (name !== "" && name.length <= 60) {
+        return name;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Why a call that did not end well did not, in one line of at most 300 characters (SPEC 10.2): Tirion's own error string, or for
+ * a permission request (`fail-on-ask` ends the run) the plain words and, if stderr has it, the tool. Both inputs are redacted.
+ * undefined for a call that went well.
+ */
+export function describeTirionReason(result: Pick<TirionResult, "status" | "exitCode" | "reason" | "stderrTail">): string | undefined {
+  if (result.status === "ok") {
+    return undefined;
+  }
+  const evidence = `${result.reason ?? ""}\n${result.stderrTail}`.toLowerCase();
+  if (evidence.includes("permission") || evidence.includes("approval")) {
+    const tool = permissionTool(result.stderrTail);
+    return `stopped: it asked for a permission${tool === undefined ? "" : ` (tool: ${tool})`}`;
+  }
+  const said = oneLine(result.reason ?? "");
+  return said !== "" ? said : `exit code ${result.exitCode}`;
+}
+
 /** Tirion failed (not an outage) and left nothing to judge. Not a verdict about the bug: the bug-level failure of SPEC 9.3. */
 export class TirionFailedError extends Error {
   constructor(role: string, reason: string | undefined) {
-    super(`the ${role} run failed and left no change${reason === undefined ? "" : `: ${reason.slice(0, 300)}`}`);
+    super(`the ${role} run failed and left no change${reason === undefined ? "" : `: ${reason.slice(0, REASON_MAX_CHARS)}`}`);
     this.name = "TirionFailedError";
   }
 }
@@ -207,7 +280,8 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
     },
     ctx.signal,
   );
-  ctx.events.append("tirion.finished", { role: spec.role, status: result.status, exitCode: result.exitCode, tries: result.tries, waitedMs: result.waitedMs, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }) }, { bugKey: ctx.key, attempt: spec.attempt });
+  const reasonLine = describeTirionReason(result);
+  ctx.events.append("tirion.finished", { role: spec.role, status: result.status, exitCode: result.exitCode, tries: result.tries, waitedMs: result.waitedMs, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }), ...(result.outcome === undefined ? {} : { outcome: result.outcome }), ...(reasonLine === undefined ? {} : { reason: reasonLine }) }, { bugKey: ctx.key, attempt: spec.attempt });
   if (result.status === "retryable") {
     await countSpend(ctx, result.sessionId, result.costUsd, result.unmeasuredTries);
     throw new TirionOutageError(result.reason, result.tries, result.waitedMs);
@@ -223,7 +297,7 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
   ctx.tirion.release?.(spec.worktree);
   const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
   if (patch.files.length === 0 && result.status === "failed") {
-    throw new TirionFailedError(spec.role, result.reason);
+    throw new TirionFailedError(spec.role, reasonLine);
   }
   return { kind: "done", patch, tirion: infoOf(result), reused: false };
 }

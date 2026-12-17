@@ -1140,7 +1140,7 @@ export type EventType =
 | `bug.state` | `{ from: BugState, to: BugState, reason?: string }` |
 | `bug.restarted` | `{ reason }` |
 | `step.started` / `step.finished` | `{ role: "triage" \| "reproducer" \| "fixer" \| "skeptic" \| "reporter", node: string, pass?: number, durationMs?: number, memo?: boolean }` (`memo: true` when the step returned its memo without working) |
-| `tirion.started` / `tirion.finished` | `{ role, try: number, exitCode?, status?, durationMs?, costUsd? }` |
+| `tirion.started` / `tirion.finished` | `{ role, try: number, exitCode?, status?, durationMs?, costUsd? }`; `tirion.finished` also has `outcome?` (result-json `outcome.status`) and, when the status is not `ok`, `reason`: one line, redacted, at most 300 characters (for a permission request: "stopped: it asked for a permission", with the tool when stderr names it) |
 | `agent.call` | `{ agent: "triage-agent" \| "skeptic-reviewer" \| "reporter-agent", memo: boolean, requests, waitedMs, durationMs, usable: boolean, inputTokens?, outputTokens?, costUsd? }` |
 | `agent.unusable` | `{ agent, reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped", tries }` |
 | `provider.waiting` | `{ who: "agents" \| "tirion" \| "github" \| "sonar" \| "docker", status?, attempt, delayMs, waitedMs }` |
