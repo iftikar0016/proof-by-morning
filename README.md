@@ -35,7 +35,7 @@ scripts/pull-the-plug.sh
 
 This starts a night on a scratch copy of a small practice project, kills the program with `kill -9` in the middle of a fix, starts it again, prints the resumed log and checks the result. The program, the kill and the resume are real; GitHub, SonarQube, the models and Tirion are stand-ins in this demo.
 
-To see the city screen play a recorded night (12 bugs, an outage, a kill and a resume, three draft PRs):
+To see what the city screen can show, play a made-up night (its events were written by hand to show every state: 12 bugs, an outage, a kill and a resume, three draft PRs; it is not the log of a real run):
 
 ```
 mkdir -p runs/demo
@@ -43,7 +43,7 @@ cp test/fixtures/events/city-demo.jsonl runs/demo/events.jsonl
 node dist/cli/pbm.js city --config pbm.config.example.json --night demo --replay 10
 ```
 
-Open the address it prints. The page says REPLAY at the top.
+Open the address it prints. The page says at the top that it is a replay of a made-up night.
 
 ## Run it on your repository
 
