@@ -15,12 +15,16 @@ export interface MadePatch {
 
 /**
  * Makes a real patch with the git adapter: a fresh worktree at the base, `before` patch files applied,
- * `changes` written, then `diffToPatch`. So the tests see what `git diff --binary --no-renames` writes.
+ * committed, `changes` written, then `diffToPatch`. So the tests see what `git diff --binary --no-renames` writes.
  */
 export async function makePatch(s: Setup, name: string, changes: Readonly<Record<string, Change>>, before: readonly string[] = []): Promise<MadePatch> {
   const wt = await worktreeAt(s, `make-${name}`);
   for (const patch of before) {
     await s.cli.applyPatch(wt, patch);
+  }
+  if (before.length > 0) {
+    // So that the patch holds only what `changes` does, as the fixer's patch is the worktree's diff minus T.
+    await s.cli.commit(wt, "earlier patches", "2020-01-02T00:00:00Z");
   }
   for (const [path, change] of Object.entries(changes)) {
     const full = join(wt, path);

@@ -127,7 +127,7 @@ export function p1(run: TestRun, tests: readonly TestCaseResult[], touched: read
   const red = tests.filter((t) => t.status === "failed" && t.failure?.kind === "assertion");
   if (red.length === 0) {
     const failed = tests.filter((t) => t.status === "failed");
-    const why = failed.length > 0 ? `they fail with an error, not an assertion (${failed[0]?.failure?.message.split("\n")[0]?.slice(0, 160) ?? ""})` : "they do not fail";
+    const why = failed.length > 0 ? `fail with an error, not an assertion (${failed[0]?.failure?.message.split("\n")[0]?.slice(0, 160) ?? ""})` : "do not fail";
     return result("P1", false, `not red before the fix: the new test(s) ${why}`, failed[0]?.failure?.message);
   }
   return result("P1", true, `${red.length} new test(s) fail by assertion before the fix: ${show(red, 2)}`, red[0]?.failure?.message);
