@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { compareCodeUnits } from "../util/compare.js";
 
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -6,7 +7,7 @@ function sortKeys(value: unknown): unknown {
   }
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value).sort()) {
+    for (const key of Object.keys(value).sort(compareCodeUnits)) {
       out[key] = sortKeys((value as Record<string, unknown>)[key]);
     }
     return out;

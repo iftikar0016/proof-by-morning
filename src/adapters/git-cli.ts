@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { GitPort, PatchRef } from "../ports/git.js";
 import { atomicWriteFile } from "../state/atomic.js";
+import { compareCodeUnits } from "../util/compare.js";
 import {
   assertAbsolutePath,
   assertBranchName,
@@ -366,7 +367,7 @@ export class GitCli implements GitPort {
       return {
         path: patch,
         sha256: createHash("sha256").update(diff).digest("hex"),
-        files: names.split("\0").filter((name) => name !== "").sort(),
+        files: names.split("\0").filter((name) => name !== "").sort(compareCodeUnits),
       };
     } finally {
       rmSync(scratch, { recursive: true, force: true });
