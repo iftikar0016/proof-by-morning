@@ -1,7 +1,7 @@
 import { ProviderAuthError, TransientOutageError } from "../agents/provider.js";
 import { GitError, PatchDoesNotApplyError } from "../ports/git.js";
 import { SourceAuthError, SourceConfigError, SourceUnavailableError } from "../ports/source-errors.js";
-import { SonarUnavailableError } from "../ports/sonar.js";
+import { SonarSetupError, SonarUnavailableError } from "../ports/sonar.js";
 import { DependencyCopyError } from "../ports/tirion.js";
 import { TestBoxError } from "../ports/testbox.js";
 import { BaselineNotGreenError } from "../roles/errors.js";
@@ -59,7 +59,7 @@ function isConnectionFault(error: unknown): boolean {
 
 export function classifyFailure(error: unknown): FailureKind {
   const chain = causeChain(error);
-  if (chain.some((e) => e instanceof ProviderAuthError || e instanceof SourceAuthError || e instanceof SourceConfigError)) {
+  if (chain.some((e) => e instanceof ProviderAuthError || e instanceof SourceAuthError || e instanceof SourceConfigError || e instanceof SonarSetupError)) {
     return "auth";
   }
   if (chain.some((e) => (e as { code?: unknown } | null)?.code === "ENOSPC" || (e instanceof Error && NO_SPACE.test(e.message)))) {

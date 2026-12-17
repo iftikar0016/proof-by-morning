@@ -18,6 +18,7 @@ import type { BugDeps } from "../roles/context.js";
 import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
 import { acquireLock, LockHeldError } from "../state/lock.js";
 import type { Lock } from "../state/lock.js";
+import { SonarSetupError } from "../ports/sonar.js";
 import { isTerminal, LedgerStore, setBugState } from "../state/ledger.js";
 import type { BugKey, BugState, Ledger, NightId, TriagedBug } from "../types.js";
 import { BUG_WORKFLOW_ID, BUG_WORKFLOW_VERSION, bugTools, bugWorkflow, TERMINAL_NODES } from "../workflows/bug.js";
@@ -177,6 +178,9 @@ class Night {
   readonly #providers: ProviderRegistry;
   readonly #config: PbmConfig;
   #baseline: TestRun | undefined;
+  /** The baseline worktree was made by this process, so it is clean at the base commit. */
+  #baselineFresh = false;
+  #sonarPrepared = false;
   #deadlineReached = false;
 
   constructor(deps: NightDeps, options: RunOptions, parts: { ledger: LedgerStore; ports: NightPorts; events: EventLog; nightId: NightId; redact: (text: string) => string }) {
@@ -431,6 +435,7 @@ class Night {
     const result = await this.#stage("baseline run", async () => {
       const path = join(this.#stateDir, "worktrees", "baseline");
       await this.#ports.git.freshWorktree(path, ledger.baseSha);
+      this.#baselineFresh = true;
       made.run = await this.#ports.testbox.run(path, { timeoutMs: this.#config.sandbox.testTimeoutMinutes * 60_000 });
     });
     if (result === "deadline" || made.run === undefined) {
@@ -439,6 +444,43 @@ class Night {
     await atomicWriteJson(file, { baseSha: ledger.baseSha, run: made.run });
     this.#baseline = made.run;
     return made.run;
+  }
+
+  /**
+   * P5 needs SonarQube's issues at the base commit, made once per night. After a resume the baseline run is read from disk, so
+   * the clean worktree is made again; the adapter itself keeps its own file and asks nothing when that fits.
+   */
+  async #sonarBaseline(ledger: Ledger): Promise<void> {
+    const sonar = this.#ports.sonar;
+    if (sonar.prepare === undefined || this.#sonarPrepared) {
+      return;
+    }
+    const path = join(this.#stateDir, "worktrees", "baseline");
+    let setup: string | undefined;
+    const result = await this.#stage("sonar baseline", async () => {
+      try {
+        if (!this.#baselineFresh) {
+          await this.#ports.git.freshWorktree(path, ledger.baseSha);
+          this.#baselineFresh = true;
+        }
+        const started = this.#ports.clock.now();
+        const made = await sonar.prepare?.(path, ledger.baseSha);
+        this.#events.append("sonar.baseline", { issues: made?.issues ?? 0, seconds: Math.round((this.#ports.clock.now() - started) / 100) / 10 });
+      } catch (error) {
+        if (error instanceof SonarSetupError) {
+          setup = error.message;
+          return;
+        }
+        throw error;
+      }
+    });
+    if (result === "deadline") {
+      throw new NightStopped("the night deadline passed while the SonarQube baseline was waiting for an outage to end");
+    }
+    if (setup !== undefined) {
+      throw new NightStopped(this.#redact(setup), { fatal: true });
+    }
+    this.#sonarPrepared = true;
   }
 
   async #bugs(): Promise<void> {
@@ -452,6 +494,7 @@ class Night {
       await this.#redBaseline(baseline);
       return;
     }
+    await this.#sonarBaseline(ledger);
     const agent = reviewerAgent(this.#config.agents.model);
     for (const bug of ledger.backlog) {
       this.#throwIfInterrupted();

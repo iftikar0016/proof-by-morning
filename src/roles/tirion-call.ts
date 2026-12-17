@@ -54,7 +54,7 @@ function wordOf(token: string): string {
   return token.slice(start, end);
 }
 
-/** The tool a permission request named in the stderr tail (`tool shell`, `tool=shell`, `tool: "shell"`), or undefined. */
+/** The tool a permission request named in the stderr tail (`tool shell`, `tool=shell`, `tool: "shell"`, `permission: shell, denied ...`), or undefined. */
 function permissionTool(stderrTail: string): string | undefined {
   for (const line of stderrTail.split("\n")) {
     if (!line.toLowerCase().includes("permission")) {
@@ -64,6 +64,13 @@ function permissionTool(stderrTail: string): string | undefined {
     for (let i = 0; i < tokens.length; i += 1) {
       const token = tokens[i] ?? "";
       const lower = token.toLowerCase();
+      if (lower === "permission:") {
+        // `permission: shell, denied under fail-on-ask: ...`
+        const named = wordOf(tokens[i + 1] ?? "");
+        if (named !== "" && named.length <= 60) {
+          return named;
+        }
+      }
       if (!lower.startsWith("tool")) {
         continue;
       }

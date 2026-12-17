@@ -3,6 +3,7 @@
 // reach it.
 import { execFile } from "node:child_process";
 import type { HealthPort, HealthResult } from "../ports/health.js";
+import { dockerEnv, resolveDocker } from "../util/docker.js";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -119,8 +120,13 @@ export class RealHealth implements HealthPort {
   }
 
   #docker(): Promise<Asked> {
-    const program = this.#options.dockerProgram ?? "docker";
     const timeout = this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    let program: string;
+    try {
+      program = this.#options.dockerProgram ?? resolveDocker();
+    } catch {
+      return Promise.resolve({ name: "Docker", problem: "is not installed" });
+    }
     return new Promise((resolve) => {
       execFile(program, ["version", "--format", "{{.Server.Version}}"], { timeout, env: dockerEnv(), windowsHide: true }, (error) => {
         if (error === null) {
@@ -135,15 +141,4 @@ export class RealHealth implements HealthPort {
       });
     });
   }
-}
-
-function dockerEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const name of ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG"]) {
-    const value = process.env[name];
-    if (value !== undefined) {
-      env[name] = value;
-    }
-  }
-  return env;
 }

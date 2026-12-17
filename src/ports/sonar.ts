@@ -24,7 +24,23 @@ export class SonarUnavailableError extends Error {
   }
 }
 
+/**
+ * The token was refused or the scratch project does not exist. The message says which project and how to make it. Stops the
+ * night (SPEC 9.3): a wrong setup will not fix itself.
+ */
+export class SonarSetupError extends Error {
+  constructor(detail: string, options?: ErrorOptions) {
+    super(detail, options);
+    this.name = "SonarSetupError";
+  }
+}
+
 export interface SonarPort {
+  /**
+   * Once per night, with a clean worktree at the base commit: the issues SonarQube already has there, kept for `checkChange`.
+   * Throws like `checkChange`. A port without this has nothing to prepare.
+   */
+  prepare?(worktree: string, baseSha: string): Promise<{ readonly issues: number }>;
   listOpenIssues(q: {
     readonly types: readonly string[];
     readonly severities: readonly SonarSeverity[];

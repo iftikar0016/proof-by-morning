@@ -29,6 +29,11 @@ describe("describeTirionReason", () => {
     expect(describeTirionReason({ ...base, status: "failed", stderrTail: 'permission denied tool="web_fetch"' })).toBe("stopped: it asked for a permission (tool: web_fetch)");
   });
 
+  it("names the tool in the real stderr line", () => {
+    const line = "permission: shell, denied under fail-on-ask: This command needs your approval: npm test";
+    expect(describeTirionReason({ ...base, status: "failed", stderrTail: `x\n${line}\n` })).toBe("stopped: it asked for a permission (tool: shell)");
+  });
+
   it("gives Tirion's own error as one line of at most 300 characters", () => {
     const reason = describeTirionReason({ ...base, status: "failed", reason: `provider  request\nfailed: ${"x".repeat(500)}` });
     expect(reason?.startsWith("provider request failed: xxx")).toBe(true);

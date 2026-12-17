@@ -178,6 +178,7 @@ export type EventType =
   | "agent.unusable"
   | "provider.waiting"
   | "night.paused"
+  | "sonar.baseline"
   | "night.unpaused"
   | "night.stopped"
   | "triage.fallback"

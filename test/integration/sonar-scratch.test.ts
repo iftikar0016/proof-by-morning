@@ -1,11 +1,11 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SonarCloud } from "../../src/adapters/sonar-cloud.js";
 import { SonarRest } from "../../src/adapters/sonar-rest.js";
 import { SCANNER_IMAGE, scannerArgs, SonarScratch } from "../../src/adapters/sonar-scratch.js";
-import { SonarUnavailableError } from "../../src/ports/sonar.js";
+import { SonarSetupError, SonarUnavailableError } from "../../src/ports/sonar.js";
 import { SourceAuthError, SourceConfigError } from "../../src/ports/source-errors.js";
 import { closeLocalServers, json, serve } from "../helpers/local-http.js";
 
@@ -151,12 +151,14 @@ function worktree(files: Record<string, string>): string {
 const SMELL: Issue = { rule: "typescript:S1481", message: "Remove the unused variable", file: "src/a.ts", line: 2 };
 
 describe("scannerArgs", () => {
-  const args = scannerArgs({ name: "pbm-n1-sonar-1", worktree: "/w/tree", out: "/tmp/out", projectKey: KEY, organization: "my-org" });
+  const args = scannerArgs({ name: "pbm-n1-sonar-1", worktree: "/w/tree", out: "/tmp/out", cache: "/state/sonar-cache", projectKey: KEY, organization: "my-org" });
 
   it("is exactly the docker run of SPEC 7.3, with the token by name only", () => {
     expect(args).toEqual([
       "run",
       "--rm",
+      "--platform",
+      "linux/amd64",
       "--name",
       "pbm-n1-sonar-1",
       "-e",
@@ -167,6 +169,8 @@ describe("scannerArgs", () => {
       "/w/tree:/usr/src:ro",
       "-v",
       "/tmp/out:/out",
+      "-v",
+      "/state/sonar-cache:/opt/sonar-scanner/.sonar/cache",
       SCANNER_IMAGE,
       `-Dsonar.projectKey=${KEY}`,
       "-Dsonar.organization=my-org",
@@ -175,7 +179,7 @@ describe("scannerArgs", () => {
       "-Dsonar.scanner.metadataFilePath=/out/report-task.txt",
       "-Dsonar.scm.disabled=true",
       "-Dsonar.sources=.",
-      "-Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/**",
+      "-Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/**,**/.git/**",
       "-Dproject.settings=/out/empty.properties",
     ]);
     expect(SCANNER_IMAGE).toBe("sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0");
@@ -201,7 +205,7 @@ describe("SonarScratch", () => {
     await t.scratch.prepareBaseline(base, "sha1");
     const calls = t.read("calls.log").trim().split("\n");
     expect(calls[0]).toBe("rm -f pbm-n1-sonar-1");
-    expect(calls[1]).toContain("run --rm --name pbm-n1-sonar-1");
+    expect(calls[1]).toContain("run --rm --platform linux/amd64 --name pbm-n1-sonar-1");
     expect(calls[1]).toContain("-Dproject.settings=/out/empty.properties");
     expect(calls[1]).not.toContain("evil");
     expect(t.read("empty-size").trim()).toBe("0");
@@ -227,6 +231,31 @@ describe("SonarScratch", () => {
     await t.make({ projectKey: "other-pbm-scratch" }).prepareBaseline(base, "sha2");
     expect(t.read("order.log").split("\n").filter((l) => l === "start")).toHaveLength(3);
     expect(t.read("calls.log")).toContain("rm -f pbm-n1-sonar-1");
+  });
+
+  it("keeps the scanner's cache in a folder only the user can use", async () => {
+    const t = await setup();
+    await t.scratch.prepareBaseline(worktree({ "src/a.ts": BASE_FILE }), "sha1");
+    expect(statSync(join(t.stateDir, "sonar-cache")).mode & 0o777).toBe(0o700);
+    expect(t.read("calls.log")).toContain(`${join(t.stateDir, "sonar-cache")}:/opt/sonar-scanner/.sonar/cache`);
+  });
+
+  it("says which scratch project is missing and how to make it", async () => {
+    const t = await setup();
+    const server = await serve((_req, res) => json(res, 404, {}));
+    const lost = new SonarScratch({ projectKey: "nope-pbm-scratch", token: TOKEN, nightId: "n1", stateDir: t.stateDir, hostUrl: server.origin, dockerProgram: join(t.bin, "docker") });
+    await expect(lost.prepareBaseline(worktree({}), "sha1")).rejects.toThrow(/no scratch project "nope-pbm-scratch".*create a project with exactly that key/);
+    await expect(lost.prepareBaseline(worktree({}), "sha1")).rejects.toBeInstanceOf(SonarSetupError);
+    expect(t.read("calls.log")).toBe("");
+  });
+
+  it("does not count a changed file below dist, node_modules or coverage as clean", async () => {
+    const t = await setup();
+    await t.scratch.prepareBaseline(worktree({ "src/a.ts": BASE_FILE }), "sha1");
+    const check = await t.scratch.checkChange(worktree({}), ["dist/a.js", "pkg/node_modules/x/i.js", "a/b/coverage/c.js"]);
+    expect(check.clean).toBe(false);
+    expect(check.newIssues).toEqual(["not analysed: dist/a.js", "not analysed: pkg/node_modules/x/i.js", "not analysed: a/b/coverage/c.js"]);
+    expect(t.read("order.log").split("\n").filter((l) => l === "start")).toHaveLength(1);
   });
 
   it("refuses a check without a baseline", async () => {
@@ -419,11 +448,11 @@ describe("SonarScratch", () => {
     await expect(second).rejects.toBeInstanceOf(SonarUnavailableError);
   });
 
-  it("maps a refused token and a missing project to the source errors", async () => {
-    for (const [status, type] of [
-      [401, SourceAuthError],
-      [404, SourceConfigError],
-      [503, SonarUnavailableError],
+  it("maps a refused token and a missing project to the setup error, with the source error as its cause", async () => {
+    for (const [status, type, cause] of [
+      [401, SonarSetupError, SourceAuthError],
+      [404, SonarSetupError, SourceConfigError],
+      [503, SonarUnavailableError, undefined],
     ] as const) {
       const server = await serve((_req, res) => json(res, status, {}));
       const scratch = new SonarScratch({
@@ -437,6 +466,9 @@ describe("SonarScratch", () => {
       });
       const error = await scratch.prepareBaseline(worktree({}), "sha1").catch((e: unknown) => e);
       expect(error).toBeInstanceOf(type);
+      if (cause !== undefined) {
+        expect((error as Error).cause).toBeInstanceOf(cause);
+      }
       expect((error as Error).message).not.toContain(TOKEN);
     }
   });

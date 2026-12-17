@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ProviderAuthError } from "../../src/agents/provider.js";
 import type { NightPorts } from "../../src/night/ports.js";
 import { GitError } from "../../src/ports/git.js";
-import { SonarUnavailableError } from "../../src/ports/sonar.js";
+import { SonarSetupError, SonarUnavailableError } from "../../src/ports/sonar.js";
 import { TestBoxError } from "../../src/ports/testbox.js";
 import { TirionFailedError } from "../../src/roles/tirion-call.js";
 import { mainIn, nightIn } from "../helpers/pbm-inprocess.js";
@@ -328,6 +328,60 @@ describe("the baseline run (P0)", () => {
     expect(world.ledger().bugs["gh-1"]?.state).toBe("published");
     // The proof of the accepted attempt is a memo already; nothing but the memo's own checks is run again.
     expect(runs).toBe(0);
+  }, NIGHT_TIMEOUT_MS);
+});
+
+/** Gives the Sonar port a `prepare` that records what it was asked, and fails with `error` when given one. */
+function sonarPreparing(asked: { worktree: string; baseSha: string }[], error?: () => Error): (ports: NightPorts) => NightPorts {
+  return (ports) => ({
+    ...ports,
+    sonar: {
+      listOpenIssues: (q) => ports.sonar.listOpenIssues(q),
+      checkChange: (worktree, files) => ports.sonar.checkChange(worktree, files),
+      prepare: (worktree, baseSha) => {
+        asked.push({ worktree, baseSha });
+        return error === undefined ? Promise.resolve({ issues: 4 }) : Promise.reject(error());
+      },
+    },
+  });
+}
+
+describe("the SonarQube baseline", () => {
+  it("is asked once per night, after the baseline run, and logged; a restart asks again", async () => {
+    const world = createPbmWorld(tempDir(), { agents: { "skeptic-reviewer": [{ status: 401 }] } });
+    const asked: { worktree: string; baseSha: string }[] = [];
+    expect((await nightIn(world, sonarPreparing(asked))).exitCode).toBe(5);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.worktree.endsWith(join("worktrees", "baseline"))).toBe(true);
+    expect(asked[0]?.baseSha).toBe(world.ledger().baseSha);
+    world.setAgents({});
+    expect((await nightIn(world, sonarPreparing(asked))).exitCode).toBe(0);
+    expect(asked).toHaveLength(2);
+    const logged = world.events().filter((e) => e.type === "sonar.baseline");
+    expect(logged).toHaveLength(2);
+    expect(logged[0]?.data).toMatchObject({ issues: 4 });
+    expect(typeof (logged[0]?.data as { seconds: unknown }).seconds).toBe("number");
+  }, NIGHT_TIMEOUT_MS);
+
+  it("stops the night with the line of the error when the project is missing or the token refused", async () => {
+    const world = createPbmWorld(tempDir());
+    const line = 'SonarQube has no scratch project "proj-pbm-scratch" that the token can see: create a project with exactly that key';
+    const result = await nightIn(world, sonarPreparing([], () => new SonarSetupError(line)));
+    expect(result.exitCode).toBe(5);
+    expect(result.error).toContain(line);
+    expect(world.ledger().stop?.reason).toContain("proj-pbm-scratch");
+    expect(world.calls()).toEqual([]);
+  }, NIGHT_TIMEOUT_MS);
+
+  it("waits out an outage of SonarQube like any other step", async () => {
+    const world = createPbmWorld(tempDir());
+    let failed = 0;
+    const result = await nightIn(world, (ports) => {
+      const inner = sonarPreparing([])(ports);
+      return { ...inner, sonar: { ...inner.sonar, prepare: (w, s) => (failed++ < 1 ? Promise.reject(new SonarUnavailableError("HTTP 503")) : (inner.sonar.prepare?.(w, s) ?? Promise.resolve({ issues: 0 }))) } };
+    });
+    expect(result.exitCode).toBe(0);
+    expect(failed).toBe(2);
   }, NIGHT_TIMEOUT_MS);
 });
 

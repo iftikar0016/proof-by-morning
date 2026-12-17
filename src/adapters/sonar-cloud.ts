@@ -17,6 +17,10 @@ export class SonarCloud implements SonarPort {
     return this.#rest.listOpenIssues(q);
   }
 
+  prepare(worktree: string, baseSha: string): Promise<{ readonly issues: number }> {
+    return this.#scratch.prepareBaseline(worktree, baseSha);
+  }
+
   checkChange(worktree: string, changedFiles: readonly string[]): Promise<SonarCheck> {
     return this.#scratch.checkChange(worktree, changedFiles);
   }

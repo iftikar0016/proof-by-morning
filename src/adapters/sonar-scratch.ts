@@ -3,16 +3,16 @@
 // is on the command line, the project's own properties file is replaced by an empty one, and the token reaches Docker only
 // through the environment of the one child that needs it.
 import { spawn } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import type { SonarCheck } from "../ports/sonar.js";
-import { SonarUnavailableError } from "../ports/sonar.js";
-import { SourceUnavailableError } from "../ports/source-errors.js";
+import { SonarSetupError, SonarUnavailableError } from "../ports/sonar.js";
+import { SourceAuthError, SourceConfigError, SourceUnavailableError } from "../ports/source-errors.js";
 import { atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
-import { resolveSystemExecutable } from "../util/executables.js";
+import { dockerEnv, resolveDocker } from "../util/docker.js";
 import { getJson } from "./http-json.js";
 import type { JsonQuery, JsonSource } from "./http-json.js";
 
@@ -58,6 +58,8 @@ export interface ScannerArgsInput {
   readonly name: string;
   readonly worktree: string;
   readonly out: string;
+  /** The scanner's cache, kept between analyses. */
+  readonly cache: string;
   readonly projectKey: string;
   readonly organization?: string | undefined;
 }
@@ -67,6 +69,8 @@ export function scannerArgs(input: ScannerArgsInput): string[] {
   return [
     "run",
     "--rm",
+    "--platform",
+    "linux/amd64",
     "--name",
     input.name,
     "-e",
@@ -77,6 +81,8 @@ export function scannerArgs(input: ScannerArgsInput): string[] {
     `${input.worktree}:/usr/src:ro`,
     "-v",
     `${input.out}:/out`,
+    "-v",
+    `${input.cache}:/opt/sonar-scanner/.sonar/cache`,
     SCANNER_IMAGE,
     `-Dsonar.projectKey=${input.projectKey}`,
     ...(input.organization === undefined ? [] : [`-Dsonar.organization=${input.organization}`]),
@@ -85,7 +91,7 @@ export function scannerArgs(input: ScannerArgsInput): string[] {
     "-Dsonar.scanner.metadataFilePath=/out/report-task.txt",
     "-Dsonar.scm.disabled=true",
     "-Dsonar.sources=.",
-    "-Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/**",
+    "-Dsonar.exclusions=**/node_modules/**,**/dist/**,**/coverage/**,**/.git/**",
     "-Dproject.settings=/out/empty.properties",
   ];
 }
@@ -148,13 +154,13 @@ export class SonarScratch {
   }
 
   /** Analyses a clean worktree at `baseSha` once per night; a file for the same sha and project is used as it is. */
-  prepareBaseline(worktree: string, baseSha: string): Promise<void> {
+  prepareBaseline(worktree: string, baseSha: string): Promise<{ readonly issues: number }> {
     return this.#exclusive(async () => {
       const file = this.#baselineFile();
       const kept = this.#baseline ?? (await this.#load(file));
       if (kept !== undefined && kept.baseSha === baseSha && kept.projectKey === this.#options.projectKey) {
         this.#baseline = kept;
-        return;
+        return { issues: kept.issues.length };
       }
       this.#baseline = undefined;
       await this.#analyse(worktree);
@@ -166,6 +172,7 @@ export class SonarScratch {
       const baseline: Baseline = { version: 1, baseSha, projectKey: this.#options.projectKey, issues, nosonar: await countAll(worktree) };
       await atomicWriteJson(file, baseline);
       this.#baseline = baseline;
+      return { issues: issues.length };
     });
   }
 
@@ -178,7 +185,9 @@ export class SonarScratch {
       const entries: string[] = [];
       const files: string[] = [];
       for (const file of new Set(changedFiles)) {
-        if (usableFile(file)) {
+        if (usableFile(file) && isSkipped(file)) {
+          entries.push(cut(`not analysed: ${file}`));
+        } else if (usableFile(file)) {
           files.push(file);
         } else {
           entries.push(cut(`file name cannot be checked: ${printable(file)}`));
@@ -231,11 +240,24 @@ export class SonarScratch {
     }
   }
 
-  /** A service that cannot be asked is `SonarUnavailableError`; a refused token or a missing project keep their own errors. */
+  /** A service that cannot be asked is `SonarUnavailableError`; a refused token or a missing project is `SonarSetupError`. */
   async #get(path: string, query: JsonQuery): Promise<unknown> {
+    const key = this.#options.projectKey;
     try {
       return await getJson(this.#source, path, query);
     } catch (error) {
+      if (error instanceof SourceAuthError) {
+        throw new SonarSetupError(
+          `SonarQube refused the token for the scratch project "${key}": give the token (SONAR_TOKEN) the right to analyse and browse that project`,
+          { cause: error },
+        );
+      }
+      if (error instanceof SourceConfigError) {
+        throw new SonarSetupError(
+          `SonarQube has no scratch project "${key}" that the token can see: create a project with exactly that key (Projects, Create project, manually) and give the token access to it`,
+          { cause: error },
+        );
+      }
       if (error instanceof SourceUnavailableError) {
         throw new SonarUnavailableError(error.message, { cause: error });
       }
@@ -263,17 +285,20 @@ export class SonarScratch {
     }
     let program: string;
     try {
-      program = o.dockerProgram ?? resolveSystemExecutable("docker");
+      program = o.dockerProgram ?? resolveDocker();
     } catch {
       throw new SonarUnavailableError("Docker is not installed");
     }
     this.#count += 1;
     const name = `pbm-${o.nightId}-sonar-${this.#count}`;
+    const cache = join(o.stateDir, "sonar-cache");
+    await mkdir(cache, { recursive: true, mode: 0o700 });
+    await chmod(cache, 0o700);
     const out = await mkdtemp(join(o.workDir ?? tmpdir(), "pbm-sonar-"));
     try {
       await writeFile(join(out, "empty.properties"), "");
       await mkdir(join(out, "work"), { recursive: true });
-      await this.#run(program, name, scannerArgs({ name, worktree, out, projectKey: o.projectKey, organization: o.organization }));
+      await this.#run(program, name, scannerArgs({ name, worktree, out, cache, projectKey: o.projectKey, organization: o.organization }));
       await this.#wait(await taskIdOf(join(out, "report-task.txt")));
     } finally {
       await rm(out, { recursive: true, force: true });
@@ -283,7 +308,7 @@ export class SonarScratch {
   async #run(program: string, name: string, args: string[]): Promise<void> {
     const o = this.#options;
     await this.#quick(program, ["rm", "-f", name]);
-    const env = baseEnv();
+    const env = dockerEnv();
     env["SONAR_TOKEN"] = o.token;
     env["SONAR_HOST_URL"] = o.hostUrl ?? DEFAULT_HOST;
     const outcome = await new Promise<"done" | "timeout" | "aborted" | { error: string } | { code: number | null }>((resolve) => {
@@ -331,7 +356,7 @@ export class SonarScratch {
   /** A short docker command whose result does not matter (`rm -f`, `kill`). */
   #quick(program: string, args: string[]): Promise<void> {
     return new Promise((resolve) => {
-      const child = spawn(program, args, { env: baseEnv(), stdio: "ignore" });
+      const child = spawn(program, args, { env: dockerEnv(), stdio: "ignore" });
       const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
       const done = (): void => {
         clearTimeout(timer);
@@ -435,16 +460,12 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** The child's environment holds these and nothing else; the token and host are added for the scanner only. */
-function baseEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const name of ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG"]) {
-    const value = process.env[name];
-    if (value !== undefined) {
-      env[name] = value;
-    }
-  }
-  return env;
+/** A file below a folder the analysis leaves out, at any depth. */
+function isSkipped(file: string): boolean {
+  return file
+    .split("/")
+    .slice(0, -1)
+    .some((part) => SKIPPED_DIRECTORIES.has(part));
 }
 
 function isPlainName(text: string): boolean {
