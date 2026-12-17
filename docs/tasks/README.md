@@ -1,6 +1,6 @@
 # Build tasks
 
-Prompts for Tirion, in order. Each one is sized for one Tirion session and names the spec sections it implements, the files it touches and the checks that show it is done. Run them in `/build` mode with Vortex connected, from the repository root.
+Prompts for Tirion, in order. Each one is sized for one Tirion session and names the spec sections it implements, the files it touches and the checks that show it is done. Run them in `/build` mode from the repository root.
 
 Submissions close **Wed Dec 23, 23:59 IST**. Each task has a target date (end of that day) and a mark: **must** tasks are the cut line for submitting; **should** tasks are dropped first if time runs out.
 
@@ -33,7 +33,7 @@ The city screen (17) reads only `events.jsonl`, so it can be built from a record
 ## Rules for every task
 
 - Read `docs/SPEC.md` sections named in the task before writing code. If the spec and the task disagree, the spec wins; if the spec is wrong, say so in the session and change the spec in the same commit.
-- Keep Vortex on. Fix every issue it raises in code you wrote.
+- SonarQube Cloud checks every push (the Vortex link inside Tirion is no longer part of the hackathon). Fix every issue it raises in code you wrote.
 - Tests come with the code, in the same task. `npm run check` (lint, typecheck, tests with coverage thresholds) must pass at the end. Never skip, delete or weaken a test or a threshold to get there.
 - Do not add runtime dependencies beyond `@future-agi/omega-core` (pinned `1.4.2`) and `zod` without saying why in the session.
 - Import Omega only from `@future-agi/omega-core`. Never install anything from the `@omega/*` npm scope: it belongs to someone else.

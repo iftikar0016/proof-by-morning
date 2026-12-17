@@ -2,7 +2,7 @@
 
 Overnight agents that take a bug backlog and leave behind fixes that are already proven.
 
-> **Status: early.** This repository holds the design and the build plan. The project setup (build, lint, typecheck, tests, CI) is in place; the product code is still being written, task by task.
+> **Status: in progress.** The whole night runs end to end, and survives being killed, with stand-ins for GitHub, SonarQube, the AI models and Tirion. Connecting the real services comes next (tasks 11 to 13).
 
 ## What it will do
 
@@ -10,7 +10,7 @@ You point it at a small TypeScript repository before bed. By morning:
 
 1. **Triage** collects bugs from GitHub issues and SonarQube. Code ranks them and merges obvious duplicates; a Triage agent then judges less obvious duplicates and likely severity.
 2. **Reproducer** has [Tirion](https://www.tirioncode.com) write a test that fails because of the bug.
-3. **Fixer** has Tirion fix the bug, with SonarQube (Vortex) checking the change.
+3. **Fixer** has Tirion fix the bug, and SonarQube checks the change.
 4. **Skeptic** accepts a fix only when the new test failed before the fix and passes after it, the rest of the suite still passes, and SonarQube is clean. These rules are code. When they pass, a reviewer agent reads the report, the test and the diff, and can veto a fix that misses the reported bug or only special-cases the test. It can never accept a fix the rules rejected. A rejected fix goes back with the reason, a capped number of times; a fix the reviewer keeps vetoing is listed as "disputed", with no pull request. If no usable review can be had, the fix is not published either.
 5. **Reporter** opens draft pull requests (at most five a night, never merged) and writes a morning report. A Reporter agent writes the summary and, for a bug it could not reproduce, a question for the person who reported it, which is not posted. Every number, state and link in the report comes from code.
 
@@ -24,24 +24,31 @@ The agents will run on [Omega](https://github.com/future-agi/omega). The Triage,
 ## How it is built
 
 - **Tirion** (Sonar's coding agent) is the main coding tool: it will write the product code from the tasks in `docs/tasks/`. At runtime, the agents will also call Tirion to write tests and fixes.
-- **SonarQube Cloud** will check every change, both while the project is built and at runtime through Vortex.
+- **SonarQube Cloud** checks every push to this repository, and the quality gate on `main` has to pass. At runtime it will also check each fix before a pull request is opened.
 - **Omega** (Future AGI) will run the agents and save their progress.
 - **Anthropic API** will power the three Omega agents at runtime.
 
 ### Other AI tools used
 
-- **Claude Code (Anthropic, Opus model)** is used for planning, the Omega feasibility spike, writing the specification and task prompts in `docs/`, and code review. It does not write the product code.
+- **Claude Code (Anthropic)** is used for planning, the Omega feasibility spike, writing the specification and task prompts in `docs/`, code review and attacking the result. It also made a few small corrections to tests and scripts found in review; Tirion writes the product code.
 
 ## How to run
 
-`pbm` itself is not runnable yet. To run the project checks (lint, typecheck, tests with coverage thresholds), use Node 22.18 or later:
+To run the project checks (lint, typecheck, tests with coverage thresholds), use Node 22.18 or later:
 
 ```
 npm ci
 npm run check
 ```
 
-`npm run build` compiles to `dist/`. Run instructions for `pbm` will be added once the first end-to-end slice works.
+`npm run build` compiles to `dist/`. Then see the restart test for yourself:
+
+```
+npm run build
+scripts/pull-the-plug.sh
+```
+
+It starts a night on a scratch copy of a small practice project, kills the program with `kill -9` in the middle of a fix, starts it again, prints the resumed log and checks the result. The program, the kill and the resume are real; the outside services are stand-ins, so it needs no keys and no network. A run against real services is refused until those parts are built.
 
 ## License
 
