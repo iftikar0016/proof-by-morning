@@ -93,11 +93,11 @@ describe("tirionArgs", () => {
 
 describe("tirionEnv", () => {
   const parent: NodeJS.ProcessEnv = {
-    GITHUB_TOKEN: "ghp_fake",
+    GITHUB_TOKEN: "fake-github-token-for-test",
     SONAR_TOKEN: "sonar_fake",
-    ANTHROPIC_API_KEY: "sk-ant-fake",
+    ANTHROPIC_API_KEY: "fake-anthropic-key-for-test",
     ANTHROPIC_BASE_URL: "https://proxy.invalid/anthropic",
-    OPENAI_API_KEY: "sk-fake",
+    OPENAI_API_KEY: "fake-openai-key-for-test",
     AWS_SECRET_ACCESS_KEY: "aws-fake",
     HOME: "/Users/someone",
     PATH: "/usr/bin",
@@ -108,13 +108,14 @@ describe("tirionEnv", () => {
     TIRION_SESSION_COST_CAP_USD: "999",
     OTHER: "x",
   };
-  const env = tirionEnv(parent, config, 10, { baseDir: "/base", guardPidfile: "/guards/x.json" });
+  const env = tirionEnv(parent, config, 10, { baseDir: "/base", guardPidfile: "/guards/x.json", guardParentPid: 4242 });
 
   it("keeps only the allowlist", () => {
     expect(Object.keys(env).sort()).toEqual(
       [
         "HOME",
         "NO_COLOR",
+        "PBM_GUARD_PARENT_PID",
         "PBM_GUARD_PIDFILE",
         "PBM_TIRION_PROVIDER_KEY",
         "TERM",
@@ -133,7 +134,7 @@ describe("tirionEnv", () => {
     for (const name of ["GITHUB_TOKEN", "SONAR_TOKEN", "ANTHROPIC_API_KEY"]) {
       expect(env).not.toHaveProperty(name);
     }
-    expect(JSON.stringify(env)).not.toMatch(/ghp_fake|sonar_fake|sk-ant-fake/);
+    expect(JSON.stringify(env)).not.toMatch(/fake-github-token-for-test|sonar_fake|fake-anthropic-key-for-test/);
   });
 
   it("drops ANTHROPIC_BASE_URL: Tirion would use it and the request can fail with 404", () => {
@@ -151,6 +152,13 @@ describe("tirionEnv", () => {
     expect(env.PBM_TIRION_PROVIDER_KEY).toBe("tirion-key");
     expect(env.TIRION_VORTEX_TOKEN).toBe("vortex-token");
     expect(env.PBM_GUARD_PIDFILE).toBe("/guards/x.json");
+    expect(env.PBM_GUARD_PARENT_PID).toBe("4242");
+  });
+
+  it("leaves the guard variables out when it is not given a pidfile or a parent pid", () => {
+    const bare = tirionEnv(parent, config, 1);
+    expect(bare).not.toHaveProperty("PBM_GUARD_PIDFILE");
+    expect(bare).not.toHaveProperty("PBM_GUARD_PARENT_PID");
   });
 
   it("turns telemetry and updates off and sets a plain terminal", () => {

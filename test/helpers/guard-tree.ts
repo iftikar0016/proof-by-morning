@@ -3,7 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { killIfOurs, waitFor } from "./procs.js";
+import { killIfOurs, trackProcess, waitFor } from "./procs.js";
 
 export const GUARD = fileURLToPath(new URL("../../bin/pbm-guard.mjs", import.meta.url));
 
@@ -46,6 +46,7 @@ export function spawnGuardTree(dir: string, name: string, options: { ignoreTerm?
   if (guardPid === undefined) {
     throw new Error("guard did not start");
   }
+  trackProcess(guardPid, "pbm-guard.mjs");
   const read = (): { child: number; grandchild: number } | undefined => {
     if (!existsSync(pidsFile)) {
       return undefined;
@@ -61,7 +62,12 @@ export function spawnGuardTree(dir: string, name: string, options: { ignoreTerm?
     guardPid,
     pidfile,
     pidsFile,
-    pids: () => waitFor(read, 10_000, "the guarded command's pids"),
+    async pids() {
+      const found = await waitFor(read, 10_000, "the guarded command's pids");
+      trackProcess(found.child, pidsFile);
+      trackProcess(found.grandchild, pidsFile);
+      return found;
+    },
     cleanup() {
       if (proc.exitCode === null && proc.signalCode === null) {
         killIfOurs(guardPid, "pbm-guard.mjs");

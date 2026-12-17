@@ -35,6 +35,12 @@ export function outageDelayMs(retryIndex: number): number {
 export interface TirionEnvExtra {
   /** Value of `PBM_GUARD_PIDFILE`. */
   readonly guardPidfile?: string;
+  /**
+   * Value of `PBM_GUARD_PARENT_PID`: the pid of this process. The guard compares it with its own parent
+   * before it starts anything, so a parent that dies in the first milliseconds is noticed. Both guard
+   * variables are for the guard only: it removes them before it starts Tirion.
+   */
+  readonly guardParentPid?: number;
   /** What a relative `tirion.home` is resolved against. Default: the current directory. */
   readonly baseDir?: string;
 }
@@ -87,6 +93,9 @@ export function tirionEnv(
   env.NO_COLOR = "1";
   if (extra.guardPidfile !== undefined) {
     env.PBM_GUARD_PIDFILE = extra.guardPidfile;
+  }
+  if (extra.guardParentPid !== undefined) {
+    env.PBM_GUARD_PARENT_PID = String(extra.guardParentPid);
   }
   return env;
 }
@@ -401,7 +410,7 @@ export class OmegaTirionAdapter implements TirionPort {
     rmSync(resultFile, { force: true });
     rmSync(answerFile, { force: true });
 
-    const baseEnvInput = { guardPidfile: pidfile, ...(options.baseDir !== undefined ? { baseDir: options.baseDir } : {}) };
+    const baseEnvInput = { guardPidfile: pidfile, guardParentPid: process.pid, ...(options.baseDir !== undefined ? { baseDir: options.baseDir } : {}) };
     const env = {
       ...tirionEnv(options.processEnv ?? process.env, config, options.remainingUsd(), baseEnvInput),
       ...options.extraEnv,

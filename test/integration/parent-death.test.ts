@@ -11,10 +11,11 @@ import { startChild } from "../helpers/child.js";
 import type { Child } from "../helpers/child.js";
 import { expectNoFakeTirionLeftBehind, NIGHT, trackedCalls } from "../helpers/adapter-setup.js";
 import { FAKE_TIRION, writeScript } from "../helpers/fake-tirion.js";
-import { isAlive, killIfOurs, waitDead } from "../helpers/procs.js";
+import { isAlive, killIfOurs, trackProcess, useReaper, waitDead } from "../helpers/procs.js";
 import { useTempDirs } from "../helpers/tmp.js";
 
 const tempDir = useTempDirs();
+useReaper(); // first, so that it runs last
 expectNoFakeTirionLeftBehind();
 
 const holders: Child[] = [];
@@ -47,12 +48,22 @@ async function startHolder(mode: "guard" | "direct") {
   writeFileSync(configPath, JSON.stringify(config));
   const holder = await startChild("../helpers/adapter-holder.ts", [configPath]);
   holders.push(holder);
+  let guardPid: number | undefined;
+  if (mode === "guard") {
+    // so that a guard that fails to end is killed (with its group) whatever the test finds
+    const pidfiles = guardsDir(config.stateDir, NIGHT);
+    for (const name of existsSync(pidfiles) ? readdirSync(pidfiles).filter((n) => n.endsWith(".json")) : []) {
+      guardPid = (JSON.parse(readFileSync(join(pidfiles, name), "utf8")) as { pid: number }).pid;
+      trackProcess(guardPid, "pbm-guard.mjs");
+    }
+  }
   const [call] = trackedCalls(calls);
   if (call === undefined) {
     throw new Error("fake-tirion did not record a call");
   }
   strays.push(call.pid);
-  return { ...config, dir, holder, tirionPid: call.pid, heartbeat: join(worktree, "heartbeat.log") };
+  trackProcess(call.pid, "fake-tirion.mjs");
+  return { ...config, dir, holder, guardPid, tirionPid: call.pid, heartbeat: join(worktree, "heartbeat.log") };
 }
 
 describe("the orchestrator is SIGKILLed while Tirion runs", () => {
@@ -75,12 +86,15 @@ describe("the orchestrator is SIGKILLed while Tirion runs", () => {
     const size = statSync(run.heartbeat).size;
     await sleep(700);
     expect(statSync(run.heartbeat).size).toBe(size);
+    // the guard itself ends 1.5 s after the SIGTERM, when it SIGKILLs the group it is in
+    expect(await waitDead(run.guardPid ?? 0, 4000)).toBe(true);
   });
 
   it("with the guard: the restart finds the dead run's session and marks it failed (SPEC 3.6)", async () => {
     const run = await startHolder("guard");
     await run.holder.kill();
     expect(await waitDead(run.tirionPid, 3000)).toBe(true);
+    expect(await waitDead(run.guardPid ?? 0, 4000)).toBe(true);
 
     const base = configSchema.parse({ target: { repoPath: "/unused", github: { owner: "o", repo: "r" } } });
     const restarted = new OmegaTirionAdapter({
@@ -124,6 +138,7 @@ describe("the orchestrator is SIGKILLed while Tirion runs", () => {
     expect(file).toBeDefined();
     const guardPid = (JSON.parse(readFileSync(join(dir, file ?? ""), "utf8")) as { pid: number }).pid;
     strays.push(guardPid);
+    trackProcess(guardPid, "pbm-guard.mjs");
     expect(isAlive(guardPid)).toBe(true);
     await run.holder.kill();
     expect(await waitDead(guardPid, 4000)).toBe(true);

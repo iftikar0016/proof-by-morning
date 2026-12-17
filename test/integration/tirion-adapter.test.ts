@@ -324,9 +324,9 @@ describe("OmegaTirionAdapter: environment", () => {
   const SECRETS = ["GITHUB_TOKEN", "SONAR_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"] as const;
 
   it("fake-tirion does not see GITHUB_TOKEN, SONAR_TOKEN, ANTHROPIC_API_KEY or ANTHROPIC_BASE_URL set in this process", async () => {
-    vi.stubEnv("GITHUB_TOKEN", "ghp_fake_for_test");
+    vi.stubEnv("GITHUB_TOKEN", "fake-github-token-for-test");
     vi.stubEnv("SONAR_TOKEN", "sonar_fake_for_test");
-    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-fake-for-test");
+    vi.stubEnv("ANTHROPIC_API_KEY", "fake-anthropic-key-for-test");
     vi.stubEnv("ANTHROPIC_BASE_URL", "https://proxy.invalid/anthropic");
     vi.stubEnv("SOME_OTHER_SETTING", "x");
     const rig = makeRig(tempDir, [{}], { processEnv: process.env });
@@ -357,7 +357,6 @@ describe("OmegaTirionAdapter: environment", () => {
       "TIRION_DISABLE_TELEMETRY",
       "TIRION_DISABLE_UPDATE_CHECK",
       "TIRION_DISABLE_SELF_UPDATE",
-      "PBM_GUARD_PIDFILE",
       "TERM",
       "NO_COLOR",
       "PATH",
@@ -365,9 +364,12 @@ describe("OmegaTirionAdapter: environment", () => {
       expect(keys).toContain(name);
     }
     expect(keys).not.toContain("LC_ALL");
+    // the guard's own settings stop at the guard
+    expect(keys).not.toContain("PBM_GUARD_PIDFILE");
+    expect(keys).not.toContain("PBM_GUARD_PARENT_PID");
     const known = new Set([
       "PBM_TIRION_PROVIDER_KEY", "TIRION_VORTEX_PROJECT", "TIRION_HOME", "HOME", "TIRION_SESSION_COST_CAP_USD",
-      "TIRION_DISABLE_TELEMETRY", "TIRION_DISABLE_UPDATE_CHECK", "TIRION_DISABLE_SELF_UPDATE", "PBM_GUARD_PIDFILE",
+      "TIRION_DISABLE_TELEMETRY", "TIRION_DISABLE_UPDATE_CHECK", "TIRION_DISABLE_SELF_UPDATE",
       "TERM", "NO_COLOR", "PATH", "FAKE_TIRION_SCRIPT", "FAKE_TIRION_CALLS",
       // set by Omega's sandbox or the platform, not by us
       "TMPDIR", "TMP", "TEMP", "OMEGA_SUBAGENT_DEPTH", "_OMEGA_SBX_REAP_ID", "__CF_USER_TEXT_ENCODING",
@@ -397,12 +399,6 @@ describe("OmegaTirionAdapter: environment", () => {
     };
     await rig.adapter.run(rig.request());
     expect(rig.readCalls().map((c) => c.env.TIRION_SESSION_COST_CAP_USD)).toEqual(["2", "0.25"]);
-  });
-
-  it("points PBM_GUARD_PIDFILE at a pidfile named after the session", async () => {
-    const rig = makeRig(tempDir, [{}]);
-    await rig.adapter.run(rig.request());
-    expect(rig.readCalls()[0]?.env.PBM_GUARD_PIDFILE).toBe(join(guardsDir(rig.stateDir, NIGHT), `pbm-${NIGHT}-gh-7-fixer-a1-t1.json`));
   });
 
   it("does not run fake-tirion at all when there is no money left", async () => {

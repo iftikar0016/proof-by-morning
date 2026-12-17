@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { trackProcess } from "./procs.js";
 
 const register = fileURLToPath(new URL("./register.mjs", import.meta.url));
 
@@ -20,6 +21,9 @@ export async function startChild(script: string, args: readonly string[]): Promi
   const proc = spawn(process.execPath, ["--import", register, scriptPath, ...args], {
     stdio: ["ignore", "pipe", "ignore"],
   });
+  if (proc.pid !== undefined) {
+    trackProcess(proc.pid, script.split("/").pop() ?? script);
+  }
   const exited = new Promise<void>((resolve) => proc.once("exit", () => resolve()));
   await new Promise<void>((resolve, reject) => {
     let out = "";

@@ -9,10 +9,11 @@ import { startChild } from "../helpers/child.js";
 import type { Child } from "../helpers/child.js";
 import { GUARD, spawnGuardTree } from "../helpers/guard-tree.js";
 import type { GuardTree } from "../helpers/guard-tree.js";
-import { isAlive, killIfOurs, waitDead, waitFor } from "../helpers/procs.js";
+import { isAlive, killIfOurs, trackProcess, useReaper, waitDead, waitFor } from "../helpers/procs.js";
 import { useTempDirs } from "../helpers/tmp.js";
 
 const tempDir = useTempDirs();
+useReaper(); // first, so that it runs last
 const trees: GuardTree[] = [];
 const children: Child[] = [];
 const cleanups: (() => void)[] = [];
@@ -36,6 +37,9 @@ function runGuard(dir: string, source: string) {
     stdio: "ignore",
     env: { PATH: process.env.PATH ?? "", PBM_GUARD_PIDFILE: pidfile },
   });
+  if (proc.pid !== undefined) {
+    trackProcess(proc.pid, "pbm-guard.mjs");
+  }
   const done = once(proc, "exit").then(([code, signal]) => ({ code: code as number | null, signal: signal as string | null }));
   return { proc, pidfile, done };
 }
@@ -166,5 +170,111 @@ describe("pbm-guard: the parent is SIGKILLed", () => {
     for (const pid of [p.child, p.grandchild, p.guardPid]) {
       expect(await waitDead(pid, 3500 - (Date.now() - p.killedAt))).toBe(true);
     }
+  });
+});
+
+// The parent that is SIGKILLed in the first milliseconds, before the guard (a new Node process) has even
+// looked at its own parent. Real processes: this test process starts `parent`; `parent` starts the guard the
+// way the adapter does (detached, with its own pid in PBM_GUARD_PARENT_PID) and kills itself `delayMs` later.
+const EARLY_PARENT = `
+const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const [guard, node, commandSource, pidsFile, guardPidFile, delayMs, tellParent] = process.argv.slice(1);
+const env = { PATH: process.env.PATH, PBM_GUARD_PIDFILE: guardPidFile + ".pidfile" };
+if (tellParent === "1") env.PBM_GUARD_PARENT_PID = String(process.pid);
+const g = spawn(node, [guard, node, "-e", commandSource, pidsFile], { detached: true, stdio: "ignore", env });
+writeFileSync(guardPidFile, String(g.pid));
+setTimeout(() => process.kill(process.pid, "SIGKILL"), Number(delayMs));
+`;
+const IDLE_COMMAND = `require("node:fs").writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000);`;
+
+describe("pbm-guard: the parent is SIGKILLed just after starting the guard", () => {
+  async function trial(dir: string, name: string, delayMs: number, tellParent: boolean) {
+    const pidsFile = join(dir, `${name}.command-pid`);
+    const guardPidFile = join(dir, `${name}.guard-pid`);
+    const parent = spawn(process.execPath, ["-e", EARLY_PARENT, GUARD, process.execPath, IDLE_COMMAND, pidsFile, guardPidFile, String(delayMs), tellParent ? "1" : "0"], { stdio: "ignore" });
+    const parentPid = parent.pid ?? 0;
+    trackProcess(parentPid, "pbm-guard.mjs"); // its command line carries GUARD
+    await once(parent, "exit");
+    const guardPid = Number(await waitFor(() => (existsSync(guardPidFile) ? readFileSync(guardPidFile, "utf8") || undefined : undefined), 5000, "the guard's pid"));
+    trackProcess(guardPid, "pbm-guard.mjs");
+    return { guardPid, pidsFile };
+  }
+
+  const DELAYS = [0, 0, 5, 10, 20, 40];
+
+  it("never leaves the guard or its command running: both are gone within 6 s (36 guards start at once), in every one of 36 trials", async () => {
+    const dir = tempDir();
+    const trials = await Promise.all(DELAYS.flatMap((delay, i) => [0, 1, 2, 3, 4, 5].map((j) => trial(dir, `t${String(i)}-${String(j)}`, delay, true))));
+    const started = Date.now();
+    const survivors: string[] = [];
+    for (const { guardPid, pidsFile } of trials) {
+      if (!(await waitDead(guardPid, Math.max(100, 6000 - (Date.now() - started))))) {
+        survivors.push(`guard ${String(guardPid)}`);
+      }
+      if (existsSync(pidsFile)) {
+        const commandPid = Number(readFileSync(pidsFile, "utf8"));
+        trackProcess(commandPid, pidsFile);
+        if (!(await waitDead(commandPid, Math.max(100, 6000 - (Date.now() - started))))) {
+          survivors.push(`command ${String(commandPid)}`);
+        }
+      }
+    }
+    expect(survivors).toEqual([]);
+    expect(trials).toHaveLength(36);
+  }, 30_000);
+
+  it("a guard whose parent was already dead when it started does not start the command at all", async () => {
+    const dir = tempDir();
+    const trials = await Promise.all([0, 0, 0, 0, 0, 0, 0, 0].map((delay, i) => trial(dir, `s${String(i)}`, delay, true)));
+    for (const { guardPid } of trials) {
+      expect(await waitDead(guardPid, 3000)).toBe(true);
+    }
+    // The parent is gone about 1 ms after it spawned the guard; Node needs 20 ms or more to start the guard.
+    expect(trials.filter(({ pidsFile }) => existsSync(pidsFile))).toEqual([]);
+  }, 30_000);
+
+  it("without PBM_GUARD_PARENT_PID the guard keeps today's behaviour: it watches the parent it found at startup", async () => {
+    const dir = tempDir();
+    const { guardPid, pidsFile } = await trial(dir, "legacy", 300, false);
+    expect(await waitDead(guardPid, 4000)).toBe(true);
+    if (existsSync(pidsFile)) {
+      expect(await waitDead(Number(readFileSync(pidsFile, "utf8")), 1000)).toBe(true);
+    }
+  });
+
+  it("removes PBM_GUARD_PIDFILE and PBM_GUARD_PARENT_PID from the command's environment", async () => {
+    const dir = tempDir();
+    const out = join(dir, "env.json");
+    const proc = spawn(process.execPath, [GUARD, process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.keys(process.env)))`], {
+      stdio: "ignore",
+      env: { PATH: process.env.PATH ?? "", PBM_GUARD_PIDFILE: join(dir, "g.json"), PBM_GUARD_PARENT_PID: String(process.pid), KEEP_ME: "1" },
+    });
+    expect((await once(proc, "exit"))[0]).toBe(0);
+    const keys = JSON.parse(readFileSync(out, "utf8")) as string[];
+    expect(keys).toContain("KEEP_ME");
+    expect(keys).not.toContain("PBM_GUARD_PIDFILE");
+    expect(keys).not.toContain("PBM_GUARD_PARENT_PID");
+  });
+
+  it("a PBM_GUARD_PARENT_PID that is not this guard's parent ends the guard before it starts the command", async () => {
+    const dir = tempDir();
+    const marker = join(dir, "ran");
+    const pidfile = join(dir, "g.json");
+    const proc = spawn(process.execPath, [GUARD, process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x")`], {
+      stdio: "ignore",
+      env: { PATH: process.env.PATH ?? "", PBM_GUARD_PIDFILE: pidfile, PBM_GUARD_PARENT_PID: String(process.pid + 1) },
+    });
+    expect((await once(proc, "exit"))[0]).toBe(137);
+    expect(existsSync(marker)).toBe(false);
+    expect(existsSync(pidfile)).toBe(false);
+  });
+
+  it("ignores a PBM_GUARD_PARENT_PID that is not a pid number", async () => {
+    const proc = spawn(process.execPath, [GUARD, process.execPath, "-e", "process.exit(6)"], {
+      stdio: "ignore",
+      env: { PATH: process.env.PATH ?? "", PBM_GUARD_PARENT_PID: "banana" },
+    });
+    expect((await once(proc, "exit"))[0]).toBe(6);
   });
 });

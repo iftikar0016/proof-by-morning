@@ -1,17 +1,18 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { once } from "node:events";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isPbmGuard, killOrphans, recoverOrphans } from "../../src/night/orphans.js";
 import type { GuardRecord } from "../../src/night/orphans.js";
 import { spawnGuardTree } from "../helpers/guard-tree.js";
 import type { GuardTree } from "../helpers/guard-tree.js";
-import { isAlive, killIfOurs, waitDead, waitFor } from "../helpers/procs.js";
+import { isAlive, killIfOurs, trackProcess, useReaper, waitDead, waitFor } from "../helpers/procs.js";
 import { useTempDirs } from "../helpers/tmp.js";
 
 const tempDir = useTempDirs();
+useReaper(); // first, so that it runs last
 const trees: GuardTree[] = [];
 const bystanders: { proc: ChildProcess; marker: string }[] = [];
 afterEach(() => {
@@ -35,6 +36,9 @@ function guard(dir: string, name: string, options: { ignoreTerm?: boolean } = {}
 function bystander(marker: string): { pid: number; proc: ChildProcess } {
   const proc = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", marker], { detached: true, stdio: "ignore" });
   bystanders.push({ proc, marker });
+  if (proc.pid !== undefined) {
+    trackProcess(proc.pid, marker);
+  }
   if (proc.pid === undefined) {
     throw new Error("bystander did not start");
   }
@@ -229,6 +233,25 @@ describe("isPbmGuard: a recycled pid is not mistaken for the guard", () => {
     writePidfile(join(dir, "guards"), "old", { pid: lookalike.pid, pgid: lookalike.pid, startedAt: new Date(Date.now() - 3_600_000).toISOString(), command: "pbm-guard.mjs" });
     expect(await killOrphans(join(dir, "guards"), realGuard)).toEqual([]);
     expect(isAlive(lookalike.pid)).toBe(true);
+  });
+});
+
+describe("isPbmGuard runs ps from the system folders with an environment of its own", () => {
+  it("does not run a ps found through PATH, and does not hand ps the parent's variables", async () => {
+    const dir = tempDir();
+    const log = join(dir, "ps-ran");
+    mkdirSync(join(dir, "shim"));
+    writeFileSync(join(dir, "shim", "ps"), `#!/bin/sh\nenv > '${log}'\nexit 1\n`);
+    chmodSync(join(dir, "shim", "ps"), 0o755);
+    vi.stubEnv("PATH", `${join(dir, "shim")}:${process.env.PATH ?? ""}`);
+    vi.stubEnv("PBM_TEST_SECRET", "secret-for-test");
+    try {
+      // our own pid is alive and not a guard: false, from the real ps
+      expect(await isPbmGuard(process.pid, { pid: process.pid, pgid: process.pid, startedAt: new Date().toISOString(), command: "x" })).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(existsSync(log)).toBe(false);
   });
 });
 
