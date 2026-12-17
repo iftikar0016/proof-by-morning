@@ -105,7 +105,9 @@ function listen(port: number): { messages: Message[]; waitFor: (test: (messages:
   });
   req.on("error", () => undefined);
   req.end();
-  closers.push(() => req.destroy());
+  closers.push(() => {
+    req.destroy();
+  });
   return {
     messages,
     headers: () => headers,

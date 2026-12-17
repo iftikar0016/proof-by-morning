@@ -12,7 +12,7 @@ function setup(): { file: string; lines: string[]; poll: () => void } {
   const file = join(dir, "events.jsonl");
   const lines: string[] = [];
   const tail = createTail({ file, onLine: (line) => lines.push(line) });
-  return { file, lines, poll: tail.poll };
+  return { file, lines, poll: () => tail.poll() };
 }
 
 afterEach(() => {

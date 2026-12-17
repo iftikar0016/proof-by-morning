@@ -22,4 +22,11 @@ export default tseslint.config(
       globals: { process: "readonly", console: "readonly", setTimeout: "readonly", setInterval: "readonly" },
     },
   },
+  {
+    // The city screen's page runs in the browser.
+    files: ["src/city/public/*.js"],
+    languageOptions: {
+      globals: { document: "readonly", EventSource: "readonly", Date: "readonly", JSON: "readonly", setInterval: "readonly" },
+    },
+  },
 );

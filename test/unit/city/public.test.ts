@@ -1,0 +1,37 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const dir = join(import.meta.dirname, "..", "..", "..", "src", "city", "public");
+const read = (name: string): string => readFileSync(join(dir, name), "utf8");
+
+describe("city page files", () => {
+  it("has no inline script or style and no outside address", () => {
+    const html = read("index.html");
+    expect(html).toContain('<script type="module" src="/city.js"></script>');
+    expect(html).not.toMatch(/<script(?![^>]*\bsrc=)/);
+    expect(html).not.toContain("<style");
+    expect(html).not.toContain("style=");
+    expect(html).not.toContain("onclick");
+    for (const name of ["index.html", "city.css", "city.js"]) {
+      expect(read(name), name).not.toMatch(/https?:\/\//);
+      expect(read(name), name).not.toContain("@import");
+    }
+  });
+
+  it("puts text in with textContent only and takes its rules from the build's state.js", () => {
+    const js = read("city.js");
+    expect(js).not.toContain("innerHTML");
+    expect(js).not.toContain("outerHTML");
+    expect(js).not.toContain("insertAdjacentHTML");
+    expect(js).not.toContain("document.write");
+    expect(js).not.toContain("eval(");
+    expect(js).toContain('from "/state.js"');
+    expect(js).toContain("textContent");
+  });
+
+  it("respects reduced motion and shows a replay clearly", () => {
+    expect(read("city.css")).toContain("prefers-reduced-motion: reduce");
+    expect(read("city.js")).toContain("replay of a recorded night");
+  });
+});

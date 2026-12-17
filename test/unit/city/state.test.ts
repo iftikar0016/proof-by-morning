@@ -132,7 +132,7 @@ describe("city reducer: waiting, blackout, relight", () => {
 
   it("provider.waiting shows who is waited for with the time, until the next other event", () => {
     let state = run([start, triage, ev("provider.waiting", 20, { who: "github", waitedMs: 5000 })]);
-    let v = view(state, at(25), true);
+    const v = view(state, at(25), true);
     expect(v.status).toBe("waiting");
     expect(v.headline).toContain("waiting for GitHub, 10 s");
     state = run([ev("step.started", 26, { step: "fix" }, { bugKey: "gh-1" })], state);
