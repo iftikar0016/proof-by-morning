@@ -1,0 +1,97 @@
+import { existsSync, readFileSync, writeSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { loadConfig } from "../config/load.js";
+import { prepareFakePorts } from "../fakes/index.js";
+import { redactorFor } from "../log/redact.js";
+import { runNight, summaryLines } from "../night/driver.js";
+import { cleanText } from "../proof/vitest-json.js";
+import { LedgerStore } from "../state/ledger.js";
+import { parseArgs } from "./args.js";
+
+/** Where `main` prints. One call is one line. */
+export interface Io {
+  out(line: string): void;
+  err(line: string): void;
+}
+
+function writeAll(fd: number, text: string): void {
+  try {
+    writeSync(fd, text);
+  } catch {
+    // A closed pipe or a full one: there is nobody to tell.
+  }
+}
+
+export const stdIo: Io = {
+  out: (line) => writeAll(1, `${line}\n`),
+  err: (line) => writeAll(2, `${line}\n`),
+};
+
+/** What a run without `--fake` would need that is not built yet (docs/SPEC.md 15.5). It is never silently replaced by a fake. */
+export const NOT_BUILT: readonly string[] = [
+  "the GitHub client (task 13)",
+  "the SonarQube client (tasks 11 and 12)",
+  "the Docker test box (task 15)",
+  "the health check of the real services (task 12)",
+];
+
+function oneLine(text: string): string {
+  return cleanText(text).replace(/\s*\n\s*/g, "; ").trim().slice(0, 600);
+}
+
+/**
+ * `pbm run` and `pbm status` (docs/SPEC.md 6.5). Returns the exit code: 0 done, 1 any other error (one line on stderr, no stack,
+ * never a secret), 3 already running, 4 config or base commit changed, 5 stopped by an unrecoverable failure.
+ */
+export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: Io): Promise<number> {
+  const redact = redactorFor(env);
+  try {
+    const command = parseArgs(argv);
+    const configPath = resolve(command.config);
+    const loaded = loadConfig(configPath);
+    if (command.name === "status") {
+      return await status(loaded.config.paths.state, loaded.config, io, redact);
+    }
+    if (!command.fake) {
+      io.err(`pbm: running without --fake is not possible yet: ${NOT_BUILT.join(", ")} are not built. Nothing was started and nothing was written; a fake run needs --fake.`);
+      return 1;
+    }
+    const makePorts = prepareFakePorts(loaded.config, env);
+    const result = await runNight({ config: loaded.config, configHash: loaded.hash, makePorts, env }, { mode: "fake", newNight: command.newNight });
+    for (const line of result.lines) {
+      const text = redact(oneLine(line));
+      if (result.exitCode === 0) {
+        io.out(text);
+      } else {
+        io.err(text);
+      }
+    }
+    return result.exitCode;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    io.err(redact(`pbm: ${oneLine(message)}`));
+    return 1;
+  }
+}
+
+async function status(stateDir: string, config: Parameters<typeof summaryLines>[1], io: Io, redact: (text: string) => string): Promise<number> {
+  const pointer = join(stateDir, "current-night");
+  const current = existsSync(pointer) ? readFileSync(pointer, "utf8").trim() : "";
+  const ledger = current === "" ? undefined : await new LedgerStore(stateDir).load(current);
+  if (ledger === undefined) {
+    io.out(`no night has been started in ${stateDir}`);
+    return 0;
+  }
+  for (const line of summaryLines(ledger, config)) {
+    io.out(redact(oneLine(line)));
+  }
+  for (const bug of ledger.backlog) {
+    const entry = ledger.bugs[bug.key];
+    if (entry !== undefined) {
+      const pr = entry.pr === undefined ? "" : ` PR #${entry.pr.number} ${entry.pr.url}`;
+      const reason = entry.reason === undefined ? "" : ` (${entry.reason})`;
+      io.out(redact(oneLine(`  ${bug.key}  ${entry.state}${pr}${reason}`)));
+    }
+  }
+  return 0;
+}

@@ -1,0 +1,773 @@
+// The night driver (docs/SPEC.md 6.5): lock, pick the night, check the config, triage, the bugs, the report. Orphan killing,
+// `night.resumed` bookkeeping in `ledger.processes` and signal handling are task 10's; `options.signal` is passed on to the
+// workflows so that task has its seam.
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ProviderRegistry } from "@future-agi/omega-core";
+import type { AgentWorkflowRunOutput, ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
+import { agentSettings } from "../agents/models.js";
+import { MeteredMemoProvider } from "../agents/provider.js";
+import { reporterAgent, reviewerAgent, triageAgent } from "../agents/specs.js";
+import type { PbmConfig } from "../config/schema.js";
+import { EventLog, readEvents } from "../log/events.js";
+import { redactorFor, secretValues } from "../log/redact.js";
+import type { TestRun } from "../ports/testbox.js";
+import { buildFacts } from "../report/render.js";
+import type { BugDeps } from "../roles/context.js";
+import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
+import { acquireLock, LockHeldError } from "../state/lock.js";
+import type { Lock } from "../state/lock.js";
+import { isTerminal, LedgerStore, setBugState } from "../state/ledger.js";
+import type { BugKey, BugState, Ledger, NightId, TriagedBug } from "../types.js";
+import { BUG_WORKFLOW_ID, BUG_WORKFLOW_VERSION, bugTools, bugWorkflow, TERMINAL_NODES } from "../workflows/bug.js";
+import { eventsFile, nightRunsDir, reportFile, REPORT_WORKFLOW_ID, REPORT_WORKFLOW_VERSION, reportTools, reportWorkflow, writeReport } from "../workflows/report.js";
+import type { ReportDeps } from "../workflows/report.js";
+import { createRunner, runOrResume } from "../workflows/runner.js";
+import { finalizeFile, TRIAGE_WORKFLOW_ID, TRIAGE_WORKFLOW_VERSION, triageDir, triageTools, triageWorkflow } from "../workflows/triage.js";
+import type { FinalizeRecord } from "../workflows/triage.js";
+import { nextLocalTime, nightCapReason } from "./caps.js";
+import { classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
+import type { NightPorts, PortsFactory } from "./ports.js";
+import { isPbmProcess } from "./process.js";
+
+export interface NightDeps {
+  readonly config: PbmConfig;
+  readonly configHash: string;
+  readonly makePorts: PortsFactory;
+  /** Only to find the secret values to keep out of everything written. */
+  readonly env: NodeJS.ProcessEnv;
+  /** Default: `isPbmProcess`. */
+  readonly isOurProcess?: (pid: number) => boolean | Promise<boolean>;
+}
+
+export interface RunOptions {
+  readonly mode: "fake" | "real";
+  /** Start a new night even if the current one is not finished. */
+  readonly newNight: boolean;
+  /** Task 10: aborts the running workflow. Passed on, not yet acted on here. */
+  readonly signal?: AbortSignal;
+}
+
+/** Exit codes of `pbm run`: 0 done, 3 already running, 4 config or base commit changed, 5 stopped by an unrecoverable failure. */
+export type NightExit = 0 | 3 | 4 | 5;
+
+export interface NightResult {
+  readonly exitCode: NightExit;
+  /** What to print, one line each; never a secret. */
+  readonly lines: readonly string[];
+  readonly nightId?: NightId;
+}
+
+/**
+ * The night cannot go on (SPEC 9.3): it is logged, reported and ends with exit code 5. `fatal`: a refused key or a full disk,
+ * which no later step can get past (the report is not tried with the model either). `closes`: nothing is left to resume.
+ */
+class NightStopped extends Error {
+  readonly reason: string;
+  readonly fatal: boolean;
+  readonly closes: boolean;
+  constructor(reason: string, flags: { readonly fatal?: boolean; readonly closes?: boolean } = {}) {
+    super(reason);
+    this.name = "NightStopped";
+    this.reason = reason;
+    this.fatal = flags.fatal ?? false;
+    this.closes = flags.closes ?? false;
+  }
+}
+
+const KEY_REFUSED = "the model API refused the key (HTTP 401 or 403); set a valid ANTHROPIC_API_KEY and run pbm again";
+
+const NIGHT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+const nightDir = (stateDir: string, nightId: NightId): string => join(stateDir, "nights", nightId);
+
+function two(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** "2026-12-18", plus "-2", "-3" if that night exists already (SPEC 4.1). */
+function pickNightId(config: PbmConfig, now: Date): NightId {
+  const date = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  let id = date;
+  for (let n = 2; existsSync(nightDir(config.paths.state, id)) || existsSync(nightRunsDir(config, id)); n += 1) {
+    id = `${date}-${n}`;
+  }
+  return id;
+}
+
+/** One line per fact for a night that is already there. */
+export function summaryLines(ledger: Ledger, config: Pick<PbmConfig, "paths">): string[] {
+  const counts = new Map<BugState, number>();
+  for (const bug of ledger.backlog) {
+    const state = ledger.bugs[bug.key]?.state;
+    if (state !== undefined) {
+      counts.set(state, (counts.get(state) ?? 0) + 1);
+    }
+  }
+  const parts = [...counts.entries()].map(([state, n]) => `${state} ${n}`);
+  return [
+    `night ${ledger.nightId}${ledger.mode === "fake" ? " (FAKE RUN: Tirion, the model, GitHub and SonarQube were stand-ins)" : ""}: phase ${ledger.phase}`,
+    `${ledger.backlog.length} bug(s)${parts.length === 0 ? "" : `: ${parts.join(", ")}`}`,
+    ...(ledger.stop === undefined ? [] : [`stopped: ${ledger.stop.reason}`]),
+    `report: ${reportFile(config, ledger.nightId)}`,
+  ];
+}
+
+/** Wraps a model provider and hands every error it throws to the tap before it is thrown on. */
+class TappedProvider implements ModelProvider {
+  readonly id: string;
+  readonly supports: ModelProvider["supports"];
+  readonly #inner: ModelProvider;
+  readonly #tap: (error: unknown) => void;
+
+  constructor(inner: ModelProvider, tap: (error: unknown) => void) {
+    this.#inner = inner;
+    this.#tap = tap;
+    this.id = inner.id;
+    this.supports = inner.supports;
+  }
+
+  async generate(request: ModelRequest): Promise<ModelResponse> {
+    try {
+      return await this.#inner.generate(request);
+    } catch (error) {
+      this.#tap(error);
+      throw error;
+    }
+  }
+}
+
+function terminalStateOf(output: AgentWorkflowRunOutput): BugState | undefined {
+  for (const step of [...output.steps].reverse()) {
+    if (step.status === "succeeded" && (TERMINAL_NODES as readonly string[]).includes(step.nodeId)) {
+      const state = (step.output as { content?: { state?: unknown } } | undefined)?.content?.state;
+      return typeof state === "string" ? (state as BugState) : undefined;
+    }
+  }
+  return undefined;
+}
+
+function failedStep(output: AgentWorkflowRunOutput): { readonly step: string; readonly error: string | undefined; readonly progress: number } {
+  const failed = [...output.steps].reverse().find((step) => step.status === "failed");
+  return { step: failed?.nodeId ?? "unknown", error: failed?.error, progress: output.steps.filter((step) => step.status === "succeeded").length };
+}
+
+async function readLedgerOnDisk(stateDir: string, nightId: NightId): Promise<Ledger | undefined> {
+  return new LedgerStore(stateDir).load(nightId);
+}
+
+/** The state of the world for one run of `pbm run`: everything below needs it, so it lives in one object. */
+class Night {
+  readonly #options: RunOptions;
+  readonly #stateDir: string;
+  readonly #ledger: LedgerStore;
+  readonly #ports: NightPorts;
+  readonly #events: EventLog;
+  readonly #nightId: NightId;
+  readonly #tap = new FailureTap();
+  readonly #redact: (text: string) => string;
+  readonly #providers: ProviderRegistry;
+  readonly #config: PbmConfig;
+  #baseline: TestRun | undefined;
+  #deadlineReached = false;
+
+  constructor(deps: NightDeps, options: RunOptions, parts: { ledger: LedgerStore; ports: NightPorts; events: EventLog; nightId: NightId; redact: (text: string) => string }) {
+    this.#options = options;
+    this.#config = deps.config;
+    this.#stateDir = deps.config.paths.state;
+    this.#ledger = parts.ledger;
+    this.#ports = parts.ports;
+    this.#events = parts.events;
+    this.#nightId = parts.nightId;
+    this.#redact = parts.redact;
+    const metered = new MeteredMemoProvider({
+      inner: parts.ports.model,
+      ledger: parts.ledger,
+      events: parts.events,
+      memoDir: join(nightDir(this.#stateDir, parts.nightId), "model-memo"),
+      config: deps.config,
+      clock: parts.ports.clock,
+      secrets: () => secretValues(deps.env),
+      settings: agentSettings(deps.config, options.mode),
+    });
+    this.#providers = new ProviderRegistry().register(new TappedProvider(metered, this.#tap.record));
+  }
+
+  get #now(): Date {
+    return new Date(this.#ports.clock.now());
+  }
+
+  async #ledgerNow(): Promise<Ledger> {
+    const ledger = await this.#ledger.load(this.#nightId);
+    if (ledger === undefined) {
+      throw new Error(`night ${this.#nightId} has no ledger`);
+    }
+    return ledger;
+  }
+
+  /** The whole of phases triage, bugs and report. Throws `NightStopped` for an unrecoverable failure. */
+  async run(): Promise<void> {
+    let ledger = await this.#ledgerNow();
+    if (ledger.phase === "triage") {
+      await this.#triage();
+      ledger = await this.#ledgerNow();
+    }
+    if (ledger.phase === "bugs") {
+      await this.#bugs();
+      await this.#ledger.update((l) => (l.phase === "bugs" ? { ...l, phase: "report" } : l));
+      ledger = await this.#ledgerNow();
+    }
+    if (ledger.phase === "report") {
+      await this.#report();
+    }
+  }
+
+  // ---- stages: a failure is waited out, or counted, or stops the night ----
+
+  async #pause(reason: string): Promise<"ok" | "deadline"> {
+    const ledger = await this.#ledgerNow();
+    const deadline = Date.parse(ledger.deadlineAt);
+    const since = this.#now.toISOString();
+    const startedMs = this.#ports.clock.now();
+    this.#events.append("night.paused", { reason: this.#redact(reason), since });
+    let checks = 0;
+    let outcome: "ok" | "deadline" = "ok";
+    for (;;) {
+      if (!(this.#ports.clock.now() < deadline)) {
+        outcome = "deadline";
+        break;
+      }
+      await this.#ports.clock.sleep(this.#config.outage.pauseMinutes * 60_000, this.#options.signal);
+      checks += 1;
+      if ((await this.#ports.health.check()).ok) {
+        break;
+      }
+    }
+    this.#events.append("night.unpaused", { pausedMs: this.#ports.clock.now() - startedMs, checks });
+    return outcome;
+  }
+
+  /**
+   * Runs `attempt` until it works. An outage (the health check fails) is waited out and counts against nothing. A failure of a
+   * tool while the health check passes is counted: three in a row for infrastructure, two for anything else stop the night. A
+   * refused key or a full disk stops it at once.
+   */
+  async #stage(name: string, attempt: () => Promise<void>): Promise<"ok" | "deadline"> {
+    let failures = 0;
+    for (;;) {
+      try {
+        await attempt();
+        return "ok";
+      } catch (error) {
+        const kind = classifyFailure(error);
+        const text = this.#redact(describeError(error));
+        if (kind === "auth" || kind === "disk") {
+          throw new NightStopped(kind === "auth" ? KEY_REFUSED : `the disk is full: ${text}`, { fatal: true });
+        }
+        if (kind === "infra" && !(await this.#ports.health.check()).ok) {
+          if ((await this.#pause(`${name}: ${text}`)) === "deadline") {
+            return "deadline";
+          }
+          continue;
+        }
+        failures += 1;
+        if (failures >= (kind === "infra" ? MAX_INFRA_FAILURES : MAX_BUG_FAILURES)) {
+          throw new NightStopped(`${name} failed ${failures} times in a row: ${text}`);
+        }
+      }
+    }
+  }
+
+  /** Turns a failed workflow run into the error that failed it: the one a tool or the model threw, else Omega's own text. */
+  #failure(output: AgentWorkflowRunOutput): Error {
+    const thrown = this.#tap.take();
+    if (thrown !== undefined) {
+      return thrown instanceof Error ? thrown : new Error(describeError(thrown));
+    }
+    return new Error(failedStep(output).error ?? `the workflow ended ${output.status}`);
+  }
+
+  // ---- phase triage ----
+
+  async #triage(): Promise<void> {
+    const dir = triageDir(this.#stateDir, this.#nightId);
+    const agent = triageAgent(this.#config.agents.model);
+    const workflow = triageWorkflow(agent.spec);
+    const result = await this.#stage("triage", async () => {
+      mkdirSync(dir, { recursive: true });
+      const runner = createRunner({
+        workflowId: TRIAGE_WORKFLOW_ID,
+        workflowVersion: TRIAGE_WORKFLOW_VERSION,
+        checkpointFile: join(dir, "checkpoint.json"),
+        tools: triageTools({ nightId: this.#nightId, config: this.#config, stateDir: this.#stateDir, github: this.#ports.github, sonar: this.#ports.sonar }, this.#tap.record),
+        agents: [agent.spec],
+        providers: this.#providers,
+        traceFile: join(dir, "trace.json"),
+        now: () => this.#now,
+      });
+      const outcome = await runOrResume(runner, workflow, { nightId: this.#nightId }, join(dir, "checkpoint.json"), { workflowVersion: TRIAGE_WORKFLOW_VERSION, ...(this.#options.signal === undefined ? {} : { signal: this.#options.signal }) });
+      if (outcome.output.status !== "succeeded") {
+        throw this.#failure(outcome.output);
+      }
+    });
+    if (result === "deadline") {
+      throw new NightStopped("the night deadline passed while triage was waiting for an outage to end");
+    }
+    const record = await readJsonIfExists<FinalizeRecord>(finalizeFile(this.#stateDir, this.#nightId));
+    if (record === undefined || !Array.isArray(record.backlog)) {
+      throw new NightStopped("triage finished without a result");
+    }
+    const now = this.#now.toISOString();
+    await this.#ledger.update((ledger) => ({
+      ...ledger,
+      phase: "bugs",
+      backlog: record.backlog,
+      bugs: Object.fromEntries(record.backlog.map((bug) => [bug.key, { key: bug.key, state: "queued", attempts: 0, vetoes: 0, updatedAt: now }])),
+    }));
+    this.#triageEvents(record);
+  }
+
+  /** `triage.finished` (or `triage.fallback`) once, whichever process gets here first after the backlog was saved. */
+  #triageEvents(record: FinalizeRecord): void {
+    const seen = new Set(readEvents(this.#events.file).map((event) => event.type));
+    if (record.fellBack && !seen.has("triage.fallback")) {
+      this.#events.append("triage.fallback", { reason: record.reason ?? "the agent's answer was not used" });
+    }
+    if (!seen.has("triage.finished")) {
+      this.#events.append("triage.finished", {
+        bugs: record.backlog.map((bug: TriagedBug) => ({
+          key: bug.key,
+          rank: bug.rank,
+          title: this.#redact(bug.title.text).slice(0, 120),
+          members: bug.members,
+          source: bug.reports[0]?.source ?? "github",
+        })),
+      });
+    }
+  }
+
+  // ---- phase bugs ----
+
+  /** P0: the whole suite at the base commit, once per night, kept on disk (the proof of every bug is judged against it). */
+  async #baselineRun(ledger: Ledger): Promise<TestRun> {
+    if (this.#baseline !== undefined) {
+      return this.#baseline;
+    }
+    const file = join(nightDir(this.#stateDir, this.#nightId), "baseline.json");
+    const cached = await readJsonIfExists<{ baseSha?: string; run?: TestRun }>(file).catch(() => undefined);
+    if (cached?.baseSha === ledger.baseSha && cached.run !== undefined && typeof cached.run.ok === "boolean" && Array.isArray(cached.run.tests) && Array.isArray(cached.run.files)) {
+      this.#baseline = cached.run;
+      return cached.run;
+    }
+    const made: { run?: TestRun } = {};
+    const result = await this.#stage("baseline run", async () => {
+      const path = join(this.#stateDir, "worktrees", "baseline");
+      await this.#ports.git.freshWorktree(path, ledger.baseSha);
+      made.run = await this.#ports.testbox.run(path, { timeoutMs: this.#config.sandbox.testTimeoutMinutes * 60_000 });
+    });
+    if (result === "deadline" || made.run === undefined) {
+      throw new NightStopped("the night deadline passed while the baseline run was waiting for an outage to end");
+    }
+    await atomicWriteJson(file, { baseSha: ledger.baseSha, run: made.run });
+    this.#baseline = made.run;
+    return made.run;
+  }
+
+  async #bugs(): Promise<void> {
+    const ledger = await this.#ledgerNow();
+    this.#triageEventsFromDisk();
+    if (!ledger.backlog.some((bug) => !isTerminal(ledger.bugs[bug.key]?.state ?? "queued"))) {
+      return;
+    }
+    const baseline = await this.#baselineRun(ledger);
+    if (!baseline.ok) {
+      await this.#redBaseline(baseline);
+      return;
+    }
+    const agent = reviewerAgent(this.#config.agents.model);
+    for (const bug of ledger.backlog) {
+      const current = await this.#ledgerNow();
+      const entry = current.bugs[bug.key];
+      if (entry === undefined || isTerminal(entry.state)) {
+        continue;
+      }
+      if (entry.state === "queued") {
+        const reason = this.#deadlineReached ? "the night deadline passed while an outage was waited out" : nightCapReason(current, this.#config, this.#ports.clock.now());
+        if (reason !== undefined) {
+          await this.#skipRemaining(reason);
+          return;
+        }
+      }
+      if ((await this.#bug(bug.key, baseline, agent)) === "deadline") {
+        this.#deadlineReached = true;
+        await this.#skipRemaining("the night deadline passed while an outage was waited out");
+        return;
+      }
+    }
+  }
+
+  #triageEventsFromDisk(): void {
+    // A kill between the ledger write and the events leaves the events missing; they are written from the saved result.
+    const file = finalizeFile(this.#stateDir, this.#nightId);
+    if (existsSync(file)) {
+      try {
+        const record = JSON.parse(readFileSync(file, "utf8")) as FinalizeRecord;
+        if (Array.isArray(record.backlog)) {
+          this.#triageEvents(record);
+        }
+      } catch {
+        // Unreadable: the ledger has the backlog, and the events stay as they are.
+      }
+    }
+  }
+
+  async #changeStates(states: readonly BugState[], to: BugState, reason: string): Promise<void> {
+    const moved: { key: BugKey; from: BugState }[] = [];
+    await this.#ledger.update((ledger) => {
+      moved.length = 0;
+      let next = ledger;
+      for (const bug of ledger.backlog) {
+        const state = next.bugs[bug.key]?.state;
+        if (state !== undefined && states.includes(state)) {
+          moved.push({ key: bug.key, from: state });
+          next = setBugState(next, bug.key, to, reason, this.#now.toISOString());
+        }
+      }
+      return next;
+    });
+    for (const item of moved) {
+      this.#events.append("bug.state", { from: item.from, to, reason }, { bugKey: item.key });
+    }
+  }
+
+  async #skipRemaining(reason: string): Promise<void> {
+    const text = this.#redact(reason);
+    this.#events.append("cap.hit", { cap: "night", detail: text });
+    await this.#changeStates(["queued"], "skipped_cap", text);
+  }
+
+  /** The suite is red (or unusable) at the base commit: nothing can be judged against it, so no bug is tried (SPEC 7.1). */
+  async #redBaseline(baseline: TestRun): Promise<void> {
+    const failing = baseline.tests.filter((test) => test.status === "failed").map((test) => test.name);
+    const why = baseline.problem ?? (failing.length > 0 ? `${failing.length} test(s) fail: ${failing.slice(0, 5).join(", ")}` : baseline.timedOut ? "the tests timed out" : "the run was not ok");
+    const reason = this.#redact(`the tests are not green at the base commit, so no fix can be proven against them: ${why}`).slice(0, 500);
+    await this.#changeStates(["queued", "reproducing", "reproduced", "fixing", "checking", "rejected", "accepted"], "errored", reason);
+    throw new NightStopped(reason, { closes: true });
+  }
+
+  async #markErrored(key: BugKey, reason: string): Promise<void> {
+    let from: BugState | undefined;
+    await this.#ledger.update((ledger) => {
+      from = ledger.bugs[key]?.state;
+      return from === undefined || isTerminal(from) ? ledger : setBugState(ledger, key, "errored", reason, this.#now.toISOString());
+    });
+    if (from !== undefined && !isTerminal(from)) {
+      this.#events.append("bug.state", { from, to: "errored", reason }, { bugKey: key });
+    }
+  }
+
+  /** Counts a failure at `step`; the count restarts when another step failed or a step finished in between. */
+  async #countFailure(key: BugKey, step: string, progress: number): Promise<number> {
+    let count = 1;
+    await this.#ledger.update((ledger) => {
+      const entry = ledger.bugs[key];
+      if (entry === undefined) {
+        return ledger;
+      }
+      const previous = entry.failures;
+      count = previous !== undefined && previous.step === step && previous.progress === progress ? previous.count + 1 : 1;
+      return { ...ledger, bugs: { ...ledger.bugs, [key]: { ...entry, failures: { step, count, progress } } } };
+    });
+    return count;
+  }
+
+  async #bug(key: BugKey, baseline: TestRun, reviewer: ReturnType<typeof reviewerAgent>): Promise<"done" | "deadline"> {
+    const dir = join(nightDir(this.#stateDir, this.#nightId), "bugs", key);
+    const checkpointFile = join(dir, "checkpoint.json");
+    const deps: BugDeps = {
+      nightId: this.#nightId,
+      config: this.#config,
+      stateDir: this.#stateDir,
+      ledger: this.#ledger,
+      events: this.#events,
+      clock: { now: () => this.#now },
+      git: this.#ports.git,
+      testbox: this.#ports.testbox,
+      sonar: this.#ports.sonar,
+      tirion: this.#ports.tirion,
+      github: this.#ports.github,
+      baseline: () => Promise.resolve(baseline),
+    };
+    const workflow = bugWorkflow(this.#config.night.maxFixAttempts, reviewer.spec);
+    for (;;) {
+      mkdirSync(dir, { recursive: true });
+      this.#tap.take();
+      const runner = createRunner({
+        workflowId: BUG_WORKFLOW_ID,
+        workflowVersion: BUG_WORKFLOW_VERSION,
+        checkpointFile,
+        tools: bugTools(deps, this.#tap.record),
+        agents: [reviewer.spec],
+        providers: this.#providers,
+        traceFile: join(dir, "trace.json"),
+        now: () => this.#now,
+      });
+      const outcome = await runOrResume(runner, workflow, { nightId: this.#nightId, bugKey: key }, checkpointFile, { workflowVersion: BUG_WORKFLOW_VERSION, ...(this.#options.signal === undefined ? {} : { signal: this.#options.signal }) });
+      if (outcome.restarted !== undefined) {
+        this.#events.append("bug.restarted", { reason: outcome.restarted }, { bugKey: key });
+      }
+      const output = outcome.output;
+      let error: Error | undefined;
+      let step = failedStep(output);
+      if (output.status !== "succeeded") {
+        error = this.#failure(output);
+      } else {
+        const state = terminalStateOf(output);
+        const entry = (await this.#ledgerNow()).bugs[key];
+        if (state === undefined) {
+          error = new NoTerminalStepError();
+          step = { ...step, step: "out" };
+        } else if (entry?.state !== state) {
+          await this.#markErrored(key, `the ledger says ${entry?.state ?? "nothing"} but the workflow ended ${state}`);
+          return "done";
+        } else {
+          return "done";
+        }
+      }
+      const kind = classifyFailure(error);
+      const text = this.#redact(describeError(error));
+      if (kind === "auth" || kind === "disk") {
+        throw new NightStopped(kind === "auth" ? KEY_REFUSED : `the disk is full: ${text}`, { fatal: true });
+      }
+      this.#events.append("step.finished", { step: step.step, failed: true, kind, error: text }, { bugKey: key });
+      if (kind === "infra" && !(await this.#ports.health.check()).ok) {
+        // An outage, not a verdict: wait for it to end, then the same workflow goes on from its checkpoint.
+        if ((await this.#pause(`${key} ${step.step}: ${text}`)) === "deadline") {
+          return "deadline";
+        }
+        continue;
+      }
+      const count = await this.#countFailure(key, step.step, step.progress);
+      const limit = kind === "infra" ? MAX_INFRA_FAILURES : MAX_BUG_FAILURES;
+      if (count >= limit) {
+        await this.#markErrored(key, `${kind === "infra" ? "infrastructure failure" : "failure"} at ${step.step}, ${count} in a row: ${text}`.slice(0, 500));
+        if (!(await this.#ports.health.check()).ok && (await this.#pause(`after ${key} errored`)) === "deadline") {
+          return "deadline";
+        }
+        return "done";
+      }
+    }
+  }
+
+  // ---- phase report ----
+
+  async #report(): Promise<void> {
+    const reportDeps: ReportDeps = { nightId: this.#nightId, config: this.#config, ledger: this.#ledger, events: this.#events, redact: this.#redact };
+    const agent = reporterAgent(this.#config.agents.model);
+    const workflow = reportWorkflow(agent.spec);
+    const dir = join(nightDir(this.#stateDir, this.#nightId), "report");
+    let result: "ok" | "deadline" | "template";
+    try {
+      result = await this.#stage("report", async () => {
+      mkdirSync(dir, { recursive: true });
+      const runner = createRunner({
+        workflowId: REPORT_WORKFLOW_ID,
+        workflowVersion: REPORT_WORKFLOW_VERSION,
+        checkpointFile: join(dir, "checkpoint.json"),
+        tools: reportTools(reportDeps, this.#tap.record),
+        agents: [agent.spec],
+        providers: this.#providers,
+        traceFile: join(dir, "trace.json"),
+        now: () => this.#now,
+      });
+      // The report is rewritten from the ledger and the events every time: no checkpoint of an earlier report is believed.
+        const outcome = await runOrResume(runner, workflow, { nightId: this.#nightId }, join(dir, "checkpoint.json"), { workflowVersion: REPORT_WORKFLOW_VERSION, ...(this.#options.signal === undefined ? {} : { signal: this.#options.signal }) });
+        if (outcome.output.status !== "succeeded") {
+          throw this.#failure(outcome.output);
+        }
+      });
+    } catch (error) {
+      if (!(error instanceof NightStopped) || error.fatal) {
+        throw error;
+      }
+      result = "template"; // the model's summary is a nicety: the report is written without it
+    }
+    if (result !== "ok") {
+      await writeReport(reportDeps, null);
+    }
+    await this.#finish();
+  }
+
+  /** `night.finished` once, then the phase. */
+  async #finish(): Promise<void> {
+    const ledger = await this.#ledgerNow();
+    if (!readEvents(this.#events.file).some((event) => event.type === "night.finished")) {
+      const facts = buildFacts(ledger, readEvents(this.#events.file));
+      this.#events.append("night.finished", { counts: facts.counts, prs: facts.prs, tirionCalls: facts.tirionCalls, durationMs: facts.durationMs });
+    }
+    await this.#ledger.update((l) => ({ ...l, phase: "done" }));
+  }
+
+  /** The report of a night that was stopped: the model is not asked, the template fills the summary. */
+  async stopReport(reason: string): Promise<void> {
+    const redacted = this.#redact(reason);
+    this.#events.append("night.stopped", { reason: redacted, unrecoverable: true });
+    await this.#ledger.update((ledger) => ({ ...ledger, stop: { reason: redacted, at: this.#now.toISOString() } }));
+    try {
+      await writeReport({ nightId: this.#nightId, config: this.#config, ledger: this.#ledger, events: this.#events, redact: this.#redact }, null);
+    } catch {
+      // A disk that is too full for the report does not change why the night stopped: the exit code and the message say it.
+    }
+  }
+
+  /** A baseline that is red ends the night for good: nothing is left to resume, so the phase is `done`. */
+  async closeAfterRedBaseline(): Promise<void> {
+    await this.#ledger.update((ledger) => ({ ...ledger, phase: "done" }));
+  }
+}
+
+/** Runs one `pbm run` (SPEC 6.5). Never throws for a failure of the night; an unexpected error is thrown for the caller to print. */
+export async function runNight(deps: NightDeps, options: RunOptions): Promise<NightResult> {
+  const config = deps.config;
+  const stateDir = config.paths.state;
+  mkdirSync(stateDir, { recursive: true });
+  let lock: Lock;
+  try {
+    lock = await acquireLock(join(stateDir, "lock"), deps.isOurProcess ?? isPbmProcess);
+  } catch (error) {
+    if (error instanceof LockHeldError) {
+      return { exitCode: 3, lines: [`pbm is already running (process ${error.holder.pid}); this run changed nothing`] };
+    }
+    throw error;
+  }
+  try {
+    return await withLock(deps, options, stateDir);
+  } finally {
+    lock.release();
+  }
+}
+
+async function withLock(deps: NightDeps, options: RunOptions, stateDir: string): Promise<NightResult> {
+  const config = deps.config;
+  const redact = redactorFor(deps.env);
+  const ledger = new LedgerStore(stateDir);
+  const pointer = join(stateDir, "current-night");
+  const current = existsSync(pointer) ? readFileSync(pointer, "utf8").trim() : "";
+  const existing = NIGHT_ID.test(current) ? await ledger.load(current) : undefined;
+
+  if (existing !== undefined && existing.phase === "done" && !options.newNight) {
+    return { exitCode: existing.stop === undefined ? 0 : 5, lines: [...summaryLines(existing, config), "this night is finished: nothing was done; start another with --new"], nightId: existing.nightId };
+  }
+  const resuming = existing !== undefined && existing.phase !== "done" && !options.newNight;
+  const nightId = resuming ? existing.nightId : pickNightId(config, new Date());
+  const events = EventLog.open(eventsFile(config, nightId), { nightId });
+  const ports = deps.makePorts({ nightId, config, stateDir, ledger, events, redact });
+  try {
+    let baseSha: string;
+    if (resuming) {
+      baseSha = await ports.git.resolve(config.target.baseBranch);
+      const refusal = refuseChanged(existing, deps.configHash, baseSha, options.mode);
+      if (refusal !== undefined) {
+        return { exitCode: 4, lines: [refusal], nightId };
+      }
+    } else {
+      baseSha = await ports.git.resolve(config.target.baseBranch);
+      const started = new Date(ports.clock.now());
+      await ledger.create({
+        version: 1,
+        nightId,
+        configHash: deps.configHash,
+        mode: options.mode,
+        baseSha,
+        phase: "triage",
+        startedAt: started.toISOString(),
+        deadlineAt: nextLocalTime(started, config.night.deadline).toISOString(),
+        backlog: [],
+        bugs: {},
+        counters: { tirionCalls: 0, agentCalls: 0, agentRequests: 0, prsOpened: 0, spendUsd: { agents: 0, tirion: 0, tirionUnmeasuredCalls: 0 } },
+        processes: [],
+      });
+      await atomicWriteFile(pointer, `${nightId}\n`);
+    }
+    const night = new Night(deps, options, { ledger, ports, events, nightId, redact });
+    const loaded = await ledger.load(nightId);
+    if (loaded === undefined) {
+      throw new Error(`night ${nightId} has no ledger`);
+    }
+    announce(events, loaded, resuming, options.mode, config);
+    if (resuming && loaded.stop !== undefined) {
+      await ledger.update((l) => {
+        const copy: { -readonly [K in keyof Ledger]: Ledger[K] } = { ...l };
+        delete copy.stop;
+        return copy;
+      });
+    }
+    try {
+      await night.run();
+    } catch (error) {
+      if (!(error instanceof NightStopped)) {
+        throw error;
+      }
+      await night.stopReport(error.reason);
+      if (error.closes) {
+        await night.closeAfterRedBaseline();
+      }
+      const after = await readLedgerOnDisk(stateDir, nightId);
+      return { exitCode: 5, lines: [`pbm stopped: ${redact(error.reason)}`, ...(after === undefined ? [] : summaryLines(after, config))], nightId };
+    }
+    const done = await readLedgerOnDisk(stateDir, nightId);
+    return { exitCode: 0, lines: done === undefined ? [] : summaryLines(done, config), nightId };
+  } finally {
+    ports.dispose();
+  }
+}
+
+/** The first thing a person must know about a night that was started with other settings than this run has. */
+function refuseChanged(existing: Ledger, configHash: string, baseSha: string, mode: "fake" | "real"): string | undefined {
+  if ((existing.mode ?? mode) !== mode) {
+    return `night ${existing.nightId} was started as a ${existing.mode ?? "?"} run and this is a ${mode} run; nothing was changed. Finish it the way it started, or start another with --new`;
+  }
+  if (existing.configHash !== configHash) {
+    return `the config changed since night ${existing.nightId} started (it was ${existing.configHash.slice(0, 12)}, it is ${configHash.slice(0, 12)}); nothing was changed. Restore the config, or start another night with --new`;
+  }
+  if (existing.baseSha !== baseSha) {
+    return `the base commit changed since night ${existing.nightId} started (it was ${existing.baseSha.slice(0, 12)}, it is ${baseSha.slice(0, 12)}); nothing was changed. Start another night with --new`;
+  }
+  return undefined;
+}
+
+/** `night.started` (the first event of a night, which says whether it is fake) or `night.resumed`. */
+function announce(events: EventLog, ledger: Ledger, resuming: boolean, mode: "fake" | "real", config: PbmConfig): void {
+  const started = (): void => {
+    events.append("night.started", {
+      mode,
+      fake: mode === "fake",
+      baseSha: ledger.baseSha,
+      configHash: ledger.configHash,
+      deadlineAt: ledger.deadlineAt,
+      caps: { maxBugs: config.night.maxBugs, maxFixAttempts: config.night.maxFixAttempts, maxDraftPrs: config.night.maxDraftPrs },
+    });
+  };
+  if (!resuming) {
+    started();
+    return;
+  }
+  const seen = readEvents(events.file);
+  const last = seen[seen.length - 1];
+  if (last === undefined) {
+    // A kill between the ledger and its first event: the first event is still the one that says what kind of night this is.
+    started();
+    return;
+  }
+  const open = ledger.backlog.find((bug) => {
+    const state = ledger.bugs[bug.key]?.state;
+    return state !== undefined && state !== "queued" && !isTerminal(state);
+  });
+  events.append("night.resumed", {
+    lastSeq: last.seq,
+    gapMs: Math.max(0, Date.now() - Date.parse(last.ts)),
+    previousPid: last.pid,
+    bugsDone: ledger.backlog.filter((bug) => isTerminal(ledger.bugs[bug.key]?.state ?? "queued")).length,
+    ...(open === undefined ? {} : { currentBug: open.key }),
+  });
+}

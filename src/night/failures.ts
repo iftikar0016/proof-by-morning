@@ -1,0 +1,82 @@
+import { ProviderAuthError, TransientOutageError } from "../agents/provider.js";
+import { GitError, PatchDoesNotApplyError } from "../ports/git.js";
+import { SonarUnavailableError } from "../ports/sonar.js";
+import { TestBoxError } from "../ports/testbox.js";
+import { BaselineNotGreenError } from "../roles/errors.js";
+import { TirionFailedError, TirionOutageError } from "../roles/tirion-call.js";
+
+/** The workflow ended as a success but no ending step ran: it should be impossible with the fallback edges (SPEC 5.3). */
+export class NoTerminalStepError extends Error {
+  constructor() {
+    super("no terminal step");
+    this.name = "NoTerminalStepError";
+  }
+}
+
+/**
+ * - `auth`: the model API refused the key. Stops the night: it will not fix itself (SPEC 9.3).
+ * - `disk`: the disk is full. Stops the night.
+ * - `infra`: a tool of the machine or the network is broken, or an outage outlasted its budget. Says nothing about the bug.
+ * - `bug`: anything else a tool threw.
+ */
+export type FailureKind = "auth" | "disk" | "infra" | "bug";
+
+function causeChain(error: unknown): unknown[] {
+  const chain: unknown[] = [];
+  let current: unknown = error;
+  while (current !== undefined && current !== null && chain.length < 8 && !chain.includes(current)) {
+    chain.push(current);
+    current = typeof current === "object" ? (current as { cause?: unknown }).cause : undefined;
+  }
+  return chain;
+}
+
+const NO_SPACE = /ENOSPC|No space left on device/i;
+
+export function classifyFailure(error: unknown): FailureKind {
+  const chain = causeChain(error);
+  if (chain.some((e) => e instanceof ProviderAuthError)) {
+    return "auth";
+  }
+  if (chain.some((e) => (e as { code?: unknown } | null)?.code === "ENOSPC" || (e instanceof Error && NO_SPACE.test(e.message)))) {
+    return "disk";
+  }
+  const infra = chain.some(
+    (e) =>
+      e instanceof TestBoxError ||
+      e instanceof SonarUnavailableError ||
+      (e instanceof GitError && !(e instanceof PatchDoesNotApplyError)) ||
+      e instanceof BaselineNotGreenError ||
+      e instanceof TirionOutageError ||
+      e instanceof TirionFailedError ||
+      e instanceof TransientOutageError ||
+      e instanceof NoTerminalStepError,
+  );
+  return infra ? "infra" : "bug";
+}
+
+/** Failures in a row at one step before the bug is `errored`: infrastructure 3, anything else 2 (SPEC 9.3, task 09). */
+export const MAX_INFRA_FAILURES = 3;
+export const MAX_BUG_FAILURES = 2;
+
+/** Remembers the last error thrown inside the workflow's tools or its model, whose type Omega's failed step no longer has. */
+export class FailureTap {
+  #last: unknown;
+
+  record = (error: unknown): void => {
+    this.#last = error;
+  };
+
+  /** The last error since the previous `take`, or undefined. */
+  take(): unknown {
+    const error = this.#last;
+    this.#last = undefined;
+    return error;
+  }
+}
+
+/** A short single-line description of an error; the caller redacts it. */
+export function describeError(error: unknown): string {
+  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  return text.replace(/\s+/g, " ").trim().slice(0, 300);
+}

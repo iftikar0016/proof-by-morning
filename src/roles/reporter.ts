@@ -1,4 +1,5 @@
 import { decideVerdict } from "./skeptic.js";
+import { readEvents } from "../log/events.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { setBugState } from "../state/ledger.js";
 import type { BugState } from "../types.js";
@@ -160,6 +161,8 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
     return out;
   };
   if (entry.state === "published" && entry.pr !== undefined) {
+    // A kill between the ledger write and the log leaves the move unlogged: it is logged now.
+    logPublished(ctx, "accepted", proven.attempt);
     return done({ state: "published", pr: entry.pr });
   }
   await settle(ctx, "accepted", undefined, proven.attempt);
@@ -228,5 +231,14 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
     };
   });
   ctx.events.append("pr.opened", { number: recorded.number, url: recorded.url, branch }, { bugKey: ctx.key, attempt: proven.attempt });
+  logPublished(ctx, "accepted", proven.attempt);
   return done({ state: "published", pr: recorded });
+}
+
+/** `bug.state` to `published`, once: the ledger write of `publish` moves the bug itself, so it logs the move itself. */
+function logPublished(ctx: StepContext, from: BugState, attempt: number): void {
+  const logged = readEvents(ctx.events.file).some((event) => event.type === "bug.state" && event.bugKey === ctx.key && (event.data as { to?: unknown }).to === "published");
+  if (!logged) {
+    ctx.events.append("bug.state", { from, to: "published" }, { bugKey: ctx.key, attempt });
+  }
 }
