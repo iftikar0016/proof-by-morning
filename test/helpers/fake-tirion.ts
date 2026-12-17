@@ -14,6 +14,10 @@ export interface FakeCall {
   readonly cwd: string;
   readonly time: string;
   readonly prompt: string | null;
+  /** Names of every environment variable the process saw. */
+  readonly envKeys: readonly string[];
+  /** Values of a few non-secret variables (HOME, TIRION_HOME, the cost cap, the pidfile path, TERM, NO_COLOR). */
+  readonly env: Readonly<Record<string, string>>;
 }
 
 export interface FakeRun {

@@ -4,7 +4,8 @@
 //   FAKE_TIRION_SCRIPT  path of a JSON file: an array of call behaviours. Call N uses behaviour N
 //                       (counting from 0, by the number of lines already in the calls file).
 //   FAKE_TIRION_CALLS   path of a JSONL file: one line is appended per call, before anything else
-//                       happens: { index, pid, argv, cwd, time, prompt }.
+//                       happens: { index, pid, argv, cwd, time, prompt, envKeys, env }. envKeys are the names
+//                       of every variable the process saw; env holds the values of a few non-secret ones.
 //
 // A behaviour (every field optional):
 //   writeFiles  { "<relative path>": "<content>" }  written under the working directory first
@@ -93,6 +94,12 @@ function writeOut(file, content) {
   writeFileSync(file, content);
 }
 
+// Values of variables that are safe to record; everything else is recorded by name only.
+const RECORDED_ENV = ["HOME", "TIRION_HOME", "TIRION_SESSION_COST_CAP_USD", "PBM_GUARD_PIDFILE", "TERM", "NO_COLOR"];
+function visibleEnv() {
+  return Object.fromEntries(RECORDED_ENV.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
+}
+
 const args = parseArgs(process.argv.slice(2));
 const scriptPath = process.env.FAKE_TIRION_SCRIPT;
 const callsPath = process.env.FAKE_TIRION_CALLS;
@@ -119,7 +126,7 @@ const index = existsSync(callsPath)
 mkdirSync(dirname(resolve(callsPath)), { recursive: true });
 appendFileSync(
   callsPath,
-  `${JSON.stringify({ index, pid: process.pid, argv: process.argv.slice(2), cwd, time: new Date().toISOString(), prompt: prompt ?? null })}\n`,
+  `${JSON.stringify({ index, pid: process.pid, argv: process.argv.slice(2), cwd, time: new Date().toISOString(), prompt: prompt ?? null, envKeys: Object.keys(process.env).sort(), env: visibleEnv() })}\n`,
 );
 
 const script = JSON.parse(readFileSync(scriptPath, "utf8"));
