@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ProviderAuthError } from "../../src/agents/provider.js";
 import type { NightPorts } from "../../src/night/ports.js";
 import { GitError } from "../../src/ports/git.js";
+import { SonarUnavailableError } from "../../src/ports/sonar.js";
 import { TestBoxError } from "../../src/ports/testbox.js";
 import { TirionFailedError } from "../../src/roles/tirion-call.js";
 import { mainIn, nightIn } from "../helpers/pbm-inprocess.js";
@@ -99,6 +100,143 @@ describe("failures of a bug's steps", () => {
     expect(result.error).toMatch(/^pbm stopped: the disk is full: /);
     expect(world.ledger().stop?.reason).toContain("the disk is full");
     expect(world.calls()).toEqual([]);
+  }, NIGHT_TIMEOUT_MS);
+});
+
+/** Fails the first `times` Sonar checks with `error`, then lets them through. `onFail` runs just before each failure. */
+function sonarFailing(times: number, error: () => Error, onFail: () => void = () => undefined): (ports: NightPorts) => NightPorts {
+  return (ports) => {
+    let calls = 0;
+    return {
+      ...ports,
+      sonar: {
+        listOpenIssues: (q) => ports.sonar.listOpenIssues(q),
+        checkChange: (worktree, files) => {
+          if (++calls <= times) {
+            onFail();
+            return Promise.reject(error());
+          }
+          return ports.sonar.checkChange(worktree, files);
+        },
+      },
+    };
+  };
+}
+
+describe("retries of counted infrastructure failures wait between them", () => {
+  const unavailable = (): Error => new SonarUnavailableError("HTTP 503");
+  const pausedMs = (world: ReturnType<typeof createPbmWorld>): number[] => world.events().filter((e) => e.type === "night.unpaused").map((e) => (e.data as { pausedMs: number }).pausedMs);
+
+  it("a service that blinks twice with a healthy check costs a minute and five, and the good bug is published", async () => {
+    const world = createPbmWorld(tempDir());
+    expect((await nightIn(world, sonarFailing(2, unavailable))).exitCode).toBe(0);
+    expect(world.ledger().bugs["gh-1"]?.state).toBe("published");
+    const waited = pausedMs(world);
+    expect(waited).toHaveLength(2);
+    expect(waited[0]).toBeGreaterThanOrEqual(60_000);
+    expect(waited[0]).toBeLessThan(120_000);
+    expect(waited[1]).toBeGreaterThanOrEqual(5 * 60_000);
+    expect(world.events().filter((e) => e.type === "night.paused")).toHaveLength(2);
+  }, NIGHT_TIMEOUT_MS);
+
+  it("the third failure in a row still ends the bug, after the two waits", async () => {
+    const world = createPbmWorld(tempDir());
+    expect((await nightIn(world, sonarFailing(3, unavailable))).exitCode).toBe(0);
+    expect(world.ledger().bugs["gh-1"]?.state).toBe("errored");
+    expect(pausedMs(world)).toHaveLength(2);
+  }, NIGHT_TIMEOUT_MS);
+
+  it("a wait is cut at the deadline, and the bug keeps its state", async () => {
+    const world = createPbmWorld(tempDir(), { config: { outage: { pauseMinutes: 719 } }, backlog: cartBacklog(2) });
+    expect((await nightIn(world, sonarFailing(99, unavailable))).exitCode).toBe(0);
+    const ledger = world.ledger();
+    expect(ledger.phase).toBe("done");
+    expect(ledger.bugs["gh-1"]?.state).toBe("checking");
+    expect(ledger.bugs["gh-2"]?.state).toBe("skipped_cap");
+    for (const ms of pausedMs(world)) {
+      expect(ms).toBeLessThanOrEqual(12 * 3_600_000 + 60_000);
+    }
+  }, NIGHT_TIMEOUT_MS);
+
+  it("the abort signal ends a wait: the run stops and the pause is logged as ended", async () => {
+    const world = createPbmWorld(tempDir());
+    const controller = new AbortController();
+    await expect(nightIn(world, sonarFailing(99, unavailable, () => controller.abort(new Error("stop"))), { signal: controller.signal })).rejects.toThrow();
+    const types = world.types();
+    expect(types.filter((t) => t === "night.paused").length).toBe(types.filter((t) => t === "night.unpaused").length);
+    expect(world.ledger().bugs["gh-1"]?.state).not.toBe("errored");
+  }, NIGHT_TIMEOUT_MS);
+
+  it("in the triage stage too", async () => {
+    const world = createPbmWorld(tempDir());
+    let asked = 0;
+    const result = await nightIn(world, (ports) => ({
+      ...ports,
+      github: { ...ports.github, listOpenIssues: (q) => (++asked <= 2 ? Promise.reject(new GitError(["ls-remote"], 128, "fatal: blink")) : ports.github.listOpenIssues(q)) },
+    }));
+    expect(result.exitCode).toBe(0);
+    expect(asked).toBe(3);
+    expect(pausedMs(world)).toHaveLength(2);
+  }, NIGHT_TIMEOUT_MS);
+});
+
+describe("a dropped connection at publish", () => {
+  const dropped = (): Error => new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:1"), { code: "ECONNREFUSED" }) });
+  const publishFailing = (times: number) => (ports: NightPorts): NightPorts => {
+    let calls = 0;
+    // Explicit delegation: the fake GitHub is a class, and a spread of it would lose its methods.
+    return {
+      ...ports,
+      github: {
+        listOpenIssues: (q) => ports.github.listOpenIssues(q),
+        findOpenPrByHead: (branch) => ports.github.findOpenPrByHead(branch),
+        openDraftPr: (p) => (++calls <= times ? Promise.reject(dropped()) : ports.github.openDraftPr(p)),
+      },
+    };
+  };
+
+  it("is infrastructure: two drops are waited out and the bug is published", async () => {
+    const world = createPbmWorld(tempDir());
+    const run = await nightIn(world, publishFailing(2));
+    expect(run.error).toBeUndefined();
+    expect(run.exitCode).toBe(0);
+    expect(world.ledger().bugs["gh-1"]?.state).toBe("published");
+    expect(world.ledger().bugs["gh-1"]?.failures?.count).toBe(2);
+  }, NIGHT_TIMEOUT_MS);
+
+  it("three drops do not throw a proven fix away: it is kept as proven, with its patches, in the ledger and the report", async () => {
+    const world = createPbmWorld(tempDir());
+    expect((await nightIn(world, publishFailing(3))).exitCode).toBe(0);
+    const entry = world.ledger().bugs["gh-1"];
+    expect(entry?.state).toBe("publish_skipped_cap");
+    expect(entry?.reason).toMatch(/^proven fix, not published; patches in .*bugs.gh-1; infrastructure failure at publish, 3 in a row/);
+    const report = world.report();
+    expect(report).toContain("## Proven fixes that were not published");
+    expect(report).toContain("proven fix, not published");
+    expect(report).toContain(join("nights", world.nightId(), "bugs", "gh-1"));
+    expect(world.prs()).toEqual([]);
+    expect(world.events().some((e) => e.type === "bug.state" && (e.data as { to: string }).to === "errored")).toBe(false);
+  }, NIGHT_TIMEOUT_MS);
+});
+
+describe("a damaged ledger", () => {
+  it("is named, with what to do, and is not touched", async () => {
+    const world = createPbmWorld(tempDir(), { agents: { "skeptic-reviewer": [{ status: 401 }] } });
+    expect((await mainIn(world, ["run", "--config", world.configPath, "--fake"])).code).toBe(5);
+    const file = join(world.stateDir, "nights", world.nightId(), "ledger.json");
+    writeFileSync(file, '{ "version": 1, "phase": ');
+    const before = readFileSync(file, "utf8");
+    for (const args of [["run", "--config", world.configPath, "--fake"], ["status", "--config", world.configPath]]) {
+      const result = await mainIn(world, args);
+      expect(result.code).toBe(1);
+      expect(result.err).toHaveLength(1);
+      expect(result.err[0]).toContain(file);
+      expect(result.err[0]).toMatch(/not valid \(it is not valid JSON\).*Nothing was changed.*Restore.*--new/s);
+    }
+    expect(readFileSync(file, "utf8")).toBe(before);
+    // --new starts another night and leaves the damaged one alone.
+    expect((await mainIn(world, ["run", "--config", world.configPath, "--fake", "--new"])).code).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe(before);
   }, NIGHT_TIMEOUT_MS);
 });
 

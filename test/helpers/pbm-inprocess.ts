@@ -21,9 +21,9 @@ export async function mainIn(world: PbmWorld, args: readonly string[], extra: Re
 }
 
 /** `pbm run --fake` in this process, with the ports of the night changed by `wrap` (to make one of them fail, say). */
-export async function nightIn(world: PbmWorld, wrap: (ports: NightPorts) => NightPorts = (ports) => ports, options: { readonly newNight?: boolean } = {}): Promise<NightResult> {
+export async function nightIn(world: PbmWorld, wrap: (ports: NightPorts) => NightPorts = (ports) => ports, options: { readonly newNight?: boolean; readonly signal?: AbortSignal } = {}): Promise<NightResult> {
   const loaded = loadConfig(world.configPath);
   const env = world.envFor();
   const factory = await prepareFakePorts(loaded.config, env);
-  return runNight({ config: loaded.config, configHash: loaded.hash, makePorts: (request) => wrap(factory(request)), env }, { mode: "fake", newNight: options.newNight ?? false });
+  return runNight({ config: loaded.config, configHash: loaded.hash, makePorts: (request) => wrap(factory(request)), env }, { mode: "fake", newNight: options.newNight ?? false, ...(options.signal === undefined ? {} : { signal: options.signal }) });
 }

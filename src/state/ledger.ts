@@ -116,7 +116,14 @@ export class LedgerStore {
   /** Read the night's ledger and make it the one `update` works on. `undefined` if there is none. */
   async load(nightId: NightId): Promise<Ledger | undefined> {
     const path = this.pathFor(nightId);
-    const ledger = await readJsonIfExists(path, parseLedger);
+    let ledger: Ledger | undefined;
+    try {
+      ledger = await readJsonIfExists(path, parseLedger);
+    } catch (error) {
+      // The file is left exactly as it is: it may be all that is left of a night.
+      const why = error instanceof SyntaxError ? "it is not valid JSON" : error instanceof Error ? error.message.split("\n")[0]?.slice(0, 200) ?? "unreadable" : "unreadable";
+      throw new Error(`the ledger of night ${nightId} cannot be used: ${path} is not valid (${why}). Nothing was changed. Restore the file from a copy, or start another night with --new`, { cause: error });
+    }
     if (ledger !== undefined) {
       this.current = { nightId, path };
       this.last = ledger;

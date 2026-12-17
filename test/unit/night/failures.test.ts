@@ -34,6 +34,19 @@ describe("classifyFailure", () => {
     }
   });
 
+  it("calls a connection fault infrastructure, by code, anywhere in the cause chain", () => {
+    const codes = ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "EPIPE", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET"];
+    for (const code of codes) {
+      const cause = Object.assign(new Error(`connect ${code}`), { code });
+      expect(classifyFailure(new TypeError("fetch failed", { cause })), code).toBe("infra");
+      expect(classifyFailure(Object.assign(new Error("direct"), { code })), code).toBe("infra");
+      expect(classifyFailure(new Error("outer", { cause: new Error("middle", { cause }) })), code).toBe("infra");
+    }
+    // A fetch error with no code says nothing about the network, and an unknown code is not one of ours.
+    expect(classifyFailure(new TypeError("fetch failed"))).toBe("bug");
+    expect(classifyFailure(Object.assign(new Error("x"), { code: "EACCES" }))).toBe("bug");
+  });
+
   it("calls a patch that does not apply, and anything unknown, a failure of the bug", () => {
     expect(classifyFailure(new PatchDoesNotApplyError(["apply"], 1, "error: patch failed: a:1"))).toBe("bug");
     expect(classifyFailure(new Error("boom"))).toBe("bug");

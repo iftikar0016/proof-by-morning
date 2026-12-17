@@ -16,6 +16,8 @@ export interface BugFact {
   readonly reason?: string;
   readonly prUrl?: string;
   readonly prNumber?: number;
+  /** Where the proven patches are, for a bug that is proven and was not published. */
+  readonly patchDir?: string;
 }
 
 export interface ReportFacts {
@@ -58,7 +60,7 @@ const STATES: readonly BugState[] = [
 const REPORT_EVENTS = new Set(["agent.call", "agent.unusable", "question.drafted", "night.finished", "night.stopped", "heartbeat"]);
 
 /** The facts of a night, recomputed from the ledger and the event log (SPEC 5.5 `facts`). */
-export function buildFacts(ledger: Ledger, events: readonly PbmEvent[]): ReportFacts {
+export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string): ReportFacts {
   const counts = Object.fromEntries(STATES.map((state) => [state, 0])) as Record<BugState, number>;
   const bugs: BugFact[] = [];
   const unreproduced: { report: BugReport; reason: string }[] = [];
@@ -78,6 +80,7 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[]): ReportF
       attempts: entry.attempts,
       ...(entry.reason === undefined ? {} : { reason: entry.reason }),
       ...(entry.pr === undefined ? {} : { prUrl: entry.pr.url, prNumber: entry.pr.number }),
+      ...(stateDir !== undefined && entry.state === "publish_skipped_cap" ? { patchDir: `${stateDir}/nights/${ledger.nightId}/bugs/${bug.key}` } : {}),
     });
     if (entry.state === "not_reproduced" && report !== undefined) {
       unreproduced.push({ report, reason: entry.reason ?? "no reason was recorded" });
@@ -214,6 +217,14 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
     );
   }
   lines.push("");
+  const kept = facts.bugs.filter((bug) => bug.state === "publish_skipped_cap");
+  if (kept.length > 0) {
+    lines.push("## Proven fixes that were not published", "", "The proof passed for these; no pull request was opened. The patches are kept.", "");
+    for (const bug of kept) {
+      lines.push(`- ${link(bug.key, bug.url)}: ${inlineCode(bug.reason ?? "no reason was recorded", 400)}${bug.patchDir === undefined ? "" : ` Patches: ${inlineCode(bug.patchDir, 300)}`}`);
+    }
+    lines.push("");
+  }
   return `${lines.join("\n")}`;
 }
 

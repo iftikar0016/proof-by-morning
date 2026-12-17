@@ -33,6 +33,27 @@ function causeChain(error: unknown): unknown[] {
 
 const NO_SPACE = /ENOSPC|No space left on device/i;
 
+/** What the system and undici say when a connection cannot be made, drops or goes quiet: about the network, not about the bug. */
+const CONNECTION_CODES: ReadonlySet<string> = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+function isConnectionFault(error: unknown): boolean {
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && CONNECTION_CODES.has(code);
+}
+
 export function classifyFailure(error: unknown): FailureKind {
   const chain = causeChain(error);
   if (chain.some((e) => e instanceof ProviderAuthError)) {
@@ -43,6 +64,7 @@ export function classifyFailure(error: unknown): FailureKind {
   }
   const infra = chain.some(
     (e) =>
+      isConnectionFault(e) ||
       e instanceof TestBoxError ||
       e instanceof SonarUnavailableError ||
       (e instanceof GitError && !(e instanceof PatchDoesNotApplyError)) ||

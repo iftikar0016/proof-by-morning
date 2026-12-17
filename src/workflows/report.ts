@@ -58,7 +58,7 @@ async function loadFacts(deps: ReportDeps): Promise<ReportFacts> {
   if (ledger === undefined) {
     throw new Error(`night ${deps.nightId} has no ledger`);
   }
-  return buildFacts(ledger, readEvents(eventsFile(deps.config, deps.nightId)));
+  return buildFacts(ledger, readEvents(eventsFile(deps.config, deps.nightId)), deps.config.paths.state);
 }
 
 /** The reporter's answer as far as it can be used: the summary, and the question bodies by bug key. Anything else is the template. */

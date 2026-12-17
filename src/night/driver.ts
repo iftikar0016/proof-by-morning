@@ -250,6 +250,29 @@ class Night {
   }
 
   /**
+   * The wait between two counted infrastructure failures of one thing (SPEC 9.3): 1 minute after the first, `outage.pauseMinutes`
+   * after the later ones, so that three quick answers of a service that is only blinking do not end a good bug. Logged as a
+   * pause, on the injected clock, never past the deadline, and ended by the abort signal (the sleep rejects then).
+   */
+  async #backoff(reason: string, count: number): Promise<"ok" | "deadline"> {
+    const ledger = await this.#ledgerNow();
+    const deadline = Date.parse(ledger.deadlineAt);
+    const clock = this.#ports.clock;
+    if (!(clock.now() < deadline)) {
+      return "deadline";
+    }
+    const wanted = count <= 1 ? 60_000 : this.#config.outage.pauseMinutes * 60_000;
+    const startedMs = clock.now();
+    this.#events.append("night.paused", { reason: this.#redact(reason), since: new Date(startedMs).toISOString() });
+    try {
+      await clock.sleep(Math.max(0, Math.min(wanted, deadline - startedMs)), this.#options.signal);
+    } finally {
+      this.#events.append("night.unpaused", { pausedMs: clock.now() - startedMs, checks: 0 });
+    }
+    return clock.now() < deadline ? "ok" : "deadline";
+  }
+
+  /**
    * Runs `attempt` until it works. An outage (the health check fails) is waited out and counts against nothing. A failure of a
    * tool while the health check passes is counted: three in a row for infrastructure, two for anything else stop the night. A
    * refused key or a full disk stops it at once.
@@ -257,6 +280,8 @@ class Night {
   async #stage(name: string, attempt: () => Promise<void>): Promise<"ok" | "deadline"> {
     let failures = 0;
     for (;;) {
+      // An error left by an earlier attempt, or by something else, is never blamed on this one.
+      this.#tap.take();
       try {
         await attempt();
         return "ok";
@@ -275,6 +300,9 @@ class Night {
         failures += 1;
         if (failures >= (kind === "infra" ? MAX_INFRA_FAILURES : MAX_BUG_FAILURES)) {
           throw new NightStopped(`${name} failed ${failures} times in a row: ${text}`);
+        }
+        if (kind === "infra" && (await this.#backoff(`${name}: ${text}`, failures)) === "deadline") {
+          return "deadline";
         }
       }
     }
@@ -468,6 +496,18 @@ class Night {
     }
   }
 
+  /** An accepted bug whose publishing failed for good: `publish_skipped_cap`, "proven, no PR", with the reason and the patches' place. */
+  async #keepProven(key: BugKey, reason: string): Promise<void> {
+    let from: BugState | undefined;
+    await this.#ledger.update((ledger) => {
+      from = ledger.bugs[key]?.state;
+      return from === "accepted" ? setBugState(ledger, key, "publish_skipped_cap", reason, this.#now.toISOString()) : ledger;
+    });
+    if (from === "accepted") {
+      this.#events.append("bug.state", { from, to: "publish_skipped_cap", reason }, { bugKey: key });
+    }
+  }
+
   /** Counts a failure at `step`; the count restarts when another step failed or a step finished in between. */
   async #countFailure(key: BugKey, step: string, progress: number): Promise<number> {
     let count = 1;
@@ -552,11 +592,20 @@ class Night {
       const count = await this.#countFailure(key, step.step, step.progress);
       const limit = kind === "infra" ? MAX_INFRA_FAILURES : MAX_BUG_FAILURES;
       if (count >= limit) {
-        await this.#markErrored(key, `${kind === "infra" ? "infrastructure failure" : "failure"} at ${step.step}, ${count} in a row: ${text}`.slice(0, 500));
-        if (!(await this.#ports.health.check()).ok && (await this.#pause(`after ${key} errored`)) === "deadline") {
+        const what = `${kind === "infra" ? "infrastructure failure" : "failure"} at ${step.step}, ${count} in a row: ${text}`;
+        if ((await this.#ledgerNow()).bugs[key]?.state === "accepted") {
+          // The proof passed: the fix is good and only the publishing failed. It is not thrown away as an error.
+          await this.#keepProven(key, `proven fix, not published; patches in ${join(nightDir(this.#stateDir, this.#nightId), "bugs", key)}; ${what}`.slice(0, 500));
+        } else {
+          await this.#markErrored(key, what.slice(0, 500));
+        }
+        if (!(await this.#ports.health.check()).ok && (await this.#pause(`after ${key} ended`)) === "deadline") {
           return "deadline";
         }
         return "done";
+      }
+      if (kind === "infra" && (await this.#backoff(`${key} ${step.step}: ${text}`, count)) === "deadline") {
+        return "deadline";
       }
     }
   }
@@ -655,7 +704,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
   const ledger = new LedgerStore(stateDir);
   const pointer = join(stateDir, "current-night");
   const current = existsSync(pointer) ? readFileSync(pointer, "utf8").trim() : "";
-  const existing = NIGHT_ID.test(current) ? await ledger.load(current) : undefined;
+  const existing = await loadCurrent(ledger, current, options.newNight);
 
   if (existing !== undefined && existing.phase === "done" && !options.newNight) {
     const lines = [...summaryLines(existing, config), "this night is finished: nothing was done; start another with --new"];
@@ -739,6 +788,18 @@ function refuseChanged(existing: Ledger, configHash: string, baseSha: string, mo
     return `the base commit changed since night ${existing.nightId} started (it was ${existing.baseSha.slice(0, 12)}, it is ${baseSha.slice(0, 12)}); nothing was changed. Start another night with --new`;
   }
   return undefined;
+}
+
+/** The night `current-night` names, if it has a ledger. A damaged ledger stops a plain run with its message; `--new` is the way out and leaves it as it is. */
+async function loadCurrent(store: LedgerStore, current: string, newNight: boolean): Promise<Ledger | undefined> {
+  try {
+    return NIGHT_ID.test(current) ? await store.load(current) : undefined;
+  } catch (error) {
+    if (!newNight) {
+      throw error;
+    }
+    return undefined;
+  }
 }
 
 /** `night.started` (the first event of a night, which says whether it is fake) or `night.resumed`. */
