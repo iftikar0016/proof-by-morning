@@ -156,9 +156,9 @@ cron has a short `PATH`: put the line `PATH=/usr/local/bin:/usr/bin:/bin` above 
 `test/fixtures/events/city-demo.jsonl` is a recorded night with 12 bugs, every colour, a pause because the model API is down, a kill and a resume, three draft PRs and an end. To play it, put it in a night folder and start the city with `--replay`:
 
 ```
-mkdir -p .pbm/runs/demo
-cp test/fixtures/events/city-demo.jsonl .pbm/runs/demo/events.jsonl
-pbm city --night demo --replay 10
+mkdir -p runs/demo
+cp test/fixtures/events/city-demo.jsonl runs/demo/events.jsonl
+node dist/cli/pbm.js city --config pbm.config.example.json --night demo --replay 10
 ```
 
-Use the folder your config names as `paths.runs` instead of `.pbm/runs` if it differs. The recorded gaps are divided by the speed, so `--replay 10` plays the 13 minutes of the night in about 80 seconds, including a blackout of about 12 seconds. Open the printed address. The page says REPLAY at the top, so nobody takes it for a live night.
+`runs` is the `paths.runs` of `pbm.config.example.json`, relative to that file; use the folder your own config names if it differs. The recorded gaps are divided by the speed, so `--replay 10` plays the 13 minutes of the night in about 80 seconds, including a blackout of about 12 seconds. Open the printed address. The page says REPLAY at the top, so nobody takes it for a live night.
