@@ -57,19 +57,21 @@ function cap(text: string): string {
 /** Removes terminal colour codes and other control characters (except newline and tab). */
 export function cleanText(text: string): string {
   let out = "";
-  for (let i = 0; i < text.length; i += 1) {
+  let i = 0;
+  while (i < text.length) {
     const code = text.charCodeAt(i);
     if (code === 0x1b && text[i + 1] === "[") {
-      // An ANSI sequence: ESC [ parameters letter.
+      // An ANSI sequence: ESC [ parameters letter. The final letter is dropped with it.
       let j = i + 2;
       while (j < text.length && ((text.charCodeAt(j) >= 0x30 && text.charCodeAt(j) <= 0x3f) || text.charCodeAt(j) === 0x20)) {
         j += 1;
       }
-      i = j;
-      continue;
-    }
-    if (code === 0x0a || code === 0x09 || (code >= 0x20 && code !== 0x7f)) {
-      out += text[i];
+      i = j + 1;
+    } else {
+      if (code === 0x0a || code === 0x09 || (code >= 0x20 && code !== 0x7f)) {
+        out += text[i];
+      }
+      i += 1;
     }
   }
   return out;
