@@ -46,6 +46,8 @@
   },
   "tirion": {
     "command": "tirion",
+    "model": "claude-haiku-5-5",
+    "effort": "high",
     "timeoutMinutes": 15,
     "maxCallsPerNight": 60,
     "maxCallsPerBug": 6,

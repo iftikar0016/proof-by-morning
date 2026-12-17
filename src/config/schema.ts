@@ -88,8 +88,28 @@ const night = z.strictObject({
   maxMinutesPerBug: positiveInt.default(45),
 });
 
+/** Letters, digits, `.`, `_` and `-`, starting with a letter or digit: safe to write into a settings file as it is. One linear scan. */
+export function isPlainWord(text: string): boolean {
+  if (text.length === 0 || text.length > 64) {
+    return false;
+  }
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    const alnum = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+    if (!alnum && (i === 0 || (code !== 46 && code !== 95 && code !== 45))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const plainWord = z.string().refine(isPlainWord, "must be a plain word: letters, digits, '.', '_' or '-', up to 64 characters");
+
 const tirion = z.strictObject({
   command: nonEmptyString.default("tirion"),
+  /** The model and effort `pbm setup` writes into Tirion's settings. */
+  model: plainWord.default("claude-haiku-5-5"),
+  effort: plainWord.default("high"),
   timeoutMinutes: positiveInt.default(15),
   maxCallsPerNight: positiveInt.default(60),
   maxCallsPerBug: positiveInt.default(6),

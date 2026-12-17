@@ -8,6 +8,7 @@ import { redactorFor } from "../log/redact.js";
 import { runNight, summaryLines } from "../night/driver.js";
 import { classifyFailure, describeError } from "../night/failures.js";
 import { realSources } from "../night/sources.js";
+import { runSetup, TIRION_PROVIDER_KEY_VARIABLE } from "../night/tirion-settings.js";
 import { rankCandidates } from "../roles/triage.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { LedgerStore } from "../state/ledger.js";
@@ -97,6 +98,16 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const loaded = loadConfig(configPath);
     if (command.name === "status") {
       return await status(loaded.config.paths.state, loaded.config, io, redact);
+    }
+    if (command.name === "setup") {
+      const done = runSetup(loaded.config, { force: command.force });
+      for (const line of done.lines) {
+        io.out(safeLine(redact, line));
+      }
+      if (done.exitCode === 0) {
+        io.out(`Tirion reads its provider key from the environment variable ${TIRION_PROVIDER_KEY_VARIABLE}; nothing was read from or copied out of ~/.tirion.`);
+      }
+      return done.exitCode;
     }
     if (command.name === "triage") {
       return await triage(loaded.config, options.sources ?? realSources(loaded.config, env), io, redact);

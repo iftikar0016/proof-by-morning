@@ -3,9 +3,18 @@ import { DEFAULT_CONFIG, parseArgs, UsageError } from "../../../src/cli/args.js"
 
 describe("parseArgs", () => {
   it("reads run with its options, in any order, and the defaults", () => {
-    expect(parseArgs(["run"])).toEqual({ name: "run", config: DEFAULT_CONFIG, fake: false, newNight: false });
-    expect(parseArgs(["run", "--fake", "--new", "--config", "a b/c.json"])).toEqual({ name: "run", config: "a b/c.json", fake: true, newNight: true });
-    expect(parseArgs(["run", "--config=x.json", "--fake"])).toEqual({ name: "run", config: "x.json", fake: true, newNight: false });
+    expect(parseArgs(["run"])).toEqual({ name: "run", config: DEFAULT_CONFIG, fake: false, newNight: false, allowLocalTests: false });
+    expect(parseArgs(["run", "--fake", "--new", "--config", "a b/c.json"])).toEqual({ name: "run", config: "a b/c.json", fake: true, newNight: true, allowLocalTests: false });
+    expect(parseArgs(["run", "--config=x.json", "--fake"])).toEqual({ name: "run", config: "x.json", fake: true, newNight: false, allowLocalTests: false });
+  });
+
+  it("reads --allow-local-tests for run only, and setup with --force", () => {
+    expect(parseArgs(["run", "--allow-local-tests"])).toMatchObject({ name: "run", allowLocalTests: true });
+    expect(() => parseArgs(["status", "--allow-local-tests"])).toThrow(UsageError);
+    expect(parseArgs(["setup"])).toEqual({ name: "setup", config: DEFAULT_CONFIG, force: false });
+    expect(parseArgs(["setup", "--force", "--config=p.json"])).toEqual({ name: "setup", config: "p.json", force: true });
+    expect(() => parseArgs(["run", "--force"])).toThrow(UsageError);
+    expect(() => parseArgs(["setup", "--fake"])).toThrow(UsageError);
   });
 
   it("reads triage with --config only", () => {
