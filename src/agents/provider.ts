@@ -444,7 +444,10 @@ export class MeteredMemoProvider implements ModelProvider {
         }
         const failure = classify(error);
         if (failure === "auth") {
-          throw new ProviderAuthError(authStatusOf(error));
+          // Our own error (a key that is not set) keeps its words; a status from the API gets the fixed text, never the API's.
+          throw error instanceof ProviderAuthError
+            ? new ProviderAuthError(error.status, redactSecrets(error.message, this.secrets()))
+            : new ProviderAuthError(authStatusOf(error));
         }
         if (failure === "rejected") {
           return { kind: "rejected" };
