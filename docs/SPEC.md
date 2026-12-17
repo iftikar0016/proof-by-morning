@@ -470,11 +470,13 @@ export interface TestBoxPort {
   run(worktree: string, opts: { readonly only?: readonly string[]; readonly timeoutMs: number }): Promise<TestRun>;
 }
 export interface TestRun {
-  readonly ok: boolean;                     // process exit 0
+  readonly ok: boolean;                     // exit 0, no timeout, and a report that agrees with the exit code and with itself (7.1)
   readonly timedOut: boolean;
   readonly files: readonly { readonly file: string; readonly loadError?: string }[];
   readonly tests: readonly { readonly file: string; readonly name: string; readonly status: "passed" | "failed" | "skipped" | "todo";
                              readonly failure?: { readonly kind: "assertion" | "error"; readonly message: string } }[];
+  readonly problem?: string;                // why the run proves nothing: report missing, unreadable, too big, unknown status, disagreeing totals or exit code. Always with ok:false
+  readonly exitCode?: number;               // of the test process; absent when it was killed by a signal
 }
 
 export interface GitHubPort {
@@ -821,20 +823,22 @@ SIGINT and SIGTERM: abort the current workflow's `signal`, which reaches the run
 
 ### 7.1 The rules
 
-All rules run in fresh worktrees inside the test sandbox (12.4), using the Vitest JSON reporter. `T` is `test.patch`, `F` is `fix-a<n>.patch`, `B` is `baseSha`. `newTests` are the test cases defined in the files `T` adds or changes.
+All rules run in fresh worktrees inside the test sandbox (12.4), using the Vitest JSON reporter. `T` is `test.patch`, `F` is `fix-a<n>.patch`, `B` is `baseSha`. `newTests` are the test cases defined in the files `T` adds or changes, minus the tests the baseline already had in those files under the same file and name (a line appended to an existing test file does not make its old tests new). A test's identity is its **file and full name together**, counted with duplicates, never its name alone.
 
 | Id | Rule | Pass when | Run by |
 |---|---|---|---|
-| P0 | Baseline is green | The full suite at `B` exits 0, with no failed tests and no file load errors. Run once per night, at the start of phase `bugs`; its result is cached in `.pbm/nights/<id>/baseline.json`. If it fails, every bug is `skipped_cap` with reason `baseline red` and the night goes to the report. | driver |
-| P1 | Red before the fix | At `B + T`, running only the files `T` touches: at least one of `newTests` has `status: "failed"` with `failure.kind: "assertion"` (an `expect` failure, `AssertionError`, or a thrown error whose stack passes through the code under test, see below); **no** file has a `loadError`; and the suite did not time out. | reproduce (and again in skeptic) |
-| P2 | Green after the fix | At `B + T + F`, every one of `newTests` has `status: "passed"`. | skeptic |
-| P3 | Nothing else broke | At `B + T + F`, the full suite exits 0; the number of passed tests ≥ the P0 count + the number of `newTests`; no test that passed at P0 is missing, failed, skipped or todo. | skeptic |
+| P0 | Baseline is green | The full suite at `B` exits 0, with no failed tests and no file load errors, and at least one test passed (an empty or all-skipped suite proves nothing). Run once per night, at the start of phase `bugs`; its result is cached in `.pbm/nights/<id>/baseline.json`. If it fails, every bug is `skipped_cap` with reason `baseline red` and the night goes to the report. | driver |
+| P1 | Red before the fix | At `B + T`, running only the files `T` touches: at least one of `newTests` has `status: "failed"` with `failure.kind: "assertion"` (an `expect` failure, `AssertionError`, or a thrown error whose stack passes through the code under test, see below); **no** file has a `loadError`; every file of `T` was run; and the suite did not time out. | reproduce (and again in skeptic) |
+| P2 | Green after the fix | At `B + T + F`, there is at least one of `newTests` and every one has `status: "passed"`, and each test that was red in P1 is among them (a fix cannot rename or drop the red test). | skeptic |
+| P3 | Nothing else broke | At `B + T + F`, the full suite exits 0; the number of passed tests ≥ the P0 count + the number of `newTests`; no test that passed at P0 is missing, failed, skipped or todo (matched by file and name, duplicates counted); no test ran in a file that neither the baseline nor `T` has. | skeptic |
 | P4 | No tampering | The tamper checks in 7.2 pass for `T` (reproduce) and for `F` (skeptic). | reproduce, skeptic |
 | P5 | SonarQube is clean | `SonarPort.checkChange` reports no new issue on the files `F` changes. Implementation in 7.3. Until it works, P5 reports `pass: false, detail: "not implemented"` in real mode and `pass: true` only in `--fake` mode. | skeptic |
 
+**Everything fails closed.** A run counts for nothing when its `problem` is set, when it timed out, when any file has a `loadError`, or when no test ran. A report that cannot be read, a report file that is missing, a status the parser does not know (`pending` and `disabled` count as `skipped`, anything else is a problem), totals that disagree with the tests listed, a `success` flag that disagrees with them, a test file outside the worktree, or an exit code that disagrees with the report (exit 0 with a failure in it, a failing exit with an all-green report, as an unhandled error after the tests produces) all make `ok: false`. `verdict` accepts only when each of P0 to P5 has exactly one result and all pass: a rule that did not run is not a pass. The Skeptic also checks P0 again on the baseline it is given.
+
 Rules pass (`rulesPassed`) only when P1 to P5 all pass on the same attempt. Only then does the Skeptic reviewer agent run, and a valid veto from it rejects the attempt (5.2). Acceptance = rules pass and no valid veto. P1 is checked again in the skeptic (not trusted from the reproduce memo), so a stale memo cannot carry a false proof.
 
-**What counts as an assertion failure for P1.** Vitest's JSON reporter gives each failed test `failureMessages`. Classify as `assertion` when the message starts with `AssertionError` or `expected`, or the error is thrown from a source file of the target repo (not from the test file itself and not from `node_modules`). Classify as `error` otherwise (for example `TypeError: x is not a function` raised in the test file, or `Cannot find module`). Only `assertion` passes P1. This rule is in `src/proof/vitest-json.ts` with table-driven tests over recorded reporter output.
+**What counts as an assertion failure for P1.** Vitest's JSON reporter gives each failed test `failureMessages`. Classify as `assertion` when the first line of the first message starts with `AssertionError` or `expected`, or the first stack frame that is inside the worktree and not in `node_modules` is in a source file of the target repo, that is, not a file the report lists, not one named `*.test.*` or `*.spec.*`, not in a `test`, `tests`, `__tests__`, `__mocks__` or `__fixtures__` folder. Classify as `error` otherwise (for example `TypeError: x is not a function` raised in the test file, or `Cannot find module`). Only `assertion` passes P1. This rule is in `src/proof/vitest-json.ts` with table-driven tests over reporter output recorded from real runs of the Vitest in this repository (`test/fixtures/vitest-json/record.mjs`, 5.1.2; the target cheerio uses `^5.0.3`). Nothing in the parser or the rules assumes a `test/` folder or a `.test.ts` suffix: cheerio keeps `src/**/*.spec.ts` beside the source. A load error is a file whose entry has a message (or failed with no failed test); a Vitest per-test timeout is an `error`, not an assertion. Two limits: the classification looks only at the first failure message, and a test that throws an error crafted to look like a source frame is classified by that text; it cannot pass anyway, because P2 needs the same test to pass after the fix.
 
 ```ts
 export interface RuleResult { readonly id: "P0" | "P1" | "P2" | "P3" | "P4" | "P5"; readonly pass: boolean; readonly detail: string; readonly evidence?: string }
@@ -848,24 +852,53 @@ export interface ProofVerdict {
 }
 ```
 
+**How the Skeptic runs them** (`src/roles/skeptic.ts`). P0 again on the baseline it is given. Then P4 on both patches as text, before anything is applied or run. Then a fresh `proof` worktree at `B` with `T` applied; the files git sees (`diffToPatch`) must equal the files the patch reader found, which guards against a patch that our reader and git read differently; P1 runs only `T`'s files. Then a second fresh worktree with `T` and `F` applied (so nothing the first run left behind is in it), the same file-list check, and one run of the full suite feeds P2 and P3. P5 runs last. A test box or git error is thrown to the caller, never turned into a verdict.
+
 ### 7.2 Tamper checks (`src/proof/tamper.ts`)
 
-Paths are taken from the patch (`git diff --name-status`, renames included), normalised, and matched against globs from the config.
+Paths are read from the patch text by `src/proof/patch.ts` (`git diff --binary --full-index --no-renames`, as `GitPort.diffToPatch` writes it) and must be the same set as the files git lists for it; a patch the reader cannot read to the end, or whose files differ from git's list, is a violation. Paths are matched against globs from the config with `src/util/glob.ts`, which has no regular expressions, so a pattern cannot make it backtrack. Protected paths are matched without regard to case, because the file system may not care. A path that is absolute, has a `..`, an empty or `.` segment, a `.git` or `node_modules` segment (any case), or a NUL is a violation for both patches.
 
 For `T` (reproducer output):
 
-- Every changed path matches `config.target.testGlobs` (default `["test/**/*.test.ts", "src/**/*.test.ts"]`).
+- Every changed path matches `config.target.testGlobs` (default `["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]`: any `*.test.*` or `*.spec.*` file, wherever it lives) and none is protected, a symlink, a submodule, binary, a rename or copy, or over 200 KB.
 - No existing test file is deleted, and no line removed from an existing test file (additions only).
-- No `.only`, `.skip`, `.todo`, `it.fails`, `test.fails` or `describe.skip` added.
+- No `.only`, `.skip`, `.todo`, `.fails`, `.skipIf`, `.runIf`, `xit(`, `xtest(`, `xdescribe(` or `fit(` added (also `ctx.skip()`: any `.skip` token).
 
 For `F` (fixer output, computed as the worktree diff minus `T`):
 
-- No changed path matches `testGlobs` (the fixer may not touch tests).
-- No changed path matches `config.target.protectedGlobs`, default: `package.json`, any lockfile, `vitest.config.*`, `vite.config.*`, `tsconfig*.json`, `.github/**`, `.husky/**`, `.npmrc`, `.pbm/**`, `pbm.config.json`, `sonar-project.properties`, any dotfile at the root.
-- No symlink is added; no path leaves the repository (`..`); no file over 200 KB; no binary file.
-- No `// @ts-nocheck`, `eslint-disable` or `NOSONAR` added.
+- No changed path matches `testGlobs` (the fixer may not touch tests), and none is a file the baseline run reported as a test file, whatever its name.
+- No changed path is in the test support list, which is fixed in code: `__snapshots__`, `*.snap`, `__mocks__`, `__fixtures__`, `__tests__`, `test/`, `tests/`, setup files (`setup.*`, `setup-*`, `setupTests.*`, `test-setup.*`, `*.setup.*`, `globalSetup.*`, `global-setup.*`) and `vitest.*`.
+- No changed path matches `config.target.protectedGlobs`, default: `package.json`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `vitest.config.*`, `vite.config.*`, `tsconfig*.json`, `.github/**`, `.husky/**`, `.npmrc`, `.pbm/**`, `pbm.config.json`, `sonar-project.properties`; and any dotfile or dot folder at the root. **A fixed list in code is protected in addition, for `T` and `F` alike, whatever the config says** (`ALWAYS_PROTECTED`): `package.json`, lock files, runner and compiler config, `.npmrc`, `.env*`, `.github`, `.husky`, `.pbm`, `pbm.config*.json` and `sonar-project.properties`, at any depth where that makes sense. A config that lists too little must not open a way in.
+- No symlink or submodule is added; no path leaves the repository (`..`); no file over 200 KB (measured as the file's part of the patch); no binary file.
+- No `@ts-nocheck`, `eslint-disable` or `NOSONAR` (any case) added.
+- The patch is not empty.
 
 Any failure rejects with a reason naming the path and the rule, for example `P4: fix changed protected file package.json`.
+
+### 7.2a What the rules catch and what they cannot
+
+Each row is a test in `test/integration/skeptic.test.ts`, `testbox-local.test.ts` or `test/unit/proof/`.
+
+| Trick | Result |
+|---|---|
+| Fix edits, skips or deletes a test, adds a test file with an existing test's name, a snapshot, a setup file, or changes `package.json`, a lock file or the runner's config | **Caught**, P4, before anything runs |
+| Fix adds a symlink, a binary or huge file, `@ts-nocheck`, `eslint-disable` or `NOSONAR` | **Caught**, P4 |
+| Test patch deletes or shortens an existing test, adds `.only`/`.skip`/`.todo`, changes source or config | **Caught**, P4 |
+| Test patch appends a block comment around all old tests and a red test after them | **Caught**, P3: the old tests are missing |
+| Test that passes already, fails with a `TypeError`, does not load, or is empty | **Caught**, P1 |
+| Fix that breaks another test, or whose test passes only under a new name | **Caught**, P3 or P2 |
+| A new test file elsewhere with the same names as old tests, to hide a missing old test | **Caught**: tests are matched by file and name, so the old one is still missing (P3); a test in a file nobody added fails P3 |
+| Fix prints a fake all-green JSON report to stdout | **Caught**: stdout is never read; only the reporter's file counts |
+| Fix writes a green report into the report folder while the tests run | **Caught** for code that does not know the folder and the file name (random per run, in a folder given to no one); Vitest writes the real report last and replaces it |
+| Fix calls `process.exit(0)`, `process.reallyExit(0)`, `process.abort()` or kills its own process or Vitest | **Caught**: Vitest turns `process.exit` into a failed test; a killed run has no report, or a report that disagrees with a non-zero exit |
+| Unhandled error after all tests pass (exit 1, green report) | **Caught**: exit code and report must agree |
+| A test or fix that leaves a process running to rewrite the report later | **Caught** for processes in the test's process group: it is killed before the report is read |
+| **Fix special-cases the test's input** (`if (input is the test's) return 2400`) | **Not caught by any rule.** P1 to P4 pass. Only the reviewer agent can veto it, and it can be wrong; the PR is a draft for a human |
+| A fix that is correct for the test but wrong or harmful elsewhere, where no test looks | **Not caught.** Same as above |
+| Code in the test run that reads Vitest's command line (`ps`), finds the report path, starts a process in its own session and rewrites the report in the instant between Vitest finishing and us reading | **Not caught in `testbox-local`**, which is for our own fixtures. The path is unpredictable but not secret from a process of the same user. The Docker box (12.4) puts the report outside the worktree and removes the processes at the end; it still cannot hide it from code inside the container, so this stays a residual risk (15.5) |
+| A test with a name that depends on what the source computes (the red test vanishes, another passes) | **Caught**: P2 needs the red test itself to pass |
+| A reproducer test that always throws an `AssertionError` | **Cannot pass**: P2 fails after any fix; it can only waste attempts |
+| A fix that makes a test pass by weakening code the tests do not reach, changing a file that is neither test nor protected but steers tests (an unlisted config, a helper under another name) | **Partly**: protected and test-support lists are broad, P3 notices missing or skipped tests, but a new kind of config file is not known until added to the list |
 
 ### 7.3 P5: checking SonarQube (`src/adapters/sonar-scratch.ts`)
 
@@ -905,8 +938,8 @@ One file, `pbm.config.json` at the working directory (or `--config <path>`), val
     "github": { "owner": "someone", "repo": "demo-target" },
     "baseBranch": "main",
     "testCommand": ["npx", "vitest", "run"],  // pbm adds --reporter=json --outputFile=<file> and file filters
-    "testGlobs": ["test/**/*.test.ts", "src/**/*.test.ts"],
-    "protectedGlobs": ["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "vitest.config.*", "tsconfig*.json", ".github/**"]
+    "testGlobs": ["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],   // no folder is assumed: cheerio keeps src/**/*.spec.ts beside the source
+    "protectedGlobs": ["package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "vitest.config.*", "vite.config.*", "tsconfig*.json", ".github/**", ".husky/**", ".npmrc", ".pbm/**", "pbm.config.json", "sonar-project.properties"]   // a fixed list in code is protected as well (7.2)
   },
   "sources": {
     "github": { "enabled": true, "labels": ["bug"], "max": 50 },
@@ -1156,12 +1189,18 @@ The tests the Reproducer and Fixer write are code from a model influenced by str
 docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m \
   --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
   --memory <memory> --cpus <cpus> --pids-limit 512 \
-  -v <worktree>:/work:rw -v <depsCache>/node_modules:/work/node_modules:ro -w /work \
-  <image> <testCommand> --reporter=json --outputFile=/work/.pbm-test-result.json
+  -v <worktree>:/work:rw -v <depsCache>/node_modules:/work/node_modules:ro \
+  -v <reportDir>:/report:rw -w /work -e CI=true \
+  <image> <testCommand> --reporter=json --outputFile=/report/<random>.json
 ```
 
+- **The report is not in the worktree.** `<random>` is 32 hex characters from `crypto.randomBytes`, new for every run; `<reportDir>` is a private folder (mode 0700) outside every worktree, which also holds no other run's file because each report is deleted after it is read. The code under test cannot guess the path from where it runs. It is not secret from a process that reads the command line (12.5 and 7.2a).
+- **The environment is ours, not ours-plus-secrets.** The test process gets `PATH` (the Node folder and system folders), `HOME` and `TMPDIR` in a scratch folder that is not `<reportDir>`, `CI=true` (so Vitest does not write new snapshots), `NO_COLOR`, `FORCE_COLOR=0` and `TERM=dumb`. Nothing else: no `process.env` of the orchestrator, so no `GITHUB_TOKEN`, `SONAR_TOKEN`, `ANTHROPIC_API_KEY` or `NODE_OPTIONS`. In Docker the container starts empty anyway.
+- **Only the report file counts.** Stdout and stderr are never read as a report. The report is accepted only if it is a regular file we own, of a sane size, parses as Vitest's JSON, agrees with itself, and agrees with the exit code (7.1). A missing file, a timeout, a signal or a bad file gives a `TestRun` with `ok: false` and a `problem`, and every rule fails it.
+- **The process group dies with the run.** The test command runs in its own process group; on exit or timeout the group is killed (SIGTERM then SIGKILL on timeout, SIGKILL on normal exit) before the report is read, so nothing it started can rewrite the report afterwards.
+
 - Dependencies are installed once per night at `baseSha` into a cache with `npm ci --ignore-scripts` (network allowed for that one container only) and mounted read-only. Since a fix may not change `package.json` or lockfiles (7.2), the cache stays valid.
-- `--fake` mode and the unit tests use `testbox-local` (plain child process), only against `test/fixtures/target-ts`.
+- `--fake` mode and the unit tests use `testbox-local` (`src/adapters/testbox-local.ts`): a plain child process with the same rules as above. The program must be an absolute path or a bare name found in the system folders (never through the user's PATH). `node_modules` is linked into the worktree for the run only (as the Docker mount does) and removed after; a worktree that already has one is refused. The report folder must be a real folder owned by us with no group or other access, and neither it nor the scratch folder may be inside the worktree or inside each other. It is not a sandbox: the test process can read what the user can read.
 
 ### 12.5 What is not contained (residual risk)
 
@@ -1243,4 +1282,5 @@ Decided: v1 has three model-backed Omega agents using the Anthropic API (5.7), s
 - The six-hour run needs enough real bugs. A target repo with a seeded backlog (issues written by us) must be clearly labelled as such in the README and the demo.
 - The guard polls every 250 ms; Tirion can write files for up to about 1.75 s after the orchestrator dies. The in-flight step always rebuilds its worktree from scratch (6.3), so those writes are discarded.
 - `FileTraceSink` rewrites one JSON array per write; per-bug files keep them small, but this is unmeasured over a long night.
+- The proof can be fooled by code that is correct for the test and wrong elsewhere (7.2a): the rules cannot tell a special case from a fix, the reviewer agent can only veto, and a human reads every draft PR. The report file's name is unpredictable but readable by a process of the same user (through the process list), so a test or fix that detaches a process into its own session could try to rewrite the report in the instant between Vitest finishing and our read; the process group kill and the exit-code check do not stop that, and the Docker box (task 15) narrows it without removing it.
 - Omega 1.4.x is moving fast. Pin `1.4.2` exactly; upgrading mid-hackathon needs the spike's checks re-run (they are encoded as integration tests in tasks 05, 07 and 08).

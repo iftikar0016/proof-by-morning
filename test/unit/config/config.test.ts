@@ -86,6 +86,9 @@ describe("loadConfig", () => {
     expect(config.sources.github).toEqual({ enabled: true, labels: ["bug"], max: 50 });
     expect(config.sources.sonar.enabled).toBe(false);
     expect(config.target.baseBranch).toBe("main");
+    // No folder or suffix is assumed: specs beside the source (cheerio's src/**/*.spec.ts) count as tests.
+    expect(config.target.testGlobs).toEqual(["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]);
+    expect(config.target.protectedGlobs).toEqual(expect.arrayContaining(["package.json", "vitest.config.*", "vite.config.*", ".husky/**", ".npmrc", ".pbm/**", "pbm.config.json", "sonar-project.properties"]));
   });
 
   describe("limits name the offending field", () => {
