@@ -1,11 +1,16 @@
 // The city screen's page. The rules are the ones in state.js (the build's own copy), the layout is skyline.js. Text goes in with textContent
 // only. The scene is built once per set of bugs and size; after that only attributes and classes change, so nothing piles up in a long night.
 import { durationWords, initialCityState, modeLabel, reduce, replayNow, timeOfDay, view } from "/state.js";
-import { dawnLevel, farLayer, floorPath, layoutBugs, moonPosition, nightProgress, starField, viewSize } from "/skyline.js";
+import { dawnLevel, farLayer, floorPath, GROUND_STRIP, layoutBugs, moonPosition, nightProgress, starField, viewSize } from "/skyline.js";
 
 const BANNER_MS = 12_000;
 const RELIGHT_MS = 1800;
 const SETTLE_MS = 1500;
+const NARROW_PX = 700;
+const NARROW_STRIP = 280;
+const NARROW_LOG_EVENTS = 3;
+
+const isNarrow = () => window.innerWidth < NARROW_PX;
 
 let state = initialCityState;
 let replay = null;
@@ -105,14 +110,16 @@ function buildScene(keys, width, height) {
   root.replaceChildren();
   root.setAttribute("viewBox", `0 0 ${width} ${height}`);
   const defs = make("defs");
-  defs.append(gradient("skyGrad", [[0, "s0"], [0.6, "s1"], [1, "s2"]]), gradient("dawnGrad", [[0, "d0"], [1, "d1"]]), gradient("fogGrad", [[0, "f0"], [0.5, "f1"], [1, "f0"]]));
+  defs.append(gradient("skyGrad", [[0, "s0"], [0.6, "s1"], [1, "s2"]]), gradient("dawnGrad", [[0, "d0"], [0.6, "d1"], [1, "d2"]]), gradient("fogGrad", [[0, "f0"], [0.5, "f1"], [1, "f0"]]));
   const shutter = make("pattern", { id: "shutter", width: 4, height: 4, patternUnits: "userSpaceOnUse" });
   shutter.append(make("rect", { width: 4, height: 4 }, "shutter-bg"), make("rect", { width: 4, height: 1.2 }, "shutter-line"));
   defs.append(shutter);
   root.append(defs);
 
-  const layout = layoutBugs(keys, width, height);
-  const dawn = make("rect", { x: 0, y: height * 0.3, width, height: layout.ground - height * 0.3 + 40, fill: "url(#dawnGrad)", opacity: 0 }, "dawn");
+  const strip = isNarrow() ? NARROW_STRIP : GROUND_STRIP;
+  const layout = layoutBugs(keys, width, height, strip);
+  const dawn = make("g", { opacity: 0 }, "dawn");
+  dawn.append(make("rect", { x: 0, y: 0, width, height: layout.ground + 40, fill: "url(#dawnGrad)" }), make("circle", { cx: width * 0.62, cy: layout.ground - height * 0.2, r: Math.min(width, height) * 0.05 }, "sun"));
   const stars = make("g", {}, "stars");
   for (const s of starField(width, height)) {
     stars.append(make("circle", { cx: s.x, cy: s.y, r: s.r }, `star tw${s.phase}`));
@@ -121,7 +128,7 @@ function buildScene(keys, width, height) {
   moon.append(make("circle", { r: 54 }, "moon-glow"), make("circle", { r: 24 }, "moon-disc"), make("circle", { cx: -8, cy: -6, r: 5 }, "crater"), make("circle", { cx: 9, cy: 8, r: 3.5 }, "crater"));
   const far = make("g", {}, "far");
   for (let layer = 0; layer < 2; layer += 1) {
-    const f = farLayer(layer, width, height);
+    const f = farLayer(layer, width, height, strip);
     far.append(make("path", { d: rectsPath(f.buildings.map((b) => ({ ...b, h: f.ground - b.top + 40 }))) }, `far far${layer}`), make("path", { d: windowsPath(f.windows) }, `farwin farwin${layer}`));
   }
   const fog = make("g", {}, "fog");
@@ -147,13 +154,17 @@ function buildScene(keys, width, height) {
   plane.append(fly);
   fly.addEventListener("animationend", () => fly.setAttribute("class", "plane"));
   root.append(make("rect", { width, height }, "void"), make("rect", { width, height, fill: "url(#skyGrad)" }, "sky"), dawn, stars, moon, far, fog, street, front, plane);
-  scene = { signature: `${keys.join("|")}@${width}`, width, height, made, dawn, moon, fly, plane, moonAt: "", dawnAt: "" };
+  scene = { signature: sceneSignature(keys, width), width, height, made, dawn, stars, moon, fly, plane, moonAt: "", dawnAt: "" };
+}
+
+function sceneSignature(keys, width) {
+  return `${keys.join("|")}@${width}${isNarrow() ? "n" : ""}`;
 }
 
 function sceneFor(v) {
   const size = viewSize(window.innerWidth, window.innerHeight);
   const keys = v.windows.map((w) => w.key);
-  const signature = `${keys.join("|")}@${size.width}`;
+  const signature = sceneSignature(keys, size.width);
   if (scene === null || scene.signature !== signature) {
     buildScene(keys, size.width, size.height);
   }
@@ -177,16 +188,21 @@ function updateScene(v) {
     setText(built.mark, w.working ? "…" : w.marker);
   }
   const p = nightProgress(v.clockMs, v.startedMs, v.deadlineMs);
+  const level = dawnLevel(v.clockMs, v.deadlineMs, v.status === "over" && v.over === "finished", v.startedMs);
+  const dawn = level.toFixed(2);
   const moon = moonPosition(p, scene.width, scene.height);
-  const moonAt = `translate(${Math.round(moon.x)} ${Math.round(moon.y)})`;
+  // At dawn the moon goes pale and low.
+  const moonY = moon.y + (scene.height * 0.7 - moon.y) * level;
+  const moonAt = `translate(${Math.round(moon.x)} ${Math.round(moonY)})`;
   if (scene.moonAt !== moonAt) {
     scene.moonAt = moonAt;
     scene.moon.setAttribute("transform", moonAt);
   }
-  const dawn = dawnLevel(v.clockMs, v.deadlineMs, v.status === "over" && v.over === "finished").toFixed(2);
   if (scene.dawnAt !== dawn) {
     scene.dawnAt = dawn;
     scene.dawn.setAttribute("opacity", dawn);
+    scene.stars.setAttribute("opacity", (1 - level).toFixed(2));
+    scene.moon.setAttribute("opacity", (1 - 0.55 * level).toFixed(2));
   }
 }
 
@@ -222,6 +238,27 @@ function renderPrs(v) {
       return li;
     }),
   );
+}
+
+/** On a phone the result stands in the sky above the tallest building, below the header; elsewhere the style sheet places it. */
+function placeCentre() {
+  const centre = $("centre");
+  if (!isNarrow() || scene === null || centre.hidden) {
+    centre.style.removeProperty("top");
+    centre.style.removeProperty("transform");
+    return;
+  }
+  const scale = Math.min(window.innerWidth / scene.width, window.innerHeight / scene.height);
+  const offsetY = (window.innerHeight - scene.height * scale) / 2;
+  let tallest = scene.height;
+  for (const built of scene.made.values()) {
+    tallest = Math.min(tallest, built.b.top - 20);
+  }
+  const roof = offsetY + tallest * scale;
+  const headerBottom = document.querySelector(".top").getBoundingClientRect().bottom;
+  const top = Math.max(headerBottom + 4, roof - centre.offsetHeight - 8);
+  centre.style.setProperty("top", `${Math.round(top)}px`);
+  centre.style.setProperty("transform", "none");
 }
 
 function render() {
@@ -293,7 +330,8 @@ function render() {
   setText($("counts"), v.countsText);
   setText($("spend"), `$${v.spendUsd.toFixed(2)} spent · ${v.killsSurvived} ${v.killsSurvived === 1 ? "kill" : "kills"} survived`);
   renderPrs(v);
-  setText($("log"), v.log.join("\n"));
+  setText($("log"), (isNarrow() ? v.log.slice(-NARROW_LOG_EVENTS) : v.log).join("\n"));
+  placeCentre();
 
   for (const pr of v.prs) {
     if (!seenPrs.has(pr.number)) {

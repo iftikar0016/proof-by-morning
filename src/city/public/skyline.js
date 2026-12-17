@@ -54,11 +54,11 @@ function labelOf(key) {
  * The front buildings, one per bug in rank order. With many bugs they stand in two rows (three when even that would be too narrow); the rank
  * grows from left to right and a building never leaves its own slot, so nothing overlaps and everything fits.
  */
-export function layoutBugs(keys, width, height) {
+export function layoutBugs(keys, width, height, strip = GROUND_STRIP) {
   const count = keys.length;
   const margin = Math.max(10, width * MARGIN);
   const usable = width - 2 * margin;
-  const ground = round(height - GROUND_STRIP);
+  const ground = round(height - strip);
   let rows = 1;
   if (count > 0 && usable / count < IDEAL_SLOT) {
     rows = 2;
@@ -129,9 +129,9 @@ export function floorPath(building, floor) {
 }
 
 /** A far layer: dark silhouettes side by side over the whole width, with a few dim windows. Layer 0 is the farthest. */
-export function farLayer(layer, width, height) {
+export function farLayer(layer, width, height, strip = GROUND_STRIP) {
   const rand = seeded(0x9e3779b9 + layer * 7919);
-  const ground = height - GROUND_STRIP;
+  const ground = height - strip;
   const minH = height * (layer === 0 ? 0.3 : 0.2);
   const maxH = height * (layer === 0 ? 0.5 : 0.4);
   const buildings = [];
@@ -181,13 +181,17 @@ export function moonPosition(progress, width, height) {
 
 export const DAWN_MS = 3_600_000;
 
-/** The warm line on the horizon: it grows in the last hour before the deadline and is full when the night is over. */
-export function dawnLevel(nowMs, deadlineMs, over) {
+/**
+ * The sunrise: it grows in the last hour before the deadline (the last tenth of a night shorter than 10 hours, when that is shorter) and is
+ * full when the night is finished.
+ */
+export function dawnLevel(nowMs, deadlineMs, over, startedMs) {
   if (over) {
     return 1;
   }
   if (deadlineMs === undefined) {
     return 0;
   }
-  return clamp01(1 - (deadlineMs - nowMs) / DAWN_MS);
+  const window = startedMs !== undefined && deadlineMs > startedMs ? Math.min(DAWN_MS, (deadlineMs - startedMs) / 10) : DAWN_MS;
+  return clamp01(1 - (deadlineMs - nowMs) / window);
 }

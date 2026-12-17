@@ -29,9 +29,14 @@ html, body {
 .s0 { stop-color: #070b25; }
 .s1 { stop-color: #1d1a52; }
 .s2 { stop-color: #4a2a6e; }
-.d0 { stop-color: #ff9a4a; stop-opacity: 0; }
-.d1 { stop-color: #ffb45e; stop-opacity: 0.95; }
+.d0 { stop-color: #5f93d0; }
+.d1 { stop-color: #f6a6b0; }
+.d2 { stop-color: #ff9a4a; }
+.sun { fill: #fff1b0; }
 .dawn { transition: opacity 2s ease; }
+.finished .dawn { transition: opacity 4s ease; }
+.stars { transition: opacity 4s ease; }
+.moon { transition: transform 1s linear, opacity 4s ease; }
 .f0 { stop-color: #c9d2ee; stop-opacity: 0; }
 .f1 { stop-color: #c9d2ee; stop-opacity: 0.5; }
 
@@ -41,7 +46,6 @@ html, body {
 .tw2 { animation: twinkle 7s ease-in-out 2.6s infinite; }
 @keyframes twinkle { 0%, 100% { opacity: 0.85; } 50% { opacity: 0.3; } }
 
-.moon { transition: transform 1s linear; }
 .moon-glow { fill: #cfd8ff; opacity: 0.12; }
 .moon-disc { fill: #f3efdc; }
 .crater { fill: #d8d3bb; }
@@ -118,6 +122,9 @@ h1 { margin: 0; font-size: clamp(16px, 2.2vmin, 28px); font-weight: 600; letter-
 .small { margin: 0.3em 0 0; color: var(--soft); font-size: clamp(16px, 3vmin, 36px); font-weight: 200; font-variant-numeric: tabular-nums; }
 .over .big { font-size: clamp(36px, 8vmin, 110px); font-weight: 400; }
 .over .small { font-size: clamp(20px, 3vmin, 40px); }
+/* On the dawn sky the result sits on a dark plate, so the text stays readable (at least 4.5:1) whatever the sky is behind it. */
+.finished .big, .finished .small { width: fit-content; max-width: 100%; margin-inline: auto; padding: 0.15em 0.6em; border-radius: 12px; background: rgba(10, 12, 30, 0.8); color: var(--ink); text-shadow: none; }
+.finished .small { margin-top: 0.4em; }
 .waiting .big, .live .big { font-size: clamp(18px, 3.4vmin, 44px); }
 
 .banner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); margin: 0; max-width: 90%; padding: 0.6em 1.4em; border-radius: 12px; background: rgba(20, 30, 20, 0.78); border: 1px solid #9ad45a; color: #e8ffc8; font-size: clamp(16px, 2.4vmin, 30px); text-align: center; }
@@ -140,7 +147,11 @@ h1 { margin: 0; font-size: clamp(16px, 2.2vmin, 28px); font-weight: 600; letter-
 @media (max-width: 700px) {
   .top { flex-direction: column; gap: 1vmin; }
   .clock { text-align: left; }
-  .replay { top: auto; bottom: 30%; }
+  .clock { order: 1; }
+  .replay { order: 2; position: static; transform: none; max-width: 100%; align-self: flex-start; font-size: 14px; }
+  .over .big { font-size: clamp(22px, 6vw, 32px); }
+  .centre { padding: 0 3vw; }
+  .log { white-space: pre; text-overflow: ellipsis; max-height: 4.1em; }
   .strip { gap: 0.2em 1em; }
 }
 

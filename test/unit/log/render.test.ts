@@ -30,6 +30,15 @@ describe("renderEvent: times inside the text", () => {
   });
 });
 
+describe("renderEvent: state names", () => {
+  it("says the end of a night in the words of stateWords", () => {
+    const line = renderEvent(event("night.finished", { prs: 0, tirionCalls: 1, counts: { publish_skipped_cap: 2, gave_up: 1, queued: 0 } }), UTC);
+    expect(line).toContain("2 proven, not published, 1 given up");
+    expect(line).not.toContain("publish_skipped_cap");
+    expect(renderEvent(event("step.finished", { step: "x", state: "publish_skipped_cap" }), UTC)).toContain("x finished: proven, not published");
+  });
+});
+
 describe("renderEvent", () => {
   const events = readEvents(join(fixtures, "night.jsonl"));
 

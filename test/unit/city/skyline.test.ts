@@ -23,6 +23,15 @@ describe("skyline ground strip", () => {
   }
 });
 
+describe("skyline on a phone", () => {
+  it("lifts the ground by a larger strip so the signs stay clear of the log", () => {
+    const layout = layoutBugs(keys(12), 420, 900, 280);
+    expect(layout.ground).toBe(620);
+    expect(farLayer(0, 420, 900, 280).ground).toBe(620);
+    expect(Math.max(...layout.buildings.map((b) => b.signY))).toBeLessThan(900 - 280 + 60);
+  });
+});
+
 describe("skyline layout", () => {
   for (const [width, height] of [[1600, 900], [450, 900], [2000, 900], [1280, 720]] as const) {
     for (const n of [0, 1, 2, 12, 60]) {
@@ -115,5 +124,10 @@ describe("skyline sky", () => {
     expect(dawnLevel(deadline - 1_800_000, deadline, false)).toBe(0.5);
     expect(dawnLevel(0, deadline, true)).toBe(1);
     expect(dawnLevel(0, undefined, false)).toBe(0);
+    // A night of 5 hours dawns in its last half hour; one of 20 hours in its last hour.
+    const started = deadline - 5 * 3_600_000;
+    expect(dawnLevel(deadline - 3_600_000, deadline, false, started)).toBe(0);
+    expect(dawnLevel(deadline - 900_000, deadline, false, started)).toBe(0.5);
+    expect(dawnLevel(deadline - 1_800_000, deadline, false, deadline - 20 * 3_600_000)).toBe(0.5);
   });
 });

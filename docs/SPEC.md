@@ -963,7 +963,7 @@ Each row is a test in `test/integration/skeptic.test.ts`, `testbox-local.test.ts
 
 ### 7.3 P5: checking SonarQube (`src/adapters/sonar-scratch.ts`)
 
-**Decision:** a separate **scratch SonarQube Cloud project** per target (`<projectKey>-pbm-scratch`, public, created once by `pbm setup`), analysed only on its main branch, behind `SonarPort.checkChange`.
+**Decision:** a separate **scratch SonarQube Cloud project** per target (`<projectKey>-pbm-scratch`, public, created once by the user by hand, as `docs/running.md` says; `pbm setup` does not create it), analysed only on its main branch, behind `SonarPort.checkChange`.
 
 What Sonar's docs say (read 2026-12-17):
 

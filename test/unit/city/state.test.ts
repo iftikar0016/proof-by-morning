@@ -125,7 +125,7 @@ describe("city reducer: windows", () => {
     expect(countsLine({ proven: 2, inDoubt: 1, open: 3, notFixed: 4 })).toBe("2 proven · 1 in doubt · 3 open · 4 not fixed");
     const state = run([start, triage, ev("bug.state", 2, { from: "queued", to: "disputed" }, { bugKey: "gh-1" }), ev("bug.state", 3, { from: "queued", to: "accepted" }, { bugKey: "gh-2" })]);
     const v = view(state, at(4), true);
-    expect(v.counts).toEqual({ proven: 1, inDoubt: 1, open: 1, notFixed: 0 });
+    expect(v.counts).toEqual({ proven: 1, inDoubt: 1, open: 1, notFixed: 0, notReached: 0 });
     expect(v.countsText).toBe("1 proven · 1 in doubt · 1 open");
   });
 
@@ -142,6 +142,15 @@ describe("city reducer: windows", () => {
       expect(v.resultLine).toBe("1 of 3 bugs proven by morning");
       expect(v.clockMs).toBe(at(9));
     }
+  });
+
+  it("calls bugs without an end \"not reached\" once the night is over", () => {
+    const state = run([start, triage, ev("bug.state", 2, { from: "queued", to: "published" }, { bugKey: "gh-1" }), ev("night.finished", 9, {})]);
+    const v = view(state, at(10), undefined);
+    expect(v.windows.map((w) => w.stateText)).toEqual(["proven and published", "not reached", "not reached"]);
+    expect(v.counts).toMatchObject({ open: 0, notReached: 2 });
+    expect(v.countsText).toBe("1 proven · 2 not reached");
+    expect(countsLine({ proven: 0, inDoubt: 0, open: 0, notFixed: 0, notReached: 1 })).toBe("0 proven · 1 not reached");
   });
 
   it("changes nothing for an event it does not know, and survives broken input", () => {

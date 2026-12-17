@@ -30,10 +30,10 @@ export interface FarLayer {
 export function hashString(text: string): number;
 export function seeded(seed: number): () => number;
 export function viewSize(innerWidth: number, innerHeight: number): { readonly width: number; readonly height: number };
-export function layoutBugs(keys: readonly string[], width: number, height: number): { readonly rows: number; readonly slot: number; readonly ground: number; readonly buildings: readonly Building[] };
+export function layoutBugs(keys: readonly string[], width: number, height: number, strip?: number): { readonly rows: number; readonly slot: number; readonly ground: number; readonly buildings: readonly Building[] };
 export function floorPath(building: Building, floor: number): string;
-export function farLayer(layer: number, width: number, height: number): FarLayer;
+export function farLayer(layer: number, width: number, height: number, strip?: number): FarLayer;
 export function starField(width: number, height: number): readonly { readonly x: number; readonly y: number; readonly r: number; readonly phase: number }[];
 export function nightProgress(nowMs: number, startedMs: number | undefined, deadlineMs: number | undefined): number;
 export function moonPosition(progress: number, width: number, height: number): { readonly x: number; readonly y: number };
-export function dawnLevel(nowMs: number, deadlineMs: number | undefined, over: boolean): number;
+export function dawnLevel(nowMs: number, deadlineMs: number | undefined, over: boolean, startedMs?: number): number;

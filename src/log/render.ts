@@ -259,7 +259,7 @@ function stepText(d: Data): string {
     return `verdict: ${d.accepted ? "accepted" : "not accepted"}`;
   }
   const state = str(d.state);
-  return state === undefined ? `${step} finished` : `${step} finished: ${state}`;
+  return state === undefined ? `${step} finished` : `${step} finished: ${stateWords(state)}`;
 }
 
 function proofText(d: Data): string {
@@ -299,7 +299,7 @@ function textOf(type: string, d: Data, timeZone?: string): string {
     case "night.interrupted":
       return `night interrupted by ${str(d.signal) ?? "a signal"}${str(d.phase) === undefined ? "" : ` during ${str(d.phase)}`}; run pbm again to finish it`;
     case "night.finished": {
-      const counts = Object.entries(dataOf(d.counts)).filter(([, n]) => typeof n === "number" && n > 0).map(([state, n]) => `${state} ${String(n)}`);
+      const counts = Object.entries(dataOf(d.counts)).filter(([, n]) => typeof n === "number" && n > 0).map(([state, n]) => `${String(n)} ${stateWords(state)}`);
       return `night finished${d.durationMs === undefined ? "" : ` after ${dur(d.durationMs) ?? "?"}`}: ${plural(num(d.prs) ?? 0, "PR", "PRs")}, ${plural(num(d.tirionCalls) ?? 0, "Tirion call", "Tirion calls")}${counts.length === 0 ? "" : `; ${counts.join(", ")}`}`;
     }
     case "heartbeat": {

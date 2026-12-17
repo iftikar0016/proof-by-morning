@@ -145,9 +145,9 @@ export function timeOfDay(ms: number): string {
 }
 
 /** "3 proven · 1 in doubt · 2 open": zero counts are left out, except proven. */
-export function countsLine(counts: { readonly proven: number; readonly inDoubt: number; readonly open: number; readonly notFixed: number }): string {
+export function countsLine(counts: { readonly proven: number; readonly inDoubt: number; readonly open: number; readonly notFixed: number; readonly notReached?: number }): string {
   const parts = [`${counts.proven} proven`];
-  for (const [n, words] of [[counts.inDoubt, "in doubt"], [counts.open, "open"], [counts.notFixed, "not fixed"]] as const) {
+  for (const [n, words] of [[counts.inDoubt, "in doubt"], [counts.open, "open"], [counts.notReached ?? 0, "not reached"], [counts.notFixed, "not fixed"]] as const) {
     if (n > 0) {
       parts.push(`${n} ${words}`);
     }
@@ -445,7 +445,7 @@ export interface CityView {
   readonly waitingText: string | undefined;
   /** The calm line of a finished night; empty while it runs. */
   readonly resultLine: string;
-  readonly counts: { readonly proven: number; readonly inDoubt: number; readonly open: number; readonly notFixed: number };
+  readonly counts: { readonly proven: number; readonly inDoubt: number; readonly open: number; readonly notFixed: number; readonly notReached: number };
   readonly countsText: string;
 }
 
@@ -491,7 +491,7 @@ export function view(state: CityState, nowMs: number, pidAlive: boolean | undefi
       rank: bug.rank,
       title: bug.title,
       state: current,
-      stateText: stateWords(current),
+      stateText: status === "over" && !TERMINAL.has(current) ? "not reached" : stateWords(current),
       colour: status === "blackout" ? "black" : look.colour,
       marker: look.marker,
       working: (status === "live" || status === "waiting") && (state.busy[bug.key] ?? 0) > 0,
@@ -510,7 +510,8 @@ export function view(state: CityState, nowMs: number, pidAlive: boolean | undefi
     headline = state.currentBug === undefined ? "the night is running" : `working on ${state.currentBug}${state.worker === undefined ? "" : `: ${state.worker}`}`;
   }
   const proven = totals.green;
-  const counts = { proven, inDoubt: totals.amber, open: totals.dark + totals.red, notFixed: totals.grey };
+  const unfinished = totals.dark + totals.red;
+  const counts = { proven, inDoubt: totals.amber, open: status === "over" ? 0 : unfinished, notFixed: totals.grey, notReached: status === "over" ? unfinished : 0 };
   let resultLine = "";
   if (status === "over") {
     const of = `${proven} of ${totals.bugs} ${totals.bugs === 1 ? "bug" : "bugs"} proven`;
