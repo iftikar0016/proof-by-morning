@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readUnusableMarker, unusableMarker, UNUSABLE_REASONS } from "../../../src/agents/marker.js";
-import { parseAgentJson, reporterOutputSchema, reviewerOutputSchema, triageOutputSchema } from "../../../src/agents/schemas.js";
+import { parseAgentJson, parseStrictAgentJson, reporterOutputSchema, reviewerOutputSchema, triageOutputSchema } from "../../../src/agents/schemas.js";
 
 const review = { attempt: 2, veto: false, capturesReportedBug: true, specialCasesTest: false, reason: "fine" };
 const triage = { duplicates: [["gh-3", "gh-9"]], severity: { "gh-3": "high" }, notes: { "gh-3": "short" } };
@@ -81,13 +81,52 @@ describe("parseAgentJson", () => {
   });
 });
 
+describe("parseStrictAgentJson", () => {
+  const text = JSON.stringify(review);
+
+  it("reads exactly one object, with white space or one code fence around it", () => {
+    for (const wrapped of [text, `  \n${text}\n `, `\`\`\`json\n${text}\n\`\`\``, `\`\`\`\n${text}\n\`\`\`\n`, `\`\`\`JSON \r\n${text}\r\n\`\`\``]) {
+      expect(parseStrictAgentJson(wrapped, reviewerOutputSchema)).toEqual({ ok: true, value: review });
+    }
+  });
+
+  const bad: [string, string, string][] = [
+    ["prose before", `ok ${text}`, "extra_text"],
+    ["prose after", `${text} ok`, "extra_text"],
+    ["two objects", `${text}${text}`, "extra_text"],
+    ["two objects apart", `${text}\n${text}`, "extra_text"],
+    ["a fence with prose before", `ok\n\`\`\`\n${text}\n\`\`\``, "extra_text"],
+    ["no object", "nothing", "missing"],
+    ["empty", "", "missing"],
+    ["broken", '{"attempt": 1,', "not_json"],
+    ["an array", `[${text}]`, "extra_text"],
+    ["duplicate key", '{"veto":true,"veto":false}', "duplicate_key"],
+    ["duplicate key with an escape", '{"veto":true,"v\\u0065to":false}', "duplicate_key"],
+    ["duplicate key after nested objects and strings with braces", '{"a":{"b":1},"c":"}, \\"a\\":","d":[{"a":1}],"a":2}', "duplicate_key"],
+    ["wrong shape", '{"veto":true}', "schema"],
+  ];
+  it.each(bad)("%s fails", (_name, input, reason) => {
+    expect(parseStrictAgentJson(input, reviewerOutputSchema)).toEqual({ ok: false, reason });
+  });
+
+  it("keys of nested objects and keys that only look like keys inside strings are not duplicates", () => {
+    const nested = '{"attempt":2,"veto":false,"capturesReportedBug":true,"specialCasesTest":false,"reason":"a, \\"veto\\": true","x":{"veto":1,"veto":2}}';
+    expect(parseStrictAgentJson(nested, reviewerOutputSchema).ok).toBe(true);
+  });
+
+  it("the lenient reading stays lenient for triage and reporter", () => {
+    expect(parseAgentJson(`ok ${JSON.stringify(triage)} bye`, triageOutputSchema).ok).toBe(true);
+  });
+});
+
 describe("unusable marker", () => {
   it.each(UNUSABLE_REASONS)("round-trips %s", (reason) => {
     expect(readUnusableMarker(unusableMarker(reason))).toBe(reason);
   });
 
-  it("is found when wrapped in prose, and an unknown reason counts as invalid", () => {
-    expect(readUnusableMarker('sure: {"pbmUnusable":"capped"}')).toBe("capped");
+  it("is read only when it is the whole text, and an unknown reason counts as invalid", () => {
+    expect(readUnusableMarker('sure: {"pbmUnusable":"capped"}')).toBeUndefined();
+    expect(readUnusableMarker(`  ${unusableMarker("capped")}\n`)).toBe("capped");
     expect(readUnusableMarker('{"pbmUnusable":"fine"}')).toBe("invalid");
     expect(readUnusableMarker('{"pbmUnusable":null}')).toBe("invalid");
   });

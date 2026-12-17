@@ -2,7 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readUnusableMarker } from "../agents/marker.js";
 import type { UnusableReason } from "../agents/marker.js";
-import { parseAgentJson, reviewerOutputSchema } from "../agents/schemas.js";
+import { parseStrictAgentJson, reviewerOutputSchema } from "../agents/schemas.js";
 import type { PbmConfig } from "../config/schema.js";
 import type { GitPort } from "../ports/git.js";
 import type { SonarPort } from "../ports/sonar.js";
@@ -200,7 +200,7 @@ export function decideVerdict(
   if (marker !== undefined) {
     return unreviewed(marker);
   }
-  const parsed = parseAgentJson(reviewText, reviewerOutputSchema);
+  const parsed = parseStrictAgentJson(reviewText, reviewerOutputSchema);
   if (!parsed.ok) {
     return unreviewed("invalid");
   }

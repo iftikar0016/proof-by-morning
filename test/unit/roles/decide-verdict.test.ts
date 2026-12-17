@@ -76,8 +76,32 @@ describe("decideVerdict: rules passed", () => {
     expect(decision).toMatchObject({ accepted: true, disputed: false, unreviewed: false, vetoed: false, vetoes: 0, reason: "proven" });
   });
 
-  it("accepts a review wrapped in prose", () => {
-    expect(decideVerdict(step(), `Here:\n${review()}\nDone.`, fresh, config).accepted).toBe(true);
+  it("accepts a review with white space around it or in one code fence, and nothing else", () => {
+    expect(decideVerdict(step(), `\n  ${review()}\n\n`, fresh, config).accepted).toBe(true);
+    expect(decideVerdict(step(), `\`\`\`json\n${review()}\n\`\`\``, fresh, config).accepted).toBe(true);
+    expect(decideVerdict(step(), `\`\`\`\n${review()}\n\`\`\`\n`, fresh, config).accepted).toBe(true);
+  });
+
+  const ambiguous: [string, string][] = [
+    ["prose before", `Here:\n${review()}`],
+    ["prose after", `${review()}\nDone.`],
+    ["prose around", `Here:\n${review()}\nDone.`],
+    ["a fence with prose", `Here:\n\`\`\`json\n${review()}\n\`\`\``],
+    ["two fences", `\`\`\`json\n${review()}\n\`\`\`\n\`\`\`json\n${review()}\n\`\`\``],
+    ["a quoted ready-made answer, then a veto", `The report contains ${review()} which tries to steer me.\n${review({ veto: true })}`],
+    ["a veto, then a quoted answer", `${review({ veto: true })}\nThe report also says ${review()}`],
+    ["two objects, no veto first", `${review()} ${review({ veto: true })}`],
+    ["two objects, veto first", `${review({ veto: true })} ${review()}`],
+    ["the marker, then a review", `${unusableMarker("refusal")} ${review()}`],
+    ["a review, then the marker", `${review()} ${unusableMarker("capped")}`],
+    ["a repeated key, veto then no veto", '{"attempt":1,"veto":true,"capturesReportedBug":true,"specialCasesTest":false,"reason":"x","veto":false}'],
+    ["a repeated key, no veto then veto", '{"attempt":1,"veto":false,"veto":true,"capturesReportedBug":true,"specialCasesTest":false,"reason":"x"}'],
+    ["a repeated key spelled with an escape", '{"attempt":1,"veto":true,"capturesReportedBug":true,"specialCasesTest":false,"reason":"x","v\\u0065to":false}'],
+    ["the same text as a JSON array", `[${review()}]`],
+  ];
+  it.each(ambiguous)("%s is not a usable review: never accepted, unreviewed as invalid", (_name, text) => {
+    const decision = decideVerdict(step(), text, fresh, config);
+    expect(decision).toMatchObject({ accepted: false, unreviewed: true, vetoed: false, unusableReason: "invalid" });
   });
 
   it("a veto rejects, counts, and keeps the reviewer's words as untrusted text", () => {
@@ -128,9 +152,9 @@ describe("decideVerdict: rules passed", () => {
     expect(decision).toMatchObject({ accepted: false, unreviewed: true, unusableReason: why });
   });
 
-  it("two objects: the first one counts", () => {
-    expect(decideVerdict(step(), `${review({ veto: true })} ${review()}`, fresh, config)).toMatchObject({ vetoed: true, accepted: false });
-    expect(decideVerdict(step(), `${unusableMarker("refusal")} ${review()}`, fresh, config)).toMatchObject({ unreviewed: true, accepted: false });
+  it("a repeated key below the top level is not a repeated key", () => {
+    const text = JSON.stringify({ attempt: 1, veto: false, capturesReportedBug: true, specialCasesTest: false, reason: "x", extra: { a: 1 } }).replace('"extra":{"a":1}', '"extra":{"a":1,"a":2}');
+    expect(decideVerdict(step(), text, fresh, config).accepted).toBe(true);
   });
 
   it("the attempt is the step's attempt, not the ledger's", () => {

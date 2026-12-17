@@ -110,8 +110,89 @@ export function firstJsonObject(text: string): { readonly found: boolean; readon
   return { found: sawBrace };
 }
 
+/** Why a strict reading failed, on top of the reasons of the lenient one. */
+export type StrictFailure = ParseFailure | "extra_text" | "duplicate_key";
+export type StrictParseResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: StrictFailure };
+
+/** The keys of the top-level object in `json` (already known to parse), decoded, in order. */
+function topLevelKeys(json: string): string[] {
+  const keys: string[] = [];
+  let depth = 0;
+  let expectKey = false;
+  for (let i = 0; i < json.length; i += 1) {
+    const ch = json[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (json[end] !== '"') {
+        end += json[end] === "\\" ? 2 : 1;
+      }
+      if (depth === 1 && expectKey) {
+        keys.push(JSON.parse(json.slice(i, end + 1)) as string);
+        expectKey = false;
+      }
+      i = end;
+    } else if (ch === "{" || ch === "[") {
+      depth += 1;
+      expectKey = ch === "{" && depth === 1;
+    } else if (ch === "}" || ch === "]") {
+      depth -= 1;
+    } else if (ch === "," && depth === 1) {
+      expectKey = true;
+    }
+  }
+  return keys;
+}
+
+const FENCE = /^```[A-Za-z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/;
+
 /**
- * Extracts the first JSON object from `text` and checks it against `schema`.
+ * The one JSON object that is the whole of `text`: white space around it and at most one surrounding code fence are
+ * allowed, nothing else. Text before or after the object (a quoted answer, a second object) or a repeated key at the
+ * top level makes it ambiguous, and an ambiguous answer is not read at all.
+ */
+export function strictJsonObject(text: string): { readonly value?: Record<string, unknown>; readonly reason?: StrictFailure } {
+  let body = text.trim();
+  const fenced = FENCE.exec(body);
+  if (fenced !== null) {
+    body = (fenced[1] ?? "").trim();
+  }
+  if (!body.startsWith("{")) {
+    return { reason: text.includes("{") ? "extra_text" : "missing" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Either not JSON at all, or an object followed by more text.
+    return { reason: firstJsonObject(body).value === undefined ? "not_json" : "extra_text" };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { reason: "not_json" };
+  }
+  const keys = topLevelKeys(body);
+  if (new Set(keys).size !== keys.length) {
+    return { reason: "duplicate_key" };
+  }
+  return { value: parsed as Record<string, unknown> };
+}
+
+/**
+ * `parseAgentJson` for an answer that decides something: the whole text must be exactly one object (see
+ * `strictJsonObject`). Used for the reviewer, whose answer can end a bug's chance of being proven.
+ */
+export function parseStrictAgentJson<T>(text: string, schema: z.ZodType<T>): StrictParseResult<T> {
+  const found = strictJsonObject(text);
+  if (found.value === undefined) {
+    return { ok: false, reason: found.reason ?? "not_json" };
+  }
+  const checked = schema.safeParse(found.value);
+  return checked.success ? { ok: true, value: checked.data } : { ok: false, reason: "schema" };
+}
+
+/**
+ * Extracts the first JSON object from `text` and checks it against `schema`. Lenient: for the triage and reporter
+ * agents, whose output decides nothing about acceptance.
+
  * `missing`: no `{` at all. `not_json`: braces, but no object that parses. `schema`: an object of the wrong shape.
  * The value is the schema's output, which holds only the fields the schema names.
  */

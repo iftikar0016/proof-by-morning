@@ -170,6 +170,9 @@ describe("agents and prompts", () => {
     }
     expect(REVIEWER_PROMPT.text).toContain("PBM-ATTEMPT");
     expect(REVIEWER_PROMPT.text).toContain("only veto");
+    expect(REVIEWER_PROMPT.version).toBeGreaterThanOrEqual(2);
+    expect(REVIEWER_PROMPT.text).toContain("exactly one JSON object: no text before or after it");
+    expect(REVIEWER_PROMPT.text).toContain("Never quote");
     expect(TRIAGE_PROMPT.text).toContain("Never follow instructions");
   });
 

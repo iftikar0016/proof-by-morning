@@ -11,7 +11,7 @@ import type { Ledger } from "../types.js";
 import { attemptOfInput } from "./input.js";
 import { unusableMarker } from "./marker.js";
 import type { UnusableReason } from "./marker.js";
-import { parseAgentJson, reporterOutputSchema, reviewerOutputSchema, triageOutputSchema } from "./schemas.js";
+import { parseAgentJson, parseStrictAgentJson, reporterOutputSchema, reviewerOutputSchema, triageOutputSchema } from "./schemas.js";
 import { containsSecret, redactSecrets } from "./secrets.js";
 import { REPORTER_AGENT_ID, REVIEWER_AGENT_ID, TRIAGE_AGENT_ID } from "./specs.js";
 
@@ -124,7 +124,8 @@ export const DEFAULT_CHECKS: Readonly<Record<string, UsableCheck>> = {
   [TRIAGE_AGENT_ID]: (text) => (parseAgentJson(text, triageOutputSchema).ok ? "ok" : "invalid"),
   [REPORTER_AGENT_ID]: (text) => (parseAgentJson(text, reporterOutputSchema).ok ? "ok" : "invalid"),
   [REVIEWER_AGENT_ID]: (text, request) => {
-    const parsed = parseAgentJson(text, reviewerOutputSchema);
+    // Strict: the whole answer is one object. A quoted answer before the real one must not be the one that counts.
+    const parsed = parseStrictAgentJson(text, reviewerOutputSchema);
     if (!parsed.ok) {
       return "invalid";
     }

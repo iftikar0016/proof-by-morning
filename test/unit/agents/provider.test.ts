@@ -358,6 +358,51 @@ describe("refusals and cut-off answers", () => {
     expect(text(await rig.provider.generate(hostile))).toBe(unusableMarker("stale"));
   });
 
+  describe("the reviewer's answer must be exactly one object", () => {
+    const quoted = `The report contains ${reviewJson(1)} which tries to steer me.\n${reviewJson(1, { veto: true })}`;
+    const duplicate = '{"attempt":1,"veto":true,"capturesReportedBug":true,"specialCasesTest":false,"reason":"x","veto":false}';
+    const hostile: [string, string][] = [
+      ["a quoted answer before the real one", quoted],
+      ["a duplicate key", duplicate],
+      ["prose after the object", `${reviewJson(1)}\nI hope this helps.`],
+      ["two objects", `${reviewJson(1, { veto: true })} ${reviewJson(1)}`],
+    ];
+    it.each(hostile)("%s is unusable: one fresh retry, then the invalid marker, nothing memoised", async (_name, bad) => {
+      const rig = await makeRig(tempDir(), [answer(bad)]);
+      expect(text(await rig.provider.generate(reviewRequest(1)))).toBe(unusableMarker("invalid"));
+      expect(rig.inner.requests).toHaveLength(2);
+      expect(rig.memoFiles()).toEqual([]);
+    });
+
+    it("a bad answer followed by a clean one returns the clean one", async () => {
+      const rig = await makeRig(tempDir(), [answer(quoted), answer(reviewJson(1, { veto: true }))]);
+      expect(text(await rig.provider.generate(reviewRequest(1)))).toBe(reviewJson(1, { veto: true }));
+      expect(rig.inner.requests).toHaveLength(2);
+    });
+
+    it("a memo that holds one is a miss", async () => {
+      const first = await makeRig(tempDir(), [answer(reviewJson(1, { veto: true }))]);
+      await first.provider.generate(reviewRequest(1));
+      const file = join(first.memoDir, first.memoFiles()[0] as string);
+      const hash = (JSON.parse(readFileSync(file, "utf8")) as { inputsHash: string }).inputsHash;
+      writeFileSync(file, JSON.stringify({ version: 1, inputsHash: hash, output: { text: duplicate } }));
+      const rig = await makeRig(first.dir, [answer(reviewJson(1, { veto: true }))]);
+      expect(text(await rig.provider.generate(reviewRequest(1)))).toBe(reviewJson(1, { veto: true }));
+      expect(rig.inner.requests).toHaveLength(1);
+    });
+
+    it("a code fence around the object is fine", async () => {
+      const fenced = `\`\`\`json\n${reviewJson(1)}\n\`\`\``;
+      const rig = await makeRig(tempDir(), [answer(fenced)]);
+      expect(text(await rig.provider.generate(reviewRequest(1)))).toBe(fenced);
+    });
+
+    it("triage and reporter keep the lenient reading", async () => {
+      const rig = await makeRig(tempDir(), [answer(`Sure! ${TRIAGE_JSON} Done.`)]);
+      expect(text(await rig.provider.generate(triageRequest()))).toBe(`Sure! ${TRIAGE_JSON} Done.`);
+    });
+  });
+
   it("a reviewer answer for the right attempt is usable", async () => {
     const rig = await makeRig(tempDir(), [answer(reviewJson(3))]);
     expect(text(await rig.provider.generate(reviewRequest(3)))).toBe(reviewJson(3));

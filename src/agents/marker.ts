@@ -1,4 +1,4 @@
-import { firstJsonObject } from "./schemas.js";
+import { strictJsonObject } from "./schemas.js";
 
 /**
  * The text the metering wrapper returns instead of an answer it cannot use (SPEC 5.7 step 4). It is our own text: if a
@@ -12,11 +12,12 @@ export function unusableMarker(reason: UnusableReason): string {
 }
 
 /**
- * The reason if the first JSON object in `text` is the marker (or carries the marker key at all), else undefined.
- * A marker with a reason this code does not know counts as `invalid`.
+ * The reason if `text` is, as a whole, one JSON object that is the marker (or carries the marker key at all), else
+ * undefined. A marker with a reason this code does not know counts as `invalid`. The wrapper's marker is exactly that
+ * object, so a marker inside other text is not one.
  */
 export function readUnusableMarker(text: string): UnusableReason | undefined {
-  const found = firstJsonObject(text).value;
+  const found = strictJsonObject(text).value;
   if (found === undefined || !Object.hasOwn(found, "pbmUnusable")) {
     return undefined;
   }
