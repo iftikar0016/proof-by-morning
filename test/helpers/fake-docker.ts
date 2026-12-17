@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 export interface DockerControl {
   image?: "ok" | "missing" | "daemon-down";
-  /** "pass", "fail", "symlink", "big", "garbage", "hang" or "exit-<code>". */
+  /** "pass", "fail", "symlink", "big", "garbage", "green-exit-1", "hang" or "exit-<code>". */
   run?: string;
   /** "ok", "half" (leaves a node_modules and exits 1) or "hang". */
   install?: string;
@@ -12,6 +12,10 @@ export interface DockerControl {
   psFails?: boolean;
   /** A test run writes a file into its /work. */
   scribble?: boolean;
+  /** A test run writes a file into the node_modules it was given. */
+  modulesWrite?: boolean;
+  /** A test run makes a file in its node_modules bigger than 2 GB. */
+  modulesBig?: boolean;
   extraNames?: string[];
 }
 

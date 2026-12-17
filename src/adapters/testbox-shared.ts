@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, relative } from "node:path";
 import { TestBoxError } from "../ports/testbox.js";
 import type { TestRun } from "../ports/testbox.js";
-import { parseVitestJson } from "../proof/vitest-json.js";
+import { cleanText, parseVitestJson } from "../proof/vitest-json.js";
 import { matchesAnyGlob } from "../util/glob.js";
 
 export const MAX_REPORT_BYTES = 64 * 1024 * 1024;
@@ -80,6 +80,18 @@ export interface ReadReportInput {
   readonly how: string;
   readonly exit: Partial<TestRun>;
   readonly testGlobs: readonly string[] | undefined;
+  /** What the test command printed, if the box kept it; the end of it goes with a run whose exit code the report does not explain. */
+  readonly output?: string;
+}
+
+const MAX_OUTPUT_CHARS = 600;
+
+/** The last 600 characters of `text` without control characters (newlines stay), trimmed. */
+export function lastOutput(text: string): string {
+  return cleanText(text.slice(-4 * MAX_OUTPUT_CHARS))
+    .trim()
+    .slice(-MAX_OUTPUT_CHARS)
+    .trim();
 }
 
 /** Reads the report file and judges it; it counts only if it agrees with the exit code, with itself and with the tests it lists. */
@@ -117,7 +129,14 @@ export function readReport(input: ReadReportInput): TestRun {
   // The exit code and the report must say the same: exit 0 with a failure in the report, or a failing
   // exit with an all-green report, means something other than Vitest wrote one of them.
   if ((code === 0) !== parsed.ok) {
-    return { ...parsed, ...exit, ok: false, problem: `the test command ${how} but the report says it ${parsed.ok ? "passed" : "failed"}` };
+    const printed = input.output === undefined ? "" : lastOutput(input.output);
+    return {
+      ...parsed,
+      ...exit,
+      ok: false,
+      problem: `the test command ${how} but the report says it ${parsed.ok ? "passed" : "failed"}`,
+      ...(parsed.ok && printed !== "" ? { output: printed } : {}),
+    };
   }
   return { ...parsed, ...exit };
 }

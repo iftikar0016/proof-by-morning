@@ -5,6 +5,7 @@ import { ProviderAuthError } from "../../src/agents/provider.js";
 import type { NightPorts } from "../../src/night/ports.js";
 import { GitError } from "../../src/ports/git.js";
 import { SonarSetupError, SonarUnavailableError } from "../../src/ports/sonar.js";
+import type { TestRun } from "../../src/ports/testbox.js";
 import { TestBoxError } from "../../src/ports/testbox.js";
 import { TirionFailedError } from "../../src/roles/tirion-call.js";
 import { mainIn, nightIn } from "../helpers/pbm-inprocess.js";
@@ -347,6 +348,28 @@ describe("the baseline run (P0)", () => {
     expect(result.error).toMatch(/^pbm stopped: baseline run failed 3 times in a row: TestBoxError/);
     expect(world.ledger().bugs["gh-1"]?.state).toBe("queued");
     expect(world.calls()).toEqual([]);
+  }, NIGHT_TIMEOUT_MS);
+
+  const RED: [string, TestRun, RegExp][] = [
+    [
+      "failed tests: the count and the first three names",
+      { ok: false, timedOut: false, files: [], tests: ["a", "b", "c", "d"].map((name) => ({ file: "t.ts", name, status: "failed" as const })) },
+      /4 test\(s\) failed, the first 3: a, b, c$/u,
+    ],
+    ["a file that did not load", { ok: false, timedOut: false, files: [{ file: "src/x.spec.ts", loadError: "Cannot find module" }], tests: [] }, /a test file did not load: src\/x\.spec\.ts: Cannot find module$/u],
+    [
+      "a code the report does not explain, with the end of the output",
+      { ok: false, timedOut: false, files: [], tests: [], exitCode: 1, problem: "the test command exited 1 but the report says it passed", output: "first\nEROFS: read-only\n" },
+      /ended with code 1 although the report shows no failure; the end of what it printed: first \| EROFS: read-only$/u,
+    ],
+    ["a report that could not be read", { ok: false, timedOut: false, files: [], tests: [], problem: "report is not valid JSON" }, /the report could not be used: report is not valid JSON$/u],
+  ];
+  it.each(RED)("a red baseline says which it was: %s", async (_name, run, line) => {
+    const world = createPbmWorld(tempDir());
+    const result = await nightIn(world, (ports) => ({ ...ports, testbox: { run: () => Promise.resolve(run) } }));
+    expect(result.exitCode).toBe(5);
+    expect(result.error).toMatch(line);
+    expect(result.error).not.toContain("\n");
   }, NIGHT_TIMEOUT_MS);
 
   it("is made once and kept: a restart does not run the suite again", async () => {

@@ -549,7 +549,9 @@ class Night {
     if (result === "deadline" || made.run === undefined) {
       throw new NightStopped("the night deadline passed while the baseline run was waiting for an outage to end");
     }
-    await atomicWriteJson(file, { baseSha: ledger.baseSha, run: made.run });
+    // What the test command printed is for the stop line only; it is kept out of the file and out of every later use of the run.
+    const kept: TestRun = { ok: made.run.ok, timedOut: made.run.timedOut, files: made.run.files, tests: made.run.tests, ...(made.run.problem === undefined ? {} : { problem: made.run.problem }), ...(made.run.exitCode === undefined ? {} : { exitCode: made.run.exitCode }) };
+    await atomicWriteJson(file, { baseSha: ledger.baseSha, run: kept });
     this.#baseline = made.run;
     return made.run;
   }
@@ -689,8 +691,22 @@ class Night {
   /** The suite is red (or unusable) at the base commit: nothing can be judged against it, so no bug is tried (SPEC 7.1). */
   async #redBaseline(baseline: TestRun): Promise<void> {
     const failing = baseline.tests.filter((test) => test.status === "failed").map((test) => test.name);
-    const why = baseline.problem ?? (failing.length > 0 ? `${failing.length} test(s) fail: ${failing.slice(0, 5).join(", ")}` : baseline.timedOut ? "the tests timed out" : "the run was not ok");
-    const reason = this.#redact(`the tests are not green at the base commit, so no fix can be proven against them: ${why}`).slice(0, 500);
+    const unloaded = baseline.files.filter((file) => file.loadError !== undefined);
+    let why: string;
+    if (failing.length > 0) {
+      why = `${failing.length} test(s) failed, the first ${Math.min(3, failing.length)}: ${failing.slice(0, 3).join(", ")}`;
+    } else if (unloaded.length > 0) {
+      why = `a test file did not load: ${unloaded[0]?.file ?? "?"}: ${(unloaded[0]?.loadError ?? "").slice(0, 200)}`;
+    } else if (baseline.timedOut) {
+      why = "the tests timed out";
+    } else if (baseline.output !== undefined && baseline.exitCode !== undefined) {
+      why = `the test command ended with code ${baseline.exitCode} although the report shows no failure; the end of what it printed: ${baseline.output.split("\n").map((line) => line.trim()).filter((line) => line !== "").join(" | ").slice(-600)}`;
+    } else if (baseline.problem !== undefined) {
+      why = `the report could not be used: ${baseline.problem}`;
+    } else {
+      why = "the run was not ok";
+    }
+    const reason = this.#redact(`the tests are not green at the base commit, so no fix can be proven against them: ${why}`).slice(0, 1000);
     await this.#changeStates(["queued", "reproducing", "reproduced", "fixing", "checking", "rejected", "accepted"], "errored", reason);
     throw new NightStopped(reason, { closes: true });
   }

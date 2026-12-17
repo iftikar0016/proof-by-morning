@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -103,7 +103,6 @@ describe.skipIf(!enabled)("DockerTestBox with real Docker", () => {
 it("has no network", async () => { await expect(fetch("https://example.com")).rejects.toThrow(); });
 it("cannot write outside /tmp and the worktree", () => {
   expect(() => fs.writeFileSync("/etc/pbm-probe", "x")).toThrow();
-  expect(() => fs.writeFileSync("/work/node_modules/pbm-probe", "x")).toThrow();
   fs.writeFileSync("/tmp/pbm-probe", "x");
 });
 it("does not see the clone's .git", () => { 
@@ -130,6 +129,28 @@ it("has none of our variables", () => { expect(Object.keys(process.env).filter((
       ]);
       expect(readFileSync(join(work, ".git"), "utf8")).toBe("gitdir: /nonexistent/clone/.git/worktrees/x\n");
       expect(run.ok).toBe(true);
+    },
+    SUITE_TIMEOUT_MS,
+  );
+
+  it(
+    "a test that writes into node_modules and a typecheck on one file: green report, no write reaches the night's dependencies",
+    async () => {
+      const t = setup();
+      await t.box.prepare("base", t.base);
+      const work = t.make({
+        "typed.test.ts": `${HEAD}it("writes into node_modules", () => { fs.writeFileSync("/work/node_modules/pbm-probe", "x"); expect(1).toBe(1); });\n`,
+      });
+      writeFileSync(join(work, "tsconfig.json"), '{ "compilerOptions": { "module": "nodenext", "moduleResolution": "nodenext", "strict": true, "noEmit": true, "skipLibCheck": true } }\n');
+      writeFileSync(
+        join(work, "vitest.config.ts"),
+        'import { defineConfig } from "vitest/config";\nexport default defineConfig({ test: { include: ["test/**/*.test.ts"], typecheck: { enabled: true, include: ["test/typed.test.ts"] } } });\n',
+      );
+      const run = await t.box.run(work, { timeoutMs: 120_000 });
+      expect(run.problem).toBeUndefined();
+      expect(run).toMatchObject({ ok: true, exitCode: 0 });
+      expect(existsSync(join(t.box.dependencies as string, "pbm-probe"))).toBe(false);
+      expect(containers(t.night)).toEqual([]);
     },
     SUITE_TIMEOUT_MS,
   );

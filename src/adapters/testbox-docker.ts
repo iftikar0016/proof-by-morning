@@ -14,7 +14,7 @@ import { TestBoxError } from "../ports/testbox.js";
 import type { TestBoxPort, TestRun } from "../ports/testbox.js";
 import { dockerEnv, resolveDocker } from "../util/docker.js";
 import type { PrivateCopy } from "./private-copy.js";
-import { copyWorktree, sweepCopies } from "./private-copy.js";
+import { copyWorktree, exceedsBytes, sweepCopies } from "./private-copy.js";
 import { checkOnly, failed, isInside, lstatExists, privateDir, readReport, setup } from "./testbox-shared.js";
 
 /** Where the worktree is inside the container; the names in the report are relative to it. */
@@ -25,6 +25,9 @@ const DEFAULT_INSTALL_TIMEOUT_MS = 15 * 60_000;
 const QUICK_TIMEOUT_MS = 30_000;
 const GONE_TIMEOUT_MS = 30_000;
 const STDERR_BYTES = 4096;
+const OUTPUT_BYTES = 8192;
+/** What a test run may leave in its copy of node_modules; more and the copy is removed and the run counts as failed. */
+const MAX_MODULES_BYTES = 2 * 1024 * 1024 * 1024;
 
 export interface DockerTestBoxOptions {
   /** `config.target.testCommand`, run in the container as it is. */
@@ -63,7 +66,7 @@ export interface RunArgsInput {
   readonly gid: number;
   /** Host folder of the private copy of the worktree made for this one run. */
   readonly worktree: string;
-  /** Host folder of the dependency cache's `node_modules`. */
+  /** Host folder of this run's own copy of `node_modules` (never the night's dependency folder), mounted read-write. */
   readonly nodeModules: string;
   /** Host folder for this run's report. */
   readonly reportDir: string;
@@ -144,15 +147,9 @@ export function testRunArgs(input: RunArgsInput): string[] {
     "--network",
     "none",
     ...bind(input.worktree, WORK, false),
-    ...bind(input.nodeModules, `${WORK}/node_modules`, true),
+    ...bind(input.nodeModules, `${WORK}/node_modules`, false),
     // A worktree's `.git` is a file that points into the clone; the file is hidden, not just the clone.
     ...bind("/dev/null", `${WORK}/.git`, true),
-    // Vite writes bundled config files and a cache below node_modules, which is read-only. Without a mode the tmpfs takes the one of
-    // the folder it covers, and the user of the container could not write to it.
-    "--mount",
-    `type=tmpfs,dst=${WORK}/node_modules/.vite-temp,tmpfs-size=16777216,tmpfs-mode=1777`,
-    "--mount",
-    `type=tmpfs,dst=${WORK}/node_modules/.vite,tmpfs-size=67108864,tmpfs-mode=1777`,
     ...bind(input.reportDir, REPORT_MOUNT, false),
     "-w",
     WORK,
@@ -258,6 +255,8 @@ interface Outcome {
   readonly signal: NodeJS.Signals | null;
   readonly stderr: string;
   readonly stdout: string;
+  /** The end of stdout and stderr together, in the order they came; only for the test container. */
+  readonly output?: string;
   readonly error?: string;
 }
 
@@ -379,16 +378,22 @@ export class DockerTestBox implements TestBoxPort {
     const options = this.#options;
     const exited = new Promise<Outcome>((resolve) => {
       let stderr = "";
+      let output = "";
       let settled = false;
-      const child = spawn(program, args, { env: dockerEnv(), stdio: ["ignore", "ignore", "pipe"] });
+      const child = spawn(program, args, { env: dockerEnv(), stdio: ["ignore", "pipe", "pipe"] });
       const finish = (value: Pick<Outcome, "code" | "signal"> & { error?: string }): void => {
         if (!settled) {
           settled = true;
-          resolve({ stderr, stdout: "", ...value });
+          resolve({ stderr, stdout: "", output, ...value });
         }
       };
+      child.stdout.on("data", (chunk: Buffer) => {
+        output = (output + chunk.toString("utf8")).slice(-OUTPUT_BYTES);
+      });
       child.stderr.on("data", (chunk: Buffer) => {
-        stderr = (stderr + chunk.toString("utf8")).slice(-STDERR_BYTES);
+        const text = chunk.toString("utf8");
+        stderr = (stderr + text).slice(-STDERR_BYTES);
+        output = (output + text).slice(-OUTPUT_BYTES);
       });
       child.once("error", (error) => finish({ code: null, signal: null, error: error.message }));
       child.once("close", (code, signal) => finish({ code, signal }));
@@ -523,9 +528,6 @@ export class DockerTestBox implements TestBoxPort {
         if (!isFolder(installed)) {
           throw new Error("npm ci made no node_modules");
         }
-        // Vite's two folders, empty, so a tmpfs can be mounted over each below the read-only mount.
-        mkdirSync(join(installed, ".vite-temp"), { recursive: true });
-        mkdirSync(join(installed, ".vite"), { recursive: true });
         try {
           renameSync(temp, final);
         } catch (error) {
@@ -586,7 +588,7 @@ export class DockerTestBox implements TestBoxPort {
     let copy: PrivateCopy | undefined;
     try {
       try {
-        copy = await copyWorktree(root, this.#copies(), options.nightId);
+        copy = await copyWorktree(root, this.#copies(), options.nightId, nodeModules);
       } catch (error) {
         throw new TestBoxError(`the private copy of the worktree cannot be made: ${error instanceof Error ? snippet(error.message) : "unknown error"}`, { cause: error });
       }
@@ -600,7 +602,7 @@ export class DockerTestBox implements TestBoxPort {
           uid: this.#uid,
           gid: this.#gid,
           worktree: copy.path,
-          nodeModules,
+          nodeModules: copy.modules ?? nodeModules,
           reportDir: realpathSync(runDir),
           reportName,
           command: options.command,
@@ -629,7 +631,12 @@ export class DockerTestBox implements TestBoxPort {
       if ((outcome.code === 125 || outcome.code === 126 || outcome.code === 127) && !lstatExists(reportFile)) {
         throw new TestBoxError(`docker could not run the container (exit ${String(outcome.code)}): ${snippet(outcome.stderr)}`);
       }
+      if (copy.modules !== undefined && exceedsBytes(copy.modules, MAX_MODULES_BYTES)) {
+        copy.remove();
+        return failed("the test run made its node_modules grow past 2 GB", { exitCode: outcome.code });
+      }
       return readReport({
+        ...(outcome.output === undefined ? {} : { output: outcome.output }),
         reportFile,
         root: WORK,
         code: outcome.code,

@@ -25,6 +25,11 @@ export interface TestRun {
   readonly problem?: string;
   /** Exit code of the test process; undefined if it was killed by a signal or never started. */
   readonly exitCode?: number;
+  /**
+   * The end of what the test command printed (at most 600 characters, control characters removed, not redacted), only when it
+   * ended with a code that the report does not explain. For the stop line of a red baseline; no other use may keep it.
+   */
+  readonly output?: string;
 }
 
 /**

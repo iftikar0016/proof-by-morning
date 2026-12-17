@@ -133,6 +133,13 @@ if (command === "run") {
     if (control.scribble === true) {
       writeFileSync(join(work, "scribble.txt"), "written by the container");
     }
+    const modules = all.find((mount) => mount.dst === "/work/node_modules" && mount.readonly !== true);
+    if (control.modulesWrite === true && modules !== undefined) {
+      writeFileSync(join(modules.src, "written.txt"), "written by the container");
+    }
+    if (control.modulesBig === true && modules !== undefined) {
+      truncateSync(join(modules.src, "pkg", "index.js"), 2 * 1024 * 1024 * 1024 + 1);
+    }
     const out = all.find((mount) => mount.dst === "/report").src;
     const file = join(out, basename(args.find((arg) => arg.startsWith("--outputFile="))));
     if (mode === "hang") {
@@ -140,6 +147,12 @@ if (command === "run") {
     } else if (mode === "pass") {
       writeFileSync(file, JSON.stringify(report(false)));
       leave(0);
+    } else if (mode === "green-exit-1") {
+      // A green report and exit 1, like an unhandled error that Vitest reports on the console only.
+      writeFileSync(file, JSON.stringify(report(false)));
+      process.stdout.write(`${"x".repeat(900)}\nEROFS: read-only file system \u001b[31mred\u001b[39m\n`);
+      process.stderr.write("Unhandled error: tsconfig.tmp.tsbuildinfo\n");
+      leave(1);
     } else if (mode === "fail") {
       writeFileSync(file, JSON.stringify(report(true)));
       leave(1);

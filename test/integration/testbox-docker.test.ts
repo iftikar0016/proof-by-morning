@@ -126,13 +126,9 @@ describe("the docker run for the tests (SPEC 12.4)", () => {
       "--mount",
       "type=bind,src=/s/worktrees/gh-7/proof,dst=/work",
       "--mount",
-      "type=bind,src=/s/nights/n/deps/h/node_modules,dst=/work/node_modules,readonly",
+      "type=bind,src=/s/nights/n/deps/h/node_modules,dst=/work/node_modules",
       "--mount",
       "type=bind,src=/dev/null,dst=/work/.git,readonly",
-      "--mount",
-      "type=tmpfs,dst=/work/node_modules/.vite-temp,tmpfs-size=16777216,tmpfs-mode=1777",
-      "--mount",
-      "type=tmpfs,dst=/work/node_modules/.vite,tmpfs-size=67108864,tmpfs-mode=1777",
       "--mount",
       "type=bind,src=/s/real/reports/r1,dst=/report",
       "-w",
@@ -451,7 +447,7 @@ describe("DockerTestBox with a fake docker", () => {
   });
 
   describe("the dependency cache", () => {
-    it("is made once per night, in a container with the two files only, and has the folders for Vite", async () => {
+    it("is made once per night, in a container with the two files only, and adds nothing for Vite", async () => {
       const w = world();
       const box = w.box();
       const base = w.worktree("baseline", '{"lockfileVersion":3}');
@@ -466,7 +462,7 @@ describe("DockerTestBox with a fake docker", () => {
       expect(modules).toContain(join("nights", NIGHT, "deps"));
       expect(modules.endsWith("node_modules")).toBe(true);
       expect(existsSync(join(modules, "pkg", "index.js"))).toBe(true);
-      expect(readdirSync(modules).filter((name) => name.startsWith(".vite")).sort()).toEqual([".vite", ".vite-temp"]);
+      expect(readdirSync(modules).filter((name) => name.startsWith(".vite"))).toEqual([]);
       // Nothing of the worktree but the two files went into the folder the container saw, and no .npmrc.
       const folder = (installs[0] as string[]).find((arg) => arg.startsWith("type=bind"))?.split(",")[1]?.slice("src=".length) as string;
       expect(folder).not.toContain(base);
@@ -487,7 +483,7 @@ describe("DockerTestBox with a fake docker", () => {
       const host = box.dependencies as string;
       expect(existsSync(join(host, "pkg", "index.js"))).toBe(true);
       await box.run(w.worktree(), { timeoutMs: 20_000 });
-      const mounted = (w.docker.callsOf("run").slice(-1)[0] as string[]).find((arg) => arg.endsWith("dst=/work/node_modules,readonly")) as string;
+      const mounted = (w.docker.callsOf("run").slice(-1)[0] as string[]).find((arg) => arg.endsWith("dst=/work/node_modules")) as string;
       expect(mounted).not.toContain(host);
       expect(readdirSync(join(w.state, "nights", NIGHT, "deps"))).toHaveLength(2);
       // The same box prepared again installs nothing more, and another arch has its own folder.
@@ -504,7 +500,56 @@ describe("DockerTestBox with a fake docker", () => {
       expect(w.docker.callsOf("run").filter((args) => args.includes("npm"))).toHaveLength(1);
       await box.run(w.worktree(), { timeoutMs: 20_000 });
       const call = w.docker.callsOf("run").slice(-1)[0] as string[];
-      expect(call).toContain(`type=bind,src=${box.dependencies as string},dst=/work/node_modules,readonly`);
+      expect(call.join(" ")).not.toContain(box.dependencies as string);
+      expect(call.some((arg) => arg.startsWith("type=bind,src=") && arg.endsWith(",dst=/work/node_modules"))).toBe(true);
+    });
+
+    it("gives every container its own copy of the dependencies, removed with the run, and the night's own folder is never written", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      w.docker.set({ modulesWrite: true });
+      const run = await box.run(work, { timeoutMs: 20_000 });
+      expect(run.ok).toBe(true);
+      const call = w.docker.callsOf("run").slice(-1)[0] as string[];
+      const mount = call.find((arg) => arg.endsWith(",dst=/work/node_modules")) as string;
+      const src = mount.split(",")[1]?.slice("src=".length) as string;
+      expect(src).not.toContain(join("nights", NIGHT, "deps"));
+      expect(existsSync(src)).toBe(false);
+      expect(existsSync(join(box.dependencies as string, "written.txt"))).toBe(false);
+      expect(existsSync(join(box.dependencies as string, "pkg", "index.js"))).toBe(true);
+      expect(readdirSync(join(w.state, "real", "box"))).toEqual([]);
+    });
+
+    it("a run that makes its copy grow past 2 GB is failed with a plain problem, and the copy is removed", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      w.docker.set({ modulesBig: true });
+      const run = await box.run(work, { timeoutMs: 20_000 });
+      expect(run.ok).toBe(false);
+      expect(run.problem).toBe("the test run made its node_modules grow past 2 GB");
+      expect(readdirSync(join(w.state, "real", "box"))).toEqual([]);
+      expect(existsSync(join(box.dependencies as string, "pkg", "index.js"))).toBe(true);
+    });
+
+    it("a green report with exit code 1 keeps the end of what the container printed, cleaned and at most 600 characters", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      w.docker.set({ run: "green-exit-1" });
+      const run = await box.run(work, { timeoutMs: 20_000 });
+      expect(run.ok).toBe(false);
+      expect(run.exitCode).toBe(1);
+      expect(run.problem).toMatch(/exited 1 but the report says it passed/u);
+      expect(run.output?.length).toBeLessThanOrEqual(600);
+      expect(run.output).toContain("EROFS: read-only file system red");
+      expect(run.output).toContain("Unhandled error");
+      expect(run.output).not.toContain("\u001b");
+    });
+
+    it("a run that fails in the ordinary way keeps no output", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      w.docker.set({ run: "fail" });
+      expect((await box.run(work, { timeoutMs: 20_000 })).output).toBeUndefined();
     });
 
     it("takes only plain known words for the platform and cpu", () => {
@@ -524,7 +569,7 @@ describe("DockerTestBox with a fake docker", () => {
       const run = await second.run(w.worktree(), { timeoutMs: 20_000 });
       expect(run.ok).toBe(true);
       const call = w.docker.callsOf("run").slice(-1)[0] as string[];
-      expect(call).toContain(`type=bind,src=${second.dependencies as string},dst=/work/node_modules,readonly`);
+      expect(call.join(" ")).not.toContain(second.dependencies as string);
     });
 
     it("is not used when the lock file differs", async () => {
