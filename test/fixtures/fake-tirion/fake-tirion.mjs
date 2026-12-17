@@ -9,6 +9,7 @@
 //
 // A behaviour (every field optional):
 //   writeFiles  { "<relative path>": "<content>" }  written under the working directory first
+//   peek        { "<relative path>": "<relative file>" }  copies the second (or the word MISSING) to the first, after writeFiles
 //   hangMs      > 0: wait that long; -1: hang forever, appending to heartbeat.log every 200 ms
 //   exit        exit code (default 0)
 //   stdout      object printed as one JSON line
@@ -154,6 +155,11 @@ for (const [file, content] of Object.entries(behaviour.writeFiles ?? {})) {
   }
   mkdirSync(dirname(target), { recursive: true });
   writeFileSync(target, content);
+}
+
+for (const [file, from] of Object.entries(behaviour.peek ?? {})) {
+  const source = resolve(cwd, from);
+  writeFileSync(resolve(cwd, file), existsSync(source) ? readFileSync(source) : "MISSING");
 }
 
 const hangMs = behaviour.hangMs ?? 0;

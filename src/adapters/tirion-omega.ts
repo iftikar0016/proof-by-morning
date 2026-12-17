@@ -1,6 +1,7 @@
 // The Tirion adapter (docs/SPEC.md 5.6): Tirion headless, supervised by Omega's SubagentSupervisor and
 // started through pbm-guard so it cannot outlive this process.
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { constants, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,6 +13,7 @@ import {
 } from "@future-agi/omega-core";
 import type { SubagentSessionRecord, TraceSink } from "@future-agi/omega-core";
 import type { PbmConfig } from "../config/schema.js";
+import { DependencyCopyError } from "../ports/tirion.js";
 import type { TirionPort, TirionRequest, TirionResult, TirionStatus } from "../ports/tirion.js";
 import type { NightId } from "../types.js";
 
@@ -291,7 +293,14 @@ export interface OmegaTirionOptions {
   /** Applied to stderr and to Tirion's error text. SPEC 10.4's redaction plugs in here. */
   readonly redact?: (text: string) => string;
   readonly trace?: TraceSink;
+  /**
+   * The dependency folder of the target (`node_modules`). Each call gets its own copy of it inside the worktree, removed after the
+   * call (SPEC 5.6). Never a link. None: nothing is copied.
+   */
+  readonly dependencies?: string;
 }
+
+const DEPENDENCIES_NAME = "node_modules";
 
 export function nightDir(stateDir: string, nightId: NightId): string {
   return join(stateDir, "nights", nightId);
@@ -330,6 +339,36 @@ export class OmegaTirionAdapter implements TirionPort {
   /** Releases the supervisor id; Omega allows one live supervisor per id in a process. */
   dispose(): void {
     this.supervisor.dispose();
+  }
+
+  /** Removes the copy of the dependency folder from a worktree: before any diff, and after a crash. */
+  release(worktree: string): void {
+    if (this.#options.dependencies === undefined) {
+      return;
+    }
+    const target = join(worktree, DEPENDENCIES_NAME);
+    try {
+      lstatSync(target);
+    } catch {
+      return;
+    }
+    // A link is removed as a link: rmSync never follows it.
+    rmSync(target, { recursive: true, force: true });
+  }
+
+  async #copyDependencies(worktree: string): Promise<void> {
+    const source = this.#options.dependencies;
+    if (source === undefined) {
+      return;
+    }
+    this.release(worktree);
+    try {
+      // verbatimSymlinks keeps the relative links of `.bin` pointing inside the copy.
+      await cp(source, join(worktree, DEPENDENCIES_NAME), { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
+    } catch (error) {
+      this.release(worktree);
+      throw new DependencyCopyError(`could not copy the dependency folder ${source} into the worktree: ${error instanceof Error ? error.message.split("\n")[0] : "unknown error"}`, { cause: error });
+    }
   }
 
   /** Marks sessions a dead run left as `running` as failed. It does not kill anything: see `killOrphans`. */
@@ -471,6 +510,7 @@ export class OmegaTirionAdapter implements TirionPort {
     const sandbox = new LocalSandbox({ mode: "local", root: req.worktree, inheritEnv: false });
     let record: SubagentSessionRecord;
     try {
+      await this.#copyDependencies(req.worktree);
       const started = await this.supervisor.start({
         task: req.prompt,
         profile,
@@ -482,6 +522,7 @@ export class OmegaTirionAdapter implements TirionPort {
       record = await this.supervisor.wait(started.id);
     } finally {
       await sandbox.dispose();
+      this.release(req.worktree);
     }
 
     const run = record.result;

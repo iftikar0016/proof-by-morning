@@ -2,6 +2,7 @@ import { ProviderAuthError, TransientOutageError } from "../agents/provider.js";
 import { GitError, PatchDoesNotApplyError } from "../ports/git.js";
 import { SourceAuthError, SourceConfigError, SourceUnavailableError } from "../ports/source-errors.js";
 import { SonarUnavailableError } from "../ports/sonar.js";
+import { DependencyCopyError } from "../ports/tirion.js";
 import { TestBoxError } from "../ports/testbox.js";
 import { BaselineNotGreenError } from "../roles/errors.js";
 import { TirionFailedError, TirionOutageError } from "../roles/tirion-call.js";
@@ -68,6 +69,7 @@ export function classifyFailure(error: unknown): FailureKind {
     (e) =>
       isConnectionFault(e) ||
       e instanceof TestBoxError ||
+      e instanceof DependencyCopyError ||
       e instanceof SonarUnavailableError ||
       e instanceof SourceUnavailableError ||
       (e instanceof GitError && !(e instanceof PatchDoesNotApplyError)) ||

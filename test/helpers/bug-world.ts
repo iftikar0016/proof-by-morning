@@ -71,6 +71,8 @@ export interface WorldOptions {
   /** The reviewer's answers; default: no veto for the attempt in the input. */
   readonly review?: Step[];
   readonly box?: "real" | "fake";
+  /** The dependency folder the adapter copies into the worktree of a call. */
+  readonly dependencies?: string;
   readonly wrapGit?: (git: GitPort) => GitPort;
   readonly wrapBox?: (box: TestBoxPort) => TestBoxPort;
   readonly wrapGitHub?: (github: GitHubPort) => GitHubPort;
@@ -180,6 +182,7 @@ export async function openWorld(root: string, options: WorldOptions = {}): Promi
     remainingUsd: () => 5,
     extraEnv: { FAKE_TIRION_SCRIPT: join(real, "script.json"), FAKE_TIRION_CALLS: calls },
     backstopMs: 20_000,
+    ...(options.dependencies === undefined ? {} : { dependencies: options.dependencies }),
   });
   const github = new FakeGitHub(join(real, "github.json"));
   const sonar = new FakeSonar();

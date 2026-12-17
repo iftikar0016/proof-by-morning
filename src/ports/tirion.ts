@@ -58,4 +58,17 @@ export interface TirionPort {
    * again (SPEC 6.3).
    */
   adopt?(req: TirionRequest, firstTry: number): TirionResult | undefined;
+  /**
+   * Removes what the port put into a worktree for a call (the copy of the dependency folder). Called before a worktree is
+   * diffed, whatever happened to the call, so a call that was killed leaves nothing for the patch.
+   */
+  release?(worktree: string): void;
+}
+
+/** The dependency folder could not be copied into a worktree: a fault of this machine (disk, rights), never a verdict on the bug. */
+export class DependencyCopyError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "DependencyCopyError";
+  }
 }

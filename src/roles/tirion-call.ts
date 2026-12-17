@@ -135,6 +135,7 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
     // A run of Tirion finished and was paid for, and the process died before the patch was written. Its worktree is
     // read again; if it no longer holds a change (it was lost or cleaned), the work is done again from the start.
     try {
+      ctx.tirion.release?.(spec.worktree);
       const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
       if (patch.files.length > 0) {
         const info: TirionInfo = { status: done.status, exitCode: 0, sessionId: done.sessionId, ...(done.costUsd === undefined ? {} : { costUsd: done.costUsd }) };
@@ -155,6 +156,7 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
     const found = ctx.tirion.adopt({ role: spec.role, bugKey: ctx.key, attempt: spec.attempt, worktree: spec.worktree, prompt: "", timeoutMs: 0 }, counted * 100 + 1);
     if (found !== undefined) {
       try {
+        ctx.tirion.release?.(spec.worktree);
         const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
         if (patch.files.length > 0) {
           await writeRecord(ctx, spec.doneFile, doneId, doneHash, { sessionId: found.sessionId, status: found.status, ...(found.costUsd === undefined ? {} : { costUsd: found.costUsd }) });
@@ -218,6 +220,7 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
   // once for each session), whereas the other way round the call would be made, and paid for, again.
   await writeRecord(ctx, spec.doneFile, doneId, doneHash, { sessionId: result.sessionId, status: result.status, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }) });
   await countSpend(ctx, result.sessionId, result.costUsd, result.unmeasuredTries);
+  ctx.tirion.release?.(spec.worktree);
   const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
   if (patch.files.length === 0 && result.status === "failed") {
     throw new TirionFailedError(spec.role, result.reason);
