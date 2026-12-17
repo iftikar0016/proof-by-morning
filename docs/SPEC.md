@@ -283,7 +283,11 @@ Read from `tirion --help`, `tirion help <topic>`, `tirion config schema` and `ti
 | `ANTHROPIC_BASE_URL` (seen in real runs) | If it is set in the environment Tirion starts with, Tirion uses it, and the request can fail with a 404. The environment allowlist (12.2) therefore never includes it, and a test checks that it is dropped. |
 | Network in headless runs (seen in real runs) | A command that needs the network works only if the host is named in the command (for example `npm install --registry=https://registry.npmjs.org/`) **and** in `--allow-network=<host>`. The adapter passes `--allow-network=<host>[,<host>...]` for the hosts it is given (none by default); the comma as the separator for several hosts is an assumption until task 02. |
 
-Still unverified until task 02 runs on this machine: the "seen in real runs" rows above, whether the session cap stops a run cleanly and with which exit code, whether `--in-process` leaves no service process behind, Vortex in headless mode, and whether `fail-on-ask` trips on running the tests.
+| Provider key (settled by real runs) | The key reaches Tirion as the environment variable `PBM_TIRION_PROVIDER_KEY`, named in the settings file by `[provider_profiles.anthropic.authentication.primary]` with `source = "environment"`. `pbm setup` writes that file (5.6). `tirion config validate` accepts it. |
+| A permission request (settled by real runs) | With `fail-on-ask`, a command that needs a permission (for example `npx vitest` wanting the network) ends the run with exit 1, `outcome.status` `"failed"`, and the edits made so far stay in the worktree. The step still diffs the worktree. With `node_modules` present in the worktree the same job ends `completed` in about 10 s, so every call is given a copy of the dependency folder (5.6). |
+| Cost and time of a real call (settled by real runs) | A reproducer or fixer call on `claude-haiku-5-5` cost $0.002 to $0.003 and took 10 to 35 s. A whole dry-run night of two bugs took 2 minutes and $0.011. |
+
+Still unverified until task 02 runs on this machine: the "seen in real runs" rows above, whether the session cap stops a run cleanly and with which exit code, and whether `--in-process` leaves no service process behind.
 
 ### 3.12 Omega's Anthropic provider: request shape and failure modes [verified with `fetch` replaced; nothing sent]
 
@@ -300,7 +304,8 @@ with serverTools:false, clientTools:false               → no tools field; no s
 wrapper exposing only generate()                        → "stream" not set (a non-streaming request)
 ```
 
-- With adaptive thinking Omega raises `max_tokens` to at least 32,000, whatever smaller value is set. The config therefore sets `maxTokens: 32000` explicitly, and the spend cap assumes up to 32,000 output tokens per call (9.1).
+- With adaptive thinking Omega raises `max_tokens` to at least 32,000, whatever smaller value is set. The config default is `maxTokens: 16000` (the default agent model is `claude-haiku-5-5`, priced at $0.10 and $0.50 per million tokens; a config that names another model must give both prices, or it is refused), and the spend cap assumes up to `maxTokens` output tokens per call (9.1).
+- **Seen in a real run on `claude-haiku-5-5`:** the answers of the three agents parsed at the first try. Real token use was about 16,000 in and 2,000 out for the triage of 24 candidates, and about 1,400 in and 300 out for a review.
 
 Failure modes, through a workflow `agentStep`:
 
@@ -652,6 +657,16 @@ const session = await supervisor.start({ task: req.prompt, profile, sandbox, sig
                                          parent: { workflowRunId, workflowNodeId: role } });
 const done = await supervisor.wait(session.id);
 ```
+
+**Dependencies for the agent (task 12b).** The agent's worktree has no `node_modules` of its own, and without them it cannot run the tests. Before a call the adapter copies the target's dependency folder (the `dependencies` option of the adapter, set by the ports; none means no copy) into the worktree: a copy, never a link, so nothing the agent does can reach the shared folder, with copy-on-write where the system has it (`fs.cp` with `COPYFILE_FICLONE`). The copy is removed after the call (also when it failed), and the `release(worktree)` method of the port removes it again before every diff (also after a crash and on resume), so it never reaches a patch. A copy that cannot be made throws `DependencyCopyError`, which is an infrastructure fault, not a verdict on the bug.
+
+**PATH.** `tirionEnv` sets `PATH` to the folder of the running Node plus the system folders, never the user's own, so Tirion's commands find `node` and `npx`.
+
+**Why a call failed.** `tirion.finished` carries `outcome` and, when the status is not `ok`, `reason`: one line, redacted, at most 300 characters; for a permission request it says "stopped: it asked for a permission" and, if the stderr tail names it, the tool.
+
+**Settings (`pbm setup`).** `pbm setup [--force]` makes `<tirion.home>/config/user-settings.toml` (0600) and `<tirion.home>/home` (0700) and prints what it did. It never reads or copies `~/.tirion`. A file that differs is not overwritten without `--force`. The model and effort come from `tirion.model` (default `claude-haiku-5-5`) and `tirion.effort` (default `high`), both plain words (letters, digits, `.`, `_`, `-`). A real run whose settings file is missing or differs from the config says: run `pbm setup`.
+
+**Real ports (`src/night/real.ts`).** `pbm run` without `--fake` builds `GitCli`, `GitHubRest`, `SonarCloud` (or `SonarDisabled` when `sources.sonar` is off), the Tirion adapter with the real command, `RealHealth`, the real model and the system clock, and the local test box. `sandbox.tests: "docker"` is refused (there is no Docker box yet); `"local"` is accepted only with `--allow-local-tests`, with one warning line on stderr, in the first event (`night.started`, `warnings`) and in the report; `publish.mode: "draft-pr"` is refused (a dry run only, for now). Before anything is written it checks, and names all problems in one message of one line each: the keys (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `PBM_TIRION_PROVIDER_KEY`, and `SONAR_TOKEN` when SonarQube is on; names only), the target clone and its origin (the configured GitHub repository, no credentials in the url), the settings file, and the Tirion command. With SonarQube off, rule P5 reads "not checked: SonarQube is disabled in the config" in the proof, the PR body and the report, never "pass"; it does not block the proof, and only P5 may be `notChecked`.
 
 `tirionArgs(...)` builds the argv and `tirionEnv(...)` the environment; both are pure and exported. When hosts are given, `--allow-network=<hosts>` goes in after `--prompt-permission-mode` (3.11). Omega allows one live supervisor per `supervisorId` in a process, so the adapter has `dispose()`; a restarted process builds a new one with the same id and calls `sweepStaleSessions()`.
 
