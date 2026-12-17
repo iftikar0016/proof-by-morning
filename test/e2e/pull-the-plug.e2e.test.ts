@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
@@ -67,6 +67,19 @@ async function kill9(run: Launched): Promise<void> {
 
 function call(world: PbmWorld, index: number): Promise<FakeCall> {
   return waitFor(() => world.calls()[index], WAIT_MS, `fake-tirion call ${String(index + 1)}`);
+}
+
+/** The guards around the running Tirion calls, from their pidfiles. A guard outlives its call by a moment: it ends the group first. */
+function guardPids(world: PbmWorld): number[] {
+  const nights = join(world.stateDir, "nights");
+  return readdirSync(nights).flatMap((night) => {
+    const folder = join(nights, night, "guards");
+    return existsSync(folder)
+      ? readdirSync(folder)
+          .filter((name) => name.endsWith(".json"))
+          .map((name) => (JSON.parse(readFileSync(join(folder, name), "utf8")) as { pid: number }).pid)
+      : [];
+  });
 }
 
 function sizeOf(file: string): number {
@@ -231,8 +244,12 @@ describe("pull the plug", () => {
     expect(world.events()).toHaveLength(eventsBefore);
     expect(lockPid(world)).toBe(first.pid);
     expect(isAlive(first.pid)).toBe(true);
+    const guards = guardPids(world);
+    expect(guards).toHaveLength(1);
     await kill9(first);
-    expect(await waitDead(fixer.pid, DEAD_MS)).toBe(true);
+    for (const pid of [fixer.pid, ...guards]) {
+      expect(await waitDead(pid, DEAD_MS)).toBe(true);
+    }
   }, NIGHT_TIMEOUT_MS);
 
   it.each(["SIGINT", "SIGTERM"] as const)("%s during fix: exit 130, night.interrupted, lock released, no Tirion left, and a restart finishes the night", async (name) => {
