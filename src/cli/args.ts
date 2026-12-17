@@ -6,11 +6,11 @@ export class UsageError extends Error {
   }
 }
 
-export const USAGE = "usage: pbm run [--config <path>] [--fake] [--new] [--allow-local-tests]  |  pbm status [--config <path>]  |  pbm triage [--config <path>]  |  pbm setup [--config <path>] [--force]  |  pbm city [--config <path>] [--night <id>] [--port 4321] [--replay <speed>]";
+export const USAGE = "usage: pbm run [--config <path>] [--fake] [--new] [--allow-local-tests]  |  pbm status [--config <path>] [--watch]  |  pbm triage [--config <path>]  |  pbm setup [--config <path>] [--force]  |  pbm city [--config <path>] [--night <id>] [--port 4321] [--replay <speed>]";
 
 export type Command =
   | { readonly name: "run"; readonly config: string; readonly fake: boolean; readonly newNight: boolean; readonly allowLocalTests: boolean }
-  | { readonly name: "status"; readonly config: string }
+  | { readonly name: "status"; readonly config: string; readonly watch?: true }
   | { readonly name: "triage"; readonly config: string }
   | { readonly name: "setup"; readonly config: string; readonly force: boolean }
   | { readonly name: "city"; readonly config: string; readonly night?: string; readonly port: number; readonly replay?: number };
@@ -51,6 +51,7 @@ export function parseArgs(argv: readonly string[]): Command {
   let newNight = false;
   let allowLocalTests = false;
   let force = false;
+  let watch = false;
   let night: string | undefined;
   let port = DEFAULT_CITY_PORT;
   let replay: number | undefined;
@@ -73,6 +74,8 @@ export function parseArgs(argv: readonly string[]): Command {
       newNight = true;
     } else if (arg === "--allow-local-tests" && name === "run") {
       allowLocalTests = true;
+    } else if (arg === "--watch" && name === "status") {
+      watch = true;
     } else if (arg === "--force" && name === "setup") {
       force = true;
     } else if ((arg === "--night" || arg.startsWith("--night=")) && name === "city") {
@@ -103,5 +106,8 @@ export function parseArgs(argv: readonly string[]): Command {
   if (name === "city") {
     return { name, config, port, ...(night === undefined ? {} : { night }), ...(replay === undefined ? {} : { replay }) };
   }
-  return name === "setup" ? { name, config, force } : { name, config };
+  if (name === "setup") {
+    return { name, config, force };
+  }
+  return name === "status" && watch ? { name, config, watch: true } : { name, config };
 }

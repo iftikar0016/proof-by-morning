@@ -15,6 +15,6 @@ for (const name of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-const code = await main(process.argv.slice(2), process.env, stdIo, { signal: controller.signal });
+const code = await main(process.argv.slice(2), process.env, stdIo, { signal: controller.signal, tty: process.stdout.isTTY === true });
 // Omega and the supervisor can leave timers behind; everything that matters is on disk by now.
 process.exit(code);

@@ -31,6 +31,14 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["status", "--new"])).toThrow(UsageError);
   });
 
+  it("reads --watch for status only", () => {
+    expect(parseArgs(["status", "--watch"])).toEqual({ name: "status", config: DEFAULT_CONFIG, watch: true });
+    expect(parseArgs(["status", "--config=p.json", "--watch"])).toEqual({ name: "status", config: "p.json", watch: true });
+    for (const name of ["run", "triage", "setup", "city"]) {
+      expect(() => parseArgs([name, "--watch"]), name).toThrow(UsageError);
+    }
+  });
+
   it("reads city with its options", () => {
     expect(parseArgs(["city"])).toEqual({ name: "city", config: DEFAULT_CONFIG, port: 4321 });
     expect(parseArgs(["city", "--night", "2026-01-02-2", "--port=0", "--replay", "10", "--config=p.json"])).toEqual({ name: "city", config: "p.json", night: "2026-01-02-2", port: 0, replay: 10 });

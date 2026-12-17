@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createPbmWorld } from "../helpers/pbm-world.js";
@@ -49,7 +49,7 @@ function newWorld(options: Parameters<typeof createPbmWorld>[1] = {}): PbmWorld 
 
 function startScript(world: PbmWorld, extraArgs: readonly string[] = []): Script {
   const proc = spawn(NIGHT_SH, ["--config", world.configPath, "--fake", ...extraArgs], {
-    cwd: world.root,
+    cwd: dirname(world.root), // not the config's folder: its relative paths are the config's, not the caller's
     env: world.envFor({ PBM_NIGHT_RETRY_SECONDS: "1" }),
     stdio: ["ignore", "pipe", "pipe"],
   });

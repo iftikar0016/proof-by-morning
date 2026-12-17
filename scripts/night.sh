@@ -14,7 +14,7 @@
 # name is known. Ctrl+C or SIGTERM ends pbm cleanly (the night can be resumed later), and nothing is started again.
 # On macOS the machine is kept awake with `caffeinate -i` while this script runs.
 #
-# PBM_NIGHT_RETRY_SECONDS changes the 60 s wait (for tests). Run it from the folder that holds the config's relative paths.
+# PBM_NIGHT_RETRY_SECONDS changes the 60 s wait (for tests).
 
 set -u
 
@@ -88,7 +88,7 @@ if [ "$LOCAL" -eq 1 ]; then
   set -- "$@" --allow-local-tests
 fi
 
-# The folders the config names (the same defaults as the schema), relative to the current folder like pbm's own.
+# The folders the config names (the same defaults as the schema); a relative one is relative to the config's folder, as in pbm.
 PATHS=$(node -e '
 const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 const p = c.paths ?? {};
@@ -99,6 +99,15 @@ console.log((p.state ?? ".pbm") + "\n" + (p.runs ?? "runs"));
 }
 STATE=$(printf '%s\n' "$PATHS" | sed -n 1p)
 RUNS=$(printf '%s\n' "$PATHS" | sed -n 2p)
+CONFIGDIR=$(cd "$(dirname "$CONFIG")" && pwd)
+case $STATE in
+  /*) ;;
+  *) STATE="$CONFIGDIR/$STATE" ;;
+esac
+case $RUNS in
+  /*) ;;
+  *) RUNS="$CONFIGDIR/$RUNS" ;;
+esac
 
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/pbm-night.XXXXXX") || exit 1
 OUT="$TMPD/out"

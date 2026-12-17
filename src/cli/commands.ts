@@ -15,6 +15,7 @@ import { runSetup, TIRION_PROVIDER_KEY_VARIABLE } from "../night/tirion-settings
 import { rankCandidates } from "../roles/triage.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { LedgerStore } from "../state/ledger.js";
+import { lastLines, screenLines, WATCH_INTERVAL_MS, WATCH_LOG_LINES } from "./watch.js";
 import { startCityServer } from "../city/server.js";
 import { parseArgs } from "./args.js";
 import type { Command } from "./args.js";
@@ -82,6 +83,10 @@ export interface MainOptions {
   readonly sources?: Sources;
   /** For tests only: stand-ins for the services of a real run. */
   readonly real?: Omit<RealOptions, "allowLocalTests">;
+  /** Whether `io.out` is a terminal: `pbm status --watch` redraws one screen only then, else it prints once. */
+  readonly tty?: boolean;
+  /** For tests only: the time between two screens of `pbm status --watch` (default 10 s). */
+  readonly watchIntervalMs?: number;
 }
 
 /**
@@ -96,6 +101,9 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const configPath = resolve(command.config);
     const loaded = loadConfig(configPath);
     if (command.name === "status") {
+      if (command.watch === true) {
+        return await watchStatus(loaded.config, io, redact, options);
+      }
       return await status(loaded.config.paths.state, loaded.config, io, redact);
     }
     if (command.name === "city") {
@@ -213,6 +221,59 @@ async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text
   });
   out("The Triage agent may still reorder this list; nothing was written.");
   return 0;
+}
+
+const CLEAR_SCREEN = "\u001b[H\u001b[2J";
+
+async function currentLedger(stateDir: string): Promise<Awaited<ReturnType<LedgerStore["load"]>>> {
+  const pointer = join(stateDir, "current-night");
+  const current = existsSync(pointer) ? readFileSync(pointer, "utf8").trim() : "";
+  return current === "" ? undefined : await new LedgerStore(stateDir).load(current);
+}
+
+function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal?.aborted === true) {
+      resolve();
+      return;
+    }
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
+/**
+ * `pbm status --watch`: one screen of the night, drawn again every 10 s until the night is over or the signal aborts (Ctrl+C, exit 0).
+ * Without a terminal (`options.tty` not true) it prints the screen once.
+ */
+async function watchStatus(config: PbmConfig, io: Io, redact: (text: string) => string, options: MainOptions): Promise<number> {
+  const tty = options.tty === true;
+  const interval = options.watchIntervalMs ?? WATCH_INTERVAL_MS;
+  const aborted = (): boolean => options.signal?.aborted === true;
+  for (;;) {
+    const ledger = await currentLedger(config.paths.state);
+    const lines =
+      ledger === undefined
+        ? [`no night has been started in ${config.paths.state}`]
+        : screenLines(ledger, config, Date.now(), lastLines(join(config.paths.runs, ledger.nightId, "run.log"), WATCH_LOG_LINES));
+    lines.forEach((line, index) => {
+      const indent = line.length - line.trimStart().length;
+      io.out(`${tty && index === 0 ? CLEAR_SCREEN : ""}${" ".repeat(indent)}${safeLine(redact, line)}`);
+    });
+    const over = ledger !== undefined && (ledger.phase === "done" || ledger.stop !== undefined);
+    if (!tty || over || aborted()) {
+      return 0;
+    }
+    await sleepUnlessAborted(interval, options.signal);
+    if (aborted()) {
+      return 0;
+    }
+  }
 }
 
 async function status(stateDir: string, config: Parameters<typeof summaryLines>[1], io: Io, redact: (text: string) => string): Promise<number> {
