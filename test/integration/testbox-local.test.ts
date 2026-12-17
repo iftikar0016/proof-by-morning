@@ -406,11 +406,12 @@ describe("LocalTestBox against a report and an exit code that disagree, or a mis
       await expect(make(notExecutable).run(folders.work, { timeoutMs: 5000 })).rejects.toBeInstanceOf(TestBoxError);
     });
 
-    it("a program that cannot start (a script without a shebang line that exec refuses)", async () => {
+    it("a program that cannot start (a script whose interpreter does not exist)", async () => {
       const folders = boxFolders(tempDir());
       writeProject(folders.work, {});
       const bad = join(folders.work, "bad");
-      writeFileSync(bad, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0]));
+      // Not a file of junk bytes: Linux hands one of those to /bin/sh, which starts and fails, so it is no start error there.
+      writeFileSync(bad, "#!/pbm/no/such/interpreter\n");
       chmodSync(bad, 0o755);
       const box = new LocalTestBox({ command: [bad], reportDir: folders.reports, scratchDir: folders.scratch });
       await expect(box.run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/could not be started/);
