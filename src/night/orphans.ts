@@ -4,6 +4,8 @@ import { execFile } from "node:child_process";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { compareCodeUnits } from "../util/compare.js";
+import { resolveSystemExecutable } from "../util/executables.js";
 
 /** What `bin/pbm-guard.mjs` writes to its pidfile. */
 export interface GuardRecord {
@@ -84,7 +86,7 @@ function groupAlive(pgid: number): boolean {
 export async function killOrphans(guardsDir: string, options: OrphanOptions): Promise<KilledGuard[]> {
   let names: string[];
   try {
-    names = readdirSync(guardsDir).sort();
+    names = readdirSync(guardsDir).sort(compareCodeUnits);
   } catch {
     return [];
   }
@@ -132,9 +134,15 @@ export async function killOrphans(guardsDir: string, options: OrphanOptions): Pr
 
 function ps(field: string, pid: number): Promise<string | undefined> {
   return new Promise((resolve) => {
-    execFile("ps", ["-o", `${field}=`, "-p", String(pid)], { env: { ...process.env, LC_ALL: "C" } }, (error, stdout) => {
-      resolve(error === null && stdout.trim() !== "" ? stdout.trim() : undefined);
-    });
+    try {
+      // An absolute path from the system folders, and an environment of its own: the parent's may hold secrets.
+      execFile(resolveSystemExecutable("ps"), ["-o", `${field}=`, "-p", String(pid)], { env: { LC_ALL: "C" } }, (error, stdout) => {
+        resolve(error === null && stdout.trim() !== "" ? stdout.trim() : undefined);
+      });
+    } catch {
+      // ps is missing or cannot be started: nothing is confirmed, so nothing is ever signalled.
+      resolve(undefined);
+    }
   });
 }
 
@@ -175,6 +183,8 @@ export async function isPbmGuard(pid: number, record: GuardRecord, now: () => nu
   return now() - elapsed * 1000 <= Date.parse(record.startedAt) + START_TOLERANCE_MS;
 }
 
+const REAL_GUARD_CHECK: OrphanOptions = { isGuard: (pid, record) => isPbmGuard(pid, record) };
+
 export interface Sweeper {
   sweepStaleSessions(reason?: string): Promise<readonly unknown[]>;
 }
@@ -183,7 +193,7 @@ export interface Sweeper {
 export async function recoverOrphans(
   guardsDir: string,
   supervisor: Sweeper,
-  options: OrphanOptions = { isGuard: (pid, record) => isPbmGuard(pid, record) },
+  options: OrphanOptions = REAL_GUARD_CHECK,
 ): Promise<{ readonly killed: KilledGuard[]; readonly swept: number }> {
   const killed = await killOrphans(guardsDir, options);
   const swept = await supervisor.sweepStaleSessions("orchestrator restarted");

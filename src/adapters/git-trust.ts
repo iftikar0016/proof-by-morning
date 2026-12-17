@@ -80,9 +80,18 @@ export function firstDisallowedConfigKey(entries: readonly ConfigEntry[]): strin
 // Characters that git's HFS+ protection ignores inside names.
 const IGNORABLE = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/g;
 
+/** Drops trailing spaces and dots in one pass; a regex like `/[ .]+$/` backtracks badly on long runs of them. */
+function trimTrailingSpacesAndDots(text: string): string {
+  let end = text.length;
+  while (end > 0 && (text[end - 1] === " " || text[end - 1] === ".")) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 /** True for `.git` and the spellings a case-insensitive or HFS/NTFS file system treats as `.git`. */
 export function isGitLikeName(name: string): boolean {
-  const plain = name.replace(IGNORABLE, "").replace(/[ .]+$/, "").toLowerCase();
+  const plain = trimTrailingSpacesAndDots(name.replace(IGNORABLE, "")).toLowerCase();
   return plain === ".git" || plain === "git~1";
 }
 

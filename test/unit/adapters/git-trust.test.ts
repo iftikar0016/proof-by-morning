@@ -133,6 +133,14 @@ describe("isGitLikeName", () => {
   it.each([".gitignore", ".gitattributes", ".github", "git", "x.git", ".git2", "gitx", ".gi t", "", "..", "a.git"])("does not treat %j as a git entry", (name) => {
     expect(isGitLikeName(name)).toBe(false);
   });
+
+  it("answers in linear time for a very long run of spaces and dots inside a name", () => {
+    const hostile = `.${" .".repeat(200_000)}x`;
+    const started = performance.now();
+    expect(isGitLikeName(hostile)).toBe(false);
+    expect(isGitLikeName(`.git${" .".repeat(200_000)}`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 describe("findUntrustedEntry", () => {

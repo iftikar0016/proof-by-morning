@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { GitPort, PatchRef } from "../ports/git.js";
 import { atomicWriteFile } from "../state/atomic.js";
 import { compareCodeUnits } from "../util/compare.js";
+import { checkExecutableOverride, resolveSystemExecutable, SYSTEM_PATH } from "../util/executables.js";
 import {
   assertAbsolutePath,
   assertBranchName,
@@ -51,6 +51,11 @@ export interface GitCliOptions {
   readonly worktreeRoot: string;
   /** Name of the remote for `pushBranch` and `remoteBranchSha`. Default `origin`. */
   readonly remote?: string;
+  /**
+   * Absolute path of the `git` program. Default: the first `git` in the system folders
+   * (`/usr/bin`, `/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, ...), never one found through PATH.
+   */
+  readonly gitPath?: string;
 }
 
 /** A git command that exited non-zero or could not start. */
@@ -68,6 +73,13 @@ export class GitError extends Error {
   }
 }
 
+/** What every git call needs besides its arguments. */
+interface GitContext {
+  readonly git: string;
+  /** A private folder for git's temporary files; undefined only before the clone has been checked. */
+  readonly tmp?: string;
+}
+
 interface RunOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly input?: string;
@@ -78,8 +90,11 @@ interface RunResult {
   readonly stdout: Buffer;
 }
 
-/** The environment git sees: nothing inherited except PATH and TMPDIR, no user or system config, no prompts. */
-function gitEnv(cwd: string, extra: Readonly<Record<string, string>>): Record<string, string> {
+/**
+ * The environment git sees: nothing inherited, a PATH of system folders only, a private TMPDIR, no user
+ * or system config, no prompts.
+ */
+function gitEnv(context: GitContext, cwd: string, extra: Readonly<Record<string, string>>): Record<string, string> {
   let ceiling: string;
   try {
     // Git must not climb out of `cwd`'s parent looking for a repository: a folder that is not a
@@ -89,8 +104,8 @@ function gitEnv(cwd: string, extra: Readonly<Record<string, string>>): Record<st
     ceiling = dirname(cwd);
   }
   return {
-    PATH: process.env.PATH ?? "/usr/bin:/bin",
-    ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+    PATH: SYSTEM_PATH,
+    ...(context.tmp === undefined ? {} : { TMPDIR: context.tmp }),
     // A home that does not exist: git finds no ~/.config/git/{attributes,ignore} to read, and the
     // shared temp folder (where a worktree's Tirion may write) is not anyone's home.
     HOME: NO_HOME,
@@ -105,13 +120,13 @@ function gitEnv(cwd: string, extra: Readonly<Record<string, string>>): Record<st
   };
 }
 
-function run(cwd: string, args: readonly string[], options: RunOptions = {}): Promise<RunResult> {
+function run(context: GitContext, cwd: string, args: readonly string[], options: RunOptions = {}): Promise<RunResult> {
   const fullArgs = [...FIXED_CONFIG.flatMap((setting) => ["-c", setting]), ...args];
   return new Promise<RunResult>((resolvePromise, reject) => {
     // execFile semantics: an argument array and no shell.
-    const child = spawn("git", fullArgs, {
+    const child = spawn(context.git, fullArgs, {
       cwd,
-      env: gitEnv(cwd, options.env ?? {}),
+      env: gitEnv(context, cwd, options.env ?? {}),
       shell: false,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -182,6 +197,9 @@ export class GitCli implements GitPort {
   readonly #repoPath: string;
   readonly #worktreeRoot: string;
   readonly #remote: string;
+  readonly #git: string;
+  /** `<clone>/.git/pbm-tmp`, set by the first `#guardClone`. */
+  #tmp: string | undefined;
 
   constructor(options: GitCliOptions) {
     const repoPath = assertAbsolutePath("repo path", options.repoPath);
@@ -197,6 +215,34 @@ export class GitCli implements GitPort {
     this.#repoPath = repoPath;
     this.#worktreeRoot = root;
     this.#remote = remote;
+    this.#git = options.gitPath === undefined ? resolveSystemExecutable("git") : checkExecutableOverride("gitPath", options.gitPath);
+  }
+
+  #run(cwd: string, args: readonly string[], options?: RunOptions): Promise<RunResult> {
+    return run({ git: this.#git, ...(this.#tmp === undefined ? {} : { tmp: this.#tmp }) }, cwd, args, options);
+  }
+
+  #privateTmpDir(): string {
+    if (this.#tmp === undefined) {
+      throw new UntrustedWorktreeError(this.#repoPath, "the clone has not been checked yet");
+    }
+    return this.#tmp;
+  }
+
+  /**
+   * A folder for git's temporary files that only this user can use: `pbm-tmp` inside the clone's git
+   * folder, made with mode 0700. If it is already there it must be a real folder (not a link) owned by
+   * this user and closed to everyone else, or the clone is refused.
+   */
+  #privateTmp(realGitDir: string): string {
+    const path = join(realGitDir, "pbm-tmp");
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(path);
+    const uid = process.getuid?.();
+    if (!stat.isDirectory() || (uid !== undefined && stat.uid !== uid) || (stat.mode & 0o077) !== 0) {
+      throw new UntrustedWorktreeError(this.#repoPath, "pbm-tmp in the clone's git folder is not a private folder of this user");
+    }
+    return path;
   }
 
   #worktree(path: string): string {
@@ -204,7 +250,7 @@ export class GitCli implements GitPort {
   }
 
   async #text(cwd: string, args: readonly string[], options?: RunOptions): Promise<string> {
-    return (await run(cwd, args, options)).stdout.toString("utf8").trim();
+    return (await this.#run(cwd, args, options)).stdout.toString("utf8").trim();
   }
 
   /**
@@ -223,8 +269,9 @@ export class GitCli implements GitPort {
     if (!stat.isDirectory()) {
       throw new UntrustedWorktreeError(this.#repoPath, "the clone's .git is not a plain folder");
     }
-    // Run from a neutral folder with an explicit file: no repository is discovered or read for this.
-    const listing = await run(tmpdir(), ["config", "--file", join(gitDir, "config"), "--list", "-z"]);
+    this.#tmp = this.#privateTmp(realpathSync(gitDir));
+    // Run from our own worktree root with an explicit file: no repository is discovered or read for this.
+    const listing = await this.#run(this.#worktreeRoot, ["config", "--file", join(gitDir, "config"), "--list", "-z"]);
     const bad = firstDisallowedConfigKey(parseConfigList(listing.stdout.toString("utf8")));
     if (bad !== undefined) {
       throw new UntrustedCloneConfigError(bad);
@@ -334,9 +381,9 @@ export class GitCli implements GitPort {
     // Git is never run inside the old folder: it may be tampered with. Delete it, then let git forget
     // the registration of a worktree whose folder is gone.
     removeTree(dir);
-    await run(this.#repoPath, ["worktree", "prune"]);
+    await this.#run(this.#repoPath, ["worktree", "prune"]);
     mkdirSync(dirname(dir), { recursive: true });
-    await run(this.#repoPath, ["worktree", "add", "--detach", "--", dir, baseSha]);
+    await this.#run(this.#repoPath, ["worktree", "add", "--detach", "--", dir, baseSha]);
   }
 
   async applyPatch(worktree: string, patchFile: string): Promise<void> {
@@ -346,7 +393,7 @@ export class GitCli implements GitPort {
     if (statSync(patch).size === 0) {
       return;
     }
-    await run(dir, ["apply", "--whitespace=nowarn", "--", patch], { env });
+    await this.#run(dir, ["apply", "--whitespace=nowarn", "--", patch], { env });
   }
 
   async diffToPatch(worktree: string, patchFile: string): Promise<PatchRef> {
@@ -355,14 +402,14 @@ export class GitCli implements GitPort {
     const trusted = await this.#trusted(worktree);
     const dir = trusted.dir;
     // A throw-away index: the worktree's own index is not touched, and untracked files show up.
-    const scratch = mkdtempSync(join(tmpdir(), "pbm-index-"));
+    const scratch = mkdtempSync(join(this.#privateTmpDir(), "index-"));
     try {
       const env = { ...trusted.env, GIT_INDEX_FILE: join(scratch, "index") };
-      await run(dir, ["read-tree", "HEAD"], { env });
-      await run(dir, ["add", "-A"], { env });
+      await this.#run(dir, ["read-tree", "HEAD"], { env });
+      await this.#run(dir, ["add", "-A"], { env });
       const common = ["--cached", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
-      const diff = (await run(dir, ["diff", ...common, "--binary", "--full-index", "HEAD"], { env })).stdout;
-      const names = (await run(dir, ["diff", ...common, "--name-only", "-z", "HEAD"], { env })).stdout.toString("utf8");
+      const diff = (await this.#run(dir, ["diff", ...common, "--binary", "--full-index", "HEAD"], { env })).stdout;
+      const names = (await this.#run(dir, ["diff", ...common, "--name-only", "-z", "HEAD"], { env })).stdout.toString("utf8");
       await atomicWriteFile(patch, diff);
       return {
         path: patch,
@@ -391,9 +438,9 @@ export class GitCli implements GitPort {
       GIT_COMMITTER_EMAIL: PBM_AUTHOR_EMAIL,
       GIT_COMMITTER_DATE: date,
     };
-    await run(dir, ["add", "-A"], { env: trusted.env });
+    await this.#run(dir, ["add", "-A"], { env: trusted.env });
     // The message goes in on stdin, never in argv.
-    await run(dir, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=verbatim", "-F", "-"], {
+    await this.#run(dir, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=verbatim", "-F", "-"], {
       env,
       input: msg.endsWith("\n") ? msg : `${msg}\n`,
     });
@@ -411,7 +458,7 @@ export class GitCli implements GitPort {
       return "already";
     }
     // A plain push: a branch that moved on the remote is refused, never overwritten here.
-    await run(dir, ["push", "--no-verify", "--", this.#remote, `${sha}:refs/heads/${branch}`], { env });
+    await this.#run(dir, ["push", "--no-verify", "--", this.#remote, `${sha}:refs/heads/${branch}`], { env });
     return "pushed";
   }
 

@@ -8,12 +8,14 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitCli } from "../../src/adapters/git-cli.js";
+import { resolveSystemExecutable, SYSTEM_PATH } from "../../src/util/executables.js";
 import { UntrustedCloneConfigError, UntrustedWorktreeError } from "../../src/adapters/git-trust.js";
 import { setupGit, worktreeAt } from "../helpers/git-setup.js";
 import type { Setup } from "../helpers/git-setup.js";
@@ -470,21 +472,17 @@ describe("what git is given", () => {
     writeFileSync(join(dir, "new.txt"), "x\n");
     writeFileSync(join(s.parent, "in.patch"), "");
 
-    // A `git` in front of the real one on PATH that records what it was given, then runs the real one.
+    // A `git` that records what it was given, then runs the real one.
     const log = join(s.parent, "git-calls.log");
     const shim = join(s.parent, "shim");
     mkdirSync(shim);
-    const realPath = process.env.PATH ?? "";
-    writeFileSync(join(shim, "git"), `#!/bin/sh\nprintf '%s|%s|%s\\n' "$GIT_DIR" "$GIT_WORK_TREE" "$PWD" >> '${log}'\nPATH='${realPath}' exec git "$@"\n`);
+    const realGit = resolveSystemExecutable("git");
+    writeFileSync(join(shim, "git"), `#!/bin/sh\nprintf '%s|%s|%s\\n' "$GIT_DIR" "$GIT_WORK_TREE" "$PWD" >> '${log}'\nexec '${realGit}' "$@"\n`);
     chmodSync(join(shim, "git"), 0o755);
-    vi.stubEnv("PATH", `${shim}:${realPath}`);
-    try {
-      await s.cli.diffToPatch(dir, join(s.parent, "p.patch"));
-      await s.cli.applyPatch(dir, join(s.parent, "in.patch"));
-      await s.cli.commit(dir, "msg", AT);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const recording = new GitCli({ repoPath: s.repo, worktreeRoot: s.root, gitPath: join(shim, "git") });
+    await recording.diffToPatch(dir, join(s.parent, "p.patch"));
+    await recording.applyPatch(dir, join(s.parent, "in.patch"));
+    await recording.commit(dir, "msg", AT);
 
     const calls = readFileSync(log, "utf8").split("\n").filter((line) => line !== "").map((line) => line.split("|"));
     const inWorktree = calls.filter(([, , cwd]) => cwd === realpathSync(dir));
@@ -493,5 +491,82 @@ describe("what git is given", () => {
       expect(gitDir).toBe(realpathSync(adminFolder(s)));
       expect(workTree).toBe(realpathSync(dir));
     }
+  });
+});
+
+describe("which git runs, and with what environment", () => {
+  /** A `git` that records its environment, then runs the real one. */
+  function envShim(s: Setup): { readonly path: string; readonly log: string } {
+    const shim = join(s.parent, "envshim");
+    mkdirSync(shim, { recursive: true });
+    const log = join(s.parent, "env.log");
+    writeFileSync(join(shim, "git"), `#!/bin/sh\nenv >> '${log}'\nprintf -- '--\\n' >> '${log}'\nexec '${resolveSystemExecutable("git")}' "$@"\n`);
+    chmodSync(join(shim, "git"), 0o755);
+    return { path: join(shim, "git"), log };
+  }
+
+  it("never runs a git found through the user's PATH", async () => {
+    const s = setup();
+    const { log } = envShim(s);
+    vi.stubEnv("PATH", `${join(s.parent, "envshim")}:${process.env.PATH ?? ""}`);
+    try {
+      expect(await s.cli.resolve("main")).toBe(s.base);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it("gives git a PATH of system folders only, a TMPDIR inside the clone's git folder, and none of the parent's variables", async () => {
+    const s = setup();
+    const { path, log } = envShim(s);
+    const cli = new GitCli({ repoPath: s.repo, worktreeRoot: s.root, gitPath: path });
+    vi.stubEnv("PBM_TEST_SECRET", "secret-for-test");
+    vi.stubEnv("PATH", `/some/user/bin:${process.env.PATH ?? ""}`);
+    vi.stubEnv("TMPDIR", "/shared/tmp/for-test");
+    try {
+      await cli.resolve("main");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const first = readFileSync(log, "utf8").split("--\n").filter((block) => block !== "");
+    expect(first.length).toBeGreaterThan(0);
+    for (const block of first) {
+      expect(block).not.toContain("secret-for-test");
+      expect(block).not.toContain("/some/user/bin");
+      expect(block).not.toContain("/shared/tmp/for-test");
+      expect(block).toContain(`PATH=${SYSTEM_PATH}\n`);
+    }
+    const last = first.at(-1) ?? "";
+    expect(last).toContain(`TMPDIR=${realpathSync(join(s.repo, ".git", "pbm-tmp"))}\n`);
+  });
+
+  it("refuses a gitPath that is relative, missing or not executable", () => {
+    const s = setup();
+    for (const gitPath of ["git", join(s.parent, "missing"), s.parent]) {
+      expect(() => new GitCli({ repoPath: s.repo, worktreeRoot: s.root, gitPath })).toThrow(RangeError);
+    }
+  });
+
+  it("keeps its temporary files in a private folder of the clone's git folder and leaves none behind", async () => {
+    const s = setup();
+    const dir = await worktreeAt(s, "a");
+    writeFileSync(join(dir, "x.txt"), "x\n");
+    await s.cli.diffToPatch(dir, join(s.parent, "p.patch"));
+    const tmp = join(s.repo, ".git", "pbm-tmp");
+    expect(statSync(tmp).mode & 0o777).toBe(0o700);
+    expect(readdirSync(tmp)).toEqual([]);
+  });
+
+  it("refuses a pbm-tmp that other users can write to, and one that is a link", async () => {
+    const s = setup();
+    const tmp = join(s.repo, ".git", "pbm-tmp");
+    mkdirSync(tmp, { mode: 0o755 });
+    chmodSync(tmp, 0o777);
+    await expect(s.cli.resolve("main")).rejects.toBeInstanceOf(UntrustedWorktreeError);
+    rmSync(tmp, { recursive: true });
+    mkdirSync(join(s.parent, "elsewhere"));
+    symlinkSync(join(s.parent, "elsewhere"), tmp);
+    await expect(s.cli.resolve("main")).rejects.toBeInstanceOf(UntrustedWorktreeError);
   });
 });
