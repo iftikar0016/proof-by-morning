@@ -102,7 +102,8 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const loaded = loadConfig(configPath);
     if (command.name === "status") {
       if (command.watch === true) {
-        return await watchStatus(loaded.config, io, redact, options);
+        await watchStatus(loaded.config, io, redact, options);
+        return 0;
       }
       return await status(loaded.config.paths.state, loaded.config, io, redact);
     }
@@ -248,10 +249,10 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promis
 }
 
 /**
- * `pbm status --watch`: one screen of the night, drawn again every 10 s until the night is over or the signal aborts (Ctrl+C, exit 0).
+ * `pbm status --watch`: one screen of the night, drawn again every 10 s until the night is over or the signal aborts (Ctrl+C; the caller exits with 0).
  * Without a terminal (`options.tty` not true) it prints the screen once.
  */
-async function watchStatus(config: PbmConfig, io: Io, redact: (text: string) => string, options: MainOptions): Promise<number> {
+async function watchStatus(config: PbmConfig, io: Io, redact: (text: string) => string, options: MainOptions): Promise<void> {
   const tty = options.tty === true;
   const interval = options.watchIntervalMs ?? WATCH_INTERVAL_MS;
   const aborted = (): boolean => options.signal?.aborted === true;
@@ -267,11 +268,11 @@ async function watchStatus(config: PbmConfig, io: Io, redact: (text: string) => 
     });
     const over = ledger !== undefined && (ledger.phase === "done" || ledger.stop !== undefined);
     if (!tty || over || aborted()) {
-      return 0;
+      return;
     }
     await sleepUnlessAborted(interval, options.signal);
     if (aborted()) {
-      return 0;
+      return;
     }
   }
 }

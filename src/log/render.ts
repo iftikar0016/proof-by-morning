@@ -294,7 +294,7 @@ function putLastText(value: unknown): string {
   }
   const kinds = dataOf(data.kinds);
   const parts = Object.keys(kinds)
-    .sort()
+    .sort((a, b) => a.localeCompare(b, "en"))
     .map((kind) => `${num(kinds[kind]) ?? 0} ${kind}`);
   return `, ${plural(reports, "report", "reports")} put last${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
 }

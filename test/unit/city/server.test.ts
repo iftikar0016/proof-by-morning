@@ -284,6 +284,8 @@ describe("city server: events", () => {
     const without = await start(w, { night: "kept-1" });
     const second = listen(without.port);
     await second.waitFor((m) => types(m, "event").length === 2);
+    expect(types(live.messages, "event")).toHaveLength(2);
+    expect(types(second.messages, "event")).toHaveLength(2);
   });
 
   it("refuses a night name that is no name", async () => {
@@ -335,6 +337,7 @@ describe("city server: replay", () => {
     await server.close();
     release();
     await new Promise((resolve) => setTimeout(resolve, 10));
+    await expect(fetch(`http://127.0.0.1:${String(server.port)}/`)).rejects.toThrow();
   });
 
   it("says so when there is nothing to replay", async () => {
