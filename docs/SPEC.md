@@ -1155,6 +1155,19 @@ docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m \
 - Tirion itself runs on the host with network access (it needs the model provider and SonarQube). An injected Tirion could still read absolute paths the user can read, or call out to the network. Mitigations in v1: the separate `HOME`, Tirion's `fail-on-ask` permission mode, Tirion's own access level set to the workspace, and choosing target repos whose issues come from people you trust for the demo. Later (15.3): run Tirion in a container with an egress allowlist.
 - A fix can be malicious and still pass the proof. The PR is a draft for human review; the report says so.
 
+### 12.6 The git adapter treats the worktree as untrusted
+
+Tirion writes the worktree and reads text from strangers, and `GitCli` then runs git on the host. Git runs commands named in repository config (clean and smudge filters, `core.fsmonitor`, `core.sshCommand`, credential helpers, `diff.*.textconv`) and takes that config from whatever `.git` it finds. So the adapter never lets the worktree choose what git reads (`src/adapters/git-cli.ts`, `git-trust.ts`):
+
+- **Git directory from the clone's side.** Every git call on a worktree sets `GIT_DIR` to the admin folder the clone keeps for it and `GIT_WORK_TREE` to the worktree, so git never reads `.git` inside the worktree. The admin folder is found by reading the clone's `.git/worktrees/*/gitdir` (exactly one must name this worktree), never from memory, so it works in a new process after a restart. Its `commondir` must point back at the clone.
+- **The `.git` file must be the one git wrote:** a small regular file holding exactly `gitdir: <that admin folder>`. A folder, a symlink, a missing file or changed content is refused with `UntrustedWorktreeError`. The worktree folder itself must not be a symlink.
+- **Nothing else that looks like git.** A worktree with any other `.git` entry below its root (a nested repository, at any depth, including spellings a case-insensitive or HFS file system treats as `.git`; `node_modules` is skipped), or a symlink named `.gitattributes`, `.gitignore` or `.gitmodules`, is refused.
+- **The clone's own config is allow-listed.** Before every call (git also reads it for `worktree add`, `push` and `ls-remote`), `git config --file .git/config --list` must show only: `core.repositoryformatversion`, `filemode`, `bare`, `logallrefupdates`, `ignorecase`, `precomposeunicode`, `symlinks`; `remote.<name>.url` (no `::` helper, not option-like) and `.fetch`; `branch.<name>.remote` and `.merge`. Any other key (`filter.*`, `include.*`, `core.sshCommand`, `core.fsmonitor`, `diff.*.textconv`, `credential.*`, `extensions.*`, `url.*`, anything new) gives `UntrustedCloneConfigError`, which names the key and never the value. A clone that needs Git LFS therefore cannot be used.
+- **`freshWorktree` still recovers** a tampered worktree: git is never run inside the old folder. The folder is deleted (read-only folders are opened up first; links are removed, never followed) and `git worktree prune` forgets its registration.
+- **Nothing from the machine.** Git gets an allow-listed environment, no user or system config, `HOME` and `XDG_CONFIG_HOME` set to a path that does not exist (a `~/.config/git/ignore` in the shared temp folder could otherwise hide files from a patch), `core.hooksPath`, `core.attributesFile` and `core.excludesFile` forced off, `--no-textconv --no-ext-diff` on diffs, and `protocol.ext.allow=never`.
+
+Limits: the checks run before each call, not during it, so Tirion must not be running while the adapter is (the driver calls it only between Tirion runs, and the guard has killed the process group by then). The tests that later run in the worktree (7, 12.4) are a separate risk and have their own sandbox.
+
 ---
 
 ## 13. Test strategy
