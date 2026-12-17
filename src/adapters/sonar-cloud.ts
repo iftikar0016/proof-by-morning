@@ -1,0 +1,23 @@
+// The SonarPort of real mode: the backlog from the real project (task 11) and P5 from the scratch project (task 12).
+import type { SonarCheck, SonarPort } from "../ports/sonar.js";
+import type { BugReport, SonarSeverity } from "../types.js";
+import type { SonarRest } from "./sonar-rest.js";
+import type { SonarScratch } from "./sonar-scratch.js";
+
+export class SonarCloud implements SonarPort {
+  readonly #rest: SonarRest;
+  readonly #scratch: SonarScratch;
+
+  constructor(rest: SonarRest, scratch: SonarScratch) {
+    this.#rest = rest;
+    this.#scratch = scratch;
+  }
+
+  listOpenIssues(q: { readonly types: readonly string[]; readonly severities: readonly SonarSeverity[]; readonly max: number }): Promise<readonly BugReport[]> {
+    return this.#rest.listOpenIssues(q);
+  }
+
+  checkChange(worktree: string, changedFiles: readonly string[]): Promise<SonarCheck> {
+    return this.#scratch.checkChange(worktree, changedFiles);
+  }
+}
