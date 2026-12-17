@@ -15,7 +15,9 @@ import { runSetup, TIRION_PROVIDER_KEY_VARIABLE } from "../night/tirion-settings
 import { rankCandidates } from "../roles/triage.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { LedgerStore } from "../state/ledger.js";
+import { startCityServer } from "../city/server.js";
 import { parseArgs } from "./args.js";
+import type { Command } from "./args.js";
 
 type Sources = ReturnType<typeof realSources>;
 
@@ -96,6 +98,9 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     if (command.name === "status") {
       return await status(loaded.config.paths.state, loaded.config, io, redact);
     }
+    if (command.name === "city") {
+      return await city(command, loaded.config, io, options.signal);
+    }
     if (command.name === "setup") {
       const done = runSetup(loaded.config, { force: command.force });
       for (const line of done.lines) {
@@ -149,6 +154,27 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const kind = classifyFailure(error);
     return kind === "disk" || kind === "auth" ? 5 : 1;
   }
+}
+
+/** `pbm city` (SPEC 10.3): serves the city screen on this machine until the signal aborts, then exits 0. It reads only `events.jsonl`. */
+async function city(command: Extract<Command, { name: "city" }>, config: PbmConfig, io: Io, signal: AbortSignal | undefined): Promise<number> {
+  const server = await startCityServer({
+    runsDir: config.paths.runs,
+    stateDir: config.paths.state,
+    port: command.port,
+    ...(command.night === undefined ? {} : { night: command.night }),
+    ...(command.replay === undefined ? {} : { replay: command.replay }),
+  });
+  io.out(`${command.replay === undefined ? "city screen" : "replay of a recorded night"}: ${server.url} (Ctrl+C ends it)`);
+  await new Promise<void>((resolve) => {
+    if (signal?.aborted === true) {
+      resolve();
+    } else {
+      signal?.addEventListener("abort", () => resolve(), { once: true });
+    }
+  });
+  await server.close();
+  return 0;
 }
 
 const TRIAGE_TITLE_LENGTH = 80;
