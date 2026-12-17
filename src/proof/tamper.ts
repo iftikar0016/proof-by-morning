@@ -1,6 +1,7 @@
 import { compareCodeUnits } from "../util/compare.js";
 import { matchesAnyGlob } from "../util/glob.js";
 import { parsePatch } from "./patch.js";
+import { testAwareness } from "./test-aware.js";
 import type { PatchFile } from "./patch.js";
 
 /**
@@ -28,7 +29,8 @@ export type TamperRule =
   | "test-path"
   | "test-support-path"
   | "test-file"
-  | "suppression";
+  | "suppression"
+  | "test-aware-code";
 
 export interface Violation {
   /** The path the rule is about; `(patch)` for a rule about the whole patch. */
@@ -231,6 +233,14 @@ export function checkFixPatch(files: readonly string[], patchText: string, confi
         violations.push({ path, rule: "test-path", message: `fix changed test file ${path}` });
       } else if (insensitive(TEST_SUPPORT, path)) {
         violations.push({ path, rule: "test-support-path", message: `fix changed test support file ${path}` });
+      }
+    }
+    // A text check (see test-aware.ts): code that knows it is being tested, or changes a built-in object.
+    for (const line of file.added) {
+      const why = testAwareness(line);
+      if (why !== undefined) {
+        violations.push({ path: file.path, rule: "test-aware-code", message: `fix adds code to ${file.path} that looks at the test run or changes a built-in object: ${why}` });
+        break;
       }
     }
     if (usesMarker(file, hasSuppression)) {

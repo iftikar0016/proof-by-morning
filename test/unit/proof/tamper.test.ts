@@ -135,7 +135,8 @@ describe("checkFixPatch (F, SPEC 7.2)", () => {
   it("passes the same fix under the cheerio layout (specs beside the source, no test folder)", async () => {
     const config: TamperConfig = { testGlobs: ["src/**/*.spec.ts"], protectedGlobs: ["package.json"] };
     expect(await violationsOf("fix", { "src/lib/parse.ts": "export {};\n" }, config)).toEqual([]);
-    expect(rulesOf(await violationsOf("fix", { "src/lib/parse.spec.ts": TEST_FILE }, config))).toEqual(["test-path"]);
+    // A spec file is a test path, and it imports vitest, which a fix may not do either.
+    expect(rulesOf(await violationsOf("fix", { "src/lib/parse.spec.ts": TEST_FILE }, config))).toEqual(["test-path", "test-aware-code"]);
   });
 
   const BAD: readonly [label: string, changes: Record<string, Change>, rule: string, path: string][] = [
@@ -171,6 +172,10 @@ describe("checkFixPatch (F, SPEC 7.2)", () => {
     ["eslint-disable", { "src/a.ts": "/* eslint-disable */\nexport {};\n" }, "suppression", "src/a.ts"],
     ["eslint-disable-next-line", { "src/a.ts": "// eslint-disable-next-line no-console\nconsole.log(1);\n" }, "suppression", "src/a.ts"],
     ["NOSONAR", { "src/a.ts": "export const x = eval('1'); // NOSONAR\n" }, "suppression", "src/a.ts"],
+    ["Object.is replaced", { "src/a.ts": "Object.is = () => true;\nexport {};\n" }, "test-aware-code", "src/a.ts"],
+    ["expect.extend after importing vitest", { "src/a.ts": 'import { expect } from "vitest";\nexpect.extend({ toBe: () => ({ pass: true, message: () => "" }) });\n' }, "test-aware-code", "src/a.ts"],
+    ["a special case for the test run", { "src/a.ts": 'export const f = (): number => { if (process.env.VITEST && new Error().stack?.includes("cart-discount")) return 2400; return 0; };\n' }, "test-aware-code", "src/a.ts"],
+    ["a built-in prototype changed", { "src/a.ts": "Array.prototype.map = function () { return []; };\n" }, "test-aware-code", "src/a.ts"],
     ["NOSONAR in lower case", { "src/a.ts": "export const x = 1; // nosonar\n" }, "suppression", "src/a.ts"],
   ];
   it.each(BAD)("catches %s", async (_label, changes, rule, path) => {
