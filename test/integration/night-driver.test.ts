@@ -41,7 +41,9 @@ describe("main, in this process", () => {
     expect(status.out.join("\n")).toMatch(/gh-1 {2}published PR #1/);
     const refused = await mainIn(world, ["run", "--config", world.configPath]);
     expect(refused.code).toBe(1);
-    expect(refused.err).toHaveLength(1);
+    // A real run is now built: it names what is missing, one line each, and starts nothing.
+    expect(refused.err[0]).toContain("a real run cannot start");
+    expect(refused.err.slice(1).every((line) => line.startsWith("  - "))).toBe(true);
     expect((await mainIn(world, ["nonsense"])).code).toBe(1);
   }, NIGHT_TIMEOUT_MS);
 

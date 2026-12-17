@@ -22,7 +22,7 @@ describe("P5 when SonarQube is disabled", () => {
     expect(P5_DISABLED_DETAIL).toBe("not checked: SonarQube is disabled in the config");
     expect(ruleLabel(notChecked)).toBe("not checked");
     expect(ruleLabel(pass("P1"))).toBe("pass");
-    expect(ruleLabel({ id: "P1", pass: false, detail: "x" })).toBe("FAIL");
+    expect(ruleLabel({ pass: false })).toBe("FAIL");
   });
 
   it("does not block a proof, which is accepted with the rule kept as not checked", () => {
