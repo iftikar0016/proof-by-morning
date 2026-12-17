@@ -215,3 +215,21 @@ describe("city reducer: waiting, blackout, relight", () => {
     expect(replayNow(T0, 5000, 3000, 10)).toBe(T0);
   });
 });
+
+describe("city reducer: a night on watch", () => {
+  it("adds the new bugs as buildings next to the old ones, and says when the next look is", () => {
+    const next = new Date(T0 + 40 * 60_000).toISOString();
+    const done = [start, triage, ev("bug.state", 2, { from: "queued", to: "published" }, { bugKey: "gh-1" })];
+    const waiting = run([...done, ev("watch.waiting", 3, { nextCheckAt: next, round: 1 })]);
+    const v = view(waiting, at(4), true);
+    expect(v.doing).toMatch(/^On watch\. Next look for new bugs at \d\d:\d\d$/);
+    expect(v.status).toBe("live");
+    const added = run([ev("triage.added", 5, { bugs: [{ key: "gh-4", rank: 4, title: "late" }, { key: "gh-1", rank: 9, title: "again" }] })], waiting);
+    expect(view(added, at(6), true).windows.map((w) => `${w.key}:${w.rank}`)).toEqual(["gh-1:1", "gh-2:2", "gh-3:3", "gh-4:4"]);
+    expect(view(run([ev("night.finished", 7, {})], added), at(8), true).doing).toBe("The night is over");
+  });
+
+  it("ignores a wait without a usable time", () => {
+    expect(view(run([start, ev("watch.waiting", 1, { nextCheckAt: "never", round: 1 })]), at(2), true).doing).not.toMatch(/On watch/);
+  });
+});

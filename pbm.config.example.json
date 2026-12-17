@@ -43,7 +43,9 @@
     "maxDraftPrs": 5,
     "deadline": "06:30",
     "maxHours": 8,
-    "maxMinutesPerBug": 45
+    "maxMinutesPerBug": 45,
+    "watch": false,
+    "watchMinutes": 20
   },
   "tirion": {
     "command": "tirion",

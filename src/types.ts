@@ -175,6 +175,17 @@ export interface Ledger {
       readonly tirionUnmeasuredCalls: number;
     };
   };
+  /** Only a night with `night.watch`: how it kept watch after its list was done (SPEC 5.1). */
+  readonly watch?: {
+    readonly since: string;
+    /** Reads of the sources made while on watch. */
+    readonly checks: number;
+    /** The wait that is on, written before `watch.waiting`; cleared in the write that ends the check. */
+    readonly nextCheckAt?: string;
+    readonly endedAt?: string;
+    /** The bugs added by each check that found some, in the write that added them. */
+    readonly added: readonly { readonly at: string; readonly keys: readonly BugKey[] }[];
+  };
   readonly processes: readonly {
     readonly pid: number;
     readonly startedAt: string;
@@ -196,6 +207,8 @@ export type EventType =
   | "config.changed"
   | "cap.hit"
   | "triage.finished"
+  | "triage.added"
+  | "watch.waiting"
   | "bug.state"
   | "bug.restarted"
   | "step.started"
@@ -230,6 +243,8 @@ const EVENT_NAMES: Record<EventType, true> = {
   "config.changed": true,
   "cap.hit": true,
   "triage.finished": true,
+  "triage.added": true,
+  "watch.waiting": true,
   "bug.state": true,
   "bug.restarted": true,
   "step.started": true,

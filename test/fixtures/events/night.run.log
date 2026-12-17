@@ -38,3 +38,5 @@
 02:30:00  -         night           night resumed after 12 s in the dark; 1 bug already finished, gh-13 was in progress
 06:00:00  -         night           night finished after 4h00m: 1 PR, 4 Tirion calls; published 1, gave_up 2
 06:00:01  -         night           night STOPPED: the model API refused the key
+06:00:02  -         triage          triage added 1 new bug while on watch
+06:00:03  -         watch           On watch. Next look for new bugs at 03:40 (look 2)

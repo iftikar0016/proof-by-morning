@@ -88,6 +88,8 @@ const night = z.strictObject({
   deadline: deadline.default("06:30"),
   maxHours: positiveInt.default(8),
   maxMinutesPerBug: positiveInt.default(45),
+  watch: z.boolean().default(false),
+  watchMinutes: positiveInt.default(20),
 });
 
 /** Letters, digits, `.`, `_` and `-`, starting with a letter or digit: safe to write into a settings file as it is. One linear scan. */

@@ -229,6 +229,23 @@ describe("pull the plug", () => {
     expectOnePublishedPr(world);
   }, NIGHT_TIMEOUT_MS);
 
+  it("kill -9 during a watch wait: the saved wait is kept, no second watch.waiting for it, and nothing is added or worked on twice", async () => {
+    const world = newWorld({ config: { night: { watch: true, watchMinutes: 30 } } });
+    const first = launch(world, { FAKE_REAL_CLOCK: "1" });
+    await waitForEvent(world, (event) => event.type === "watch.waiting", "the first wait on watch");
+    await kill9(first);
+
+    expect((await world.fake()).code).toBe(0);
+
+    const waits = world.events().filter((event) => event.type === "watch.waiting");
+    expect(waits.filter((event) => event.data["round"] === 1)).toHaveLength(1);
+    expect(world.types()).not.toContain("triage.added");
+    expect(world.ledger().backlog).toHaveLength(1);
+    expect(world.calls()).toHaveLength(2);
+    expectSeqIncreasing(world);
+    expectOnePublishedPr(world);
+  }, NIGHT_TIMEOUT_MS);
+
   it("a second pbm run while the first is alive exits 3 and changes nothing", async () => {
     const world = newWorld({ tirion: "hang-on-fix.json" });
     const first = launch(world);

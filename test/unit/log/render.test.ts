@@ -14,7 +14,7 @@ const ALL_TYPES = [
   "orphan.containers", "config.changed", "cap.hit", "triage.finished", "bug.state", "bug.restarted", "step.started",
   "step.finished", "tirion.started", "tirion.finished", "agent.call", "agent.unusable", "provider.waiting", "night.paused",
   "sonar.baseline", "night.unpaused", "night.stopped", "triage.fallback", "review.result", "review.unusable", "proof.result",
-  "pr.opened", "pr.label_failed", "question.drafted", "sonar.disagreed",
+  "pr.opened", "pr.label_failed", "question.drafted", "sonar.disagreed", "triage.added", "watch.waiting",
 ];
 
 const event = (type: string, data: unknown, extra: Record<string, unknown> = {}): unknown => ({ v: 1, seq: 1, ts: "2026-12-18T02:14:07.000Z", nightId: "n", pid: 1, type, data, ...extra });

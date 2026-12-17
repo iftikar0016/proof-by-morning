@@ -431,6 +431,7 @@ export interface Ledger {
     readonly agentReserved?: Readonly<Record<string, number>>;   // model calls started and not settled: call id -> worst case in USD (5.7); absent counts as {}
     readonly spendUsd: { readonly agents: number; readonly tirion: number; readonly tirionUnmeasuredCalls: number };
   };
+  readonly watch?: { readonly since: string; readonly checks: number; readonly nextCheckAt?: string; readonly endedAt?: string; readonly added: readonly { readonly at: string; readonly keys: readonly BugKey[] }[] };  // only with night.watch (5.1)
   readonly processes: readonly { readonly pid: number; readonly startedAt: string; readonly endedAt?: string; readonly endReason?: string }[];
 }
 ```
@@ -530,6 +531,8 @@ queued ─▶ skipped_cap             (a night cap was hit before the bug starte
 ```
 
 `BugState` in the ledger is written by the tools during a bug and by the driver when the bug's workflow ends (5.3); it is what the run log, the report and the city show. The Omega graph decides control flow; the ledger records where each bug is.
+
+**A night on watch (`night.watch`).** With `watch: false` (the default) a night ends when its list is done. With `watch: true`, when every bug of the list has an end state and no night cap is reached, the driver waits `night.watchMinutes` on the night's clock (ended by the abort signal and by the deadline; heartbeats go on) and reads the sources again, until the deadline. Candidates whose key is in the ledger, as a bug or as a member of one, are dropped first. The rest are ranked by code alone (as the fallback of Triage does, no agent call), cut to what `night.maxBugs` still allows for the whole night (bugs that fell below the first triage's cut are candidates too), and added to the ledger in one write with the next ranks; that write also counts the check and ends the wait. Then `triage.added` is logged and the new bugs are worked on like the others. `watch.waiting { nextCheckAt, round }` is logged once per wait, after the ledger holds `watch.nextCheckAt`; a kill leaves either state recoverable (a wait without its event, a check without `triage.added`: the next run writes them, once). A source that cannot be reached during a check is an outage (pause loop); a refused token stops the night. At the deadline the report is written as always and says how long the night kept watch, how many checks it made and which bugs came in. The city says "On watch. Next look for new bugs at 03:40" and so does `pbm status`.
 
 **Cap edges.** A cap that hits while a bug is running (9.1) ends it as `gave_up` from `reproducing`, `reproduced`, `fixing`, `checking` or `rejected`; the diagram shows only the `checking` edge. A transition to the state a bug is already in is refused, so a step that re-runs after a crash must check the state before writing it.
 
@@ -1025,7 +1028,9 @@ One file, `pbm.config.json` at the working directory (or `--config <path>`), val
     "maxDraftPrs": 5,                          // hard ceiling 5, the schema refuses more
     "deadline": "06:30",                       // local time; the night stops starting new bugs after it
     "maxHours": 8,                             // the night never runs longer than this from startedAt
-    "maxMinutesPerBug": 45
+    "maxMinutesPerBug": 45,
+    "watch": false,                            // true: after its list is done the night reads the sources again every watchMinutes until the deadline (5.1)
+    "watchMinutes": 20
   },
   "tirion": {
     "command": "tirion",
@@ -1135,7 +1140,7 @@ export interface PbmEvent<T extends EventType = EventType> {
 export type EventType =
   | "night.started" | "night.resumed" | "night.interrupted" | "night.finished" | "heartbeat"
   | "orphan.killed" | "orphan.unchecked" | "orphan.containers" | "config.changed" | "cap.hit"
-  | "triage.finished"
+  | "triage.finished" | "triage.added" | "watch.waiting"
   | "bug.state" | "bug.restarted"
   | "step.started" | "step.finished"
   | "tirion.started" | "tirion.finished"
@@ -1169,6 +1174,8 @@ export type EventType =
 | `night.paused` / `night.unpaused` | `{ reason, since }` / `{ pausedMs, checks }` |
 | `night.stopped` | `{ reason, unrecoverable: true }` (bad key, config, disk, lock) |
 | `triage.fallback` | `{ reason }` |
+| `triage.added` | `{ bugs: { key, rank, title, members, source }[] }`, the shape of `triage.finished`: the bugs a check on watch added (5.1); written late, it carries `recovered: true` and `happenedAt` |
+| `watch.waiting` | `{ nextCheckAt, round }`: once per wait on watch, not a pause (the night is healthy); `round` is the number of the look that follows |
 | `review.result` | **As built:** `{ vetoed, accepted }` (the reason text stays out of events; it is in the ledger as `Untrusted`) |
 | `review.unusable` | `{ reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped" }` (the bug ends `unreviewed`) |
 | `pr.label_failed` | `{ number, reason }` |

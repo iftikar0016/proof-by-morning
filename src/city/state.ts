@@ -1,6 +1,6 @@
 // The city screen's rules (SPEC 10.3), pure: a reducer over the events and a view at a given moment. The browser loads this same file
 // from the build, so nothing here may touch node. Titles and reasons come from outside: they stay plain strings and are never markup.
-import { renderEvent, stateWords } from "../log/render.js";
+import { renderEvent, stateWords, watchLine } from "../log/render.js";
 import type { PbmEvent } from "../types.js";
 import { EVENT_TYPES, TERMINAL_STATES } from "../types.js";
 
@@ -196,6 +196,13 @@ function withBugs(state: CityState, listed: unknown): CityState {
   return { ...state, bugs };
 }
 
+/** The bugs a check on watch added: they join the buildings already there, at their ranks. */
+function addBugs(state: CityState, listed: unknown): CityState {
+  const merged = withBugs({ ...state, bugs: [] }, listed).bugs;
+  const fresh = merged.filter((bug) => !state.bugs.some((known) => known.key === bug.key));
+  return { ...state, bugs: [...state.bugs, ...fresh].sort((a, b) => a.rank - b.rank) };
+}
+
 function withKnownBug(state: CityState, key: string): CityState {
   if (state.bugs.some((bug) => bug.key === key)) {
     return state;
@@ -263,6 +270,14 @@ function apply(state: CityState, event: PbmEvent, eventMs: number | undefined): 
     case "triage.finished":
       next = withBugs(state, d.bugs);
       break;
+    case "triage.added":
+      next = addBugs(state, d.bugs);
+      break;
+    case "watch.waiting": {
+      const at = timeOf(d.nextCheckAt);
+      next = at === undefined ? state : { ...state, currentBug: undefined, step: undefined, worker: undefined, doing: watchLine(d.nextCheckAt) };
+      break;
+    }
     case "bug.state": {
       if (key === undefined) {
         break;

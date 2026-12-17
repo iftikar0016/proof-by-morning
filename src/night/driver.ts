@@ -11,10 +11,12 @@ import { reporterAgent, reviewerAgent, triageAgent } from "../agents/specs.js";
 import type { PbmConfig } from "../config/schema.js";
 import { EventLog, logCapOnce, readEvents } from "../log/events.js";
 import { redactorFor, secretValues } from "../log/redact.js";
+import { watchLine } from "../log/render.js";
 import { recoveredData, recoverMissingEvents } from "../log/recover.js";
 import type { TestRun } from "../ports/testbox.js";
 import { buildFacts } from "../report/render.js";
 import type { BugDeps } from "../roles/context.js";
+import { finalizeTriage, rankCandidates } from "../roles/triage.js";
 import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
 import { acquireLock, LockHeldError } from "../state/lock.js";
 import type { Lock } from "../state/lock.js";
@@ -25,7 +27,7 @@ import { BUG_WORKFLOW_ID, BUG_WORKFLOW_VERSION, bugTools, bugWorkflow, TERMINAL_
 import { eventsFile, nightRunsDir, reportFile, REPORT_WORKFLOW_ID, REPORT_WORKFLOW_VERSION, reportTools, reportWorkflow, writeReport } from "../workflows/report.js";
 import type { ReportDeps } from "../workflows/report.js";
 import { createRunner, runOrResume } from "../workflows/runner.js";
-import { finalizeFile, TRIAGE_WORKFLOW_ID, TRIAGE_WORKFLOW_VERSION, triageDir, triageTools, triageWorkflow } from "../workflows/triage.js";
+import { finalizeFile, readSourcesNow, TRIAGE_WORKFLOW_ID, TRIAGE_WORKFLOW_VERSION, triageDir, triageTools, triageWorkflow } from "../workflows/triage.js";
 import type { FinalizeRecord } from "../workflows/triage.js";
 import { nextLocalTime, nightCapReason } from "./caps.js";
 import { authStopLine, classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
@@ -119,6 +121,7 @@ export function summaryLines(ledger: Ledger, config: Pick<PbmConfig, "paths">): 
   return [
     `night ${ledger.nightId}${ledger.mode === "fake" ? " (FAKE RUN: Tirion, the model, GitHub and SonarQube were stand-ins)" : ""}: phase ${ledger.phase}`,
     `${ledger.backlog.length} bug(s)${parts.length === 0 ? "" : `: ${parts.join(", ")}`}`,
+    ...(ledger.watch?.nextCheckAt !== undefined && ledger.phase === "bugs" && ledger.stop === undefined ? [watchLine(ledger.watch.nextCheckAt)] : []),
     ...(ledger.stop === undefined ? [] : [`stopped: ${ledger.stop.reason}`]),
     `report: ${reportFile(config, ledger.nightId)}`,
   ];
@@ -239,8 +242,13 @@ class Night {
       ledger = await this.#ledgerNow();
     }
     this.#throwIfInterrupted();
+    if (ledger.phase !== "triage") {
+      this.#addedEventsFromLedger(ledger);
+    }
     if (ledger.phase === "bugs") {
-      await this.#bugs();
+      if ((await this.#bugs()) === "done" && this.#config.night.watch) {
+        await this.#watch();
+      }
       this.#throwIfInterrupted();
       await this.#ledger.update((l) => (l.phase === "bugs" ? { ...l, phase: "report" } : l));
       ledger = await this.#ledgerNow();
@@ -411,15 +419,110 @@ class Night {
     if (!seen.has("triage.finished")) {
       this.#events.append("triage.finished", {
         ...mark,
-        bugs: record.backlog.map((bug: TriagedBug) => ({
-          key: bug.key,
-          rank: bug.rank,
-          title: this.#redact(bug.title.text).slice(0, 120),
-          members: bug.members,
-          source: bug.reports[0]?.source ?? "github",
-        })),
+        bugs: this.#bugRows(record.backlog),
       });
     }
+  }
+
+  #bugRows(bugs: readonly TriagedBug[]): { key: BugKey; rank: number; title: string; members: readonly BugKey[]; source: string }[] {
+    return bugs.map((bug) => ({
+      key: bug.key,
+      rank: bug.rank,
+      title: this.#redact(bug.title.text).slice(0, 120),
+      members: bug.members,
+      source: bug.reports[0]?.source ?? "github",
+    }));
+  }
+
+  // ---- watch (SPEC 5.1): the night stays on duty after its list is done ----
+
+  /** `triage.added` for a check whose bugs the ledger holds and the log lacks (a kill between the two writes). */
+  #addedEventsFromLedger(ledger: Ledger): void {
+    const batches = ledger.watch?.added ?? [];
+    if (batches.length === 0) {
+      return;
+    }
+    const logged = readEvents(this.#events.file).filter((event) => event.type === "triage.added");
+    for (const batch of batches) {
+      const first = batch.keys[0];
+      const seen = logged.some((event) => Array.isArray(event.data["bugs"]) && (event.data["bugs"] as { key?: unknown }[]).some((row) => row.key === first));
+      if (first !== undefined && !seen) {
+        const bugs = ledger.backlog.filter((bug) => batch.keys.includes(bug.key));
+        this.#events.append("triage.added", { ...recoveredData(batch.at), bugs: this.#bugRows(bugs) });
+      }
+    }
+  }
+
+  /** `watch.waiting` once for the wait the ledger holds, also when a kill came between the ledger write and the event. */
+  #announceWait(watch: NonNullable<Ledger["watch"]>): void {
+    const round = watch.checks + 1;
+    const logged = readEvents(this.#events.file).some((event) => event.type === "watch.waiting" && event.data["round"] === round && event.data["nextCheckAt"] === watch.nextCheckAt);
+    if (!logged) {
+      this.#events.append("watch.waiting", { nextCheckAt: watch.nextCheckAt, round });
+    }
+  }
+
+  /**
+   * Until the deadline (or a night cap): wait `night.watchMinutes`, read the sources again, and work on the bugs that are new. A
+   * check is one ledger write (the new bugs, the count of checks, the end of the wait), so a kill leaves it done or not done.
+   */
+  async #watch(): Promise<void> {
+    const night = this.#config.night;
+    for (;;) {
+      this.#throwIfInterrupted();
+      const clock = this.#ports.clock;
+      let ledger = await this.#ledgerNow();
+      if (nightCapReason(ledger, this.#config, clock.now()) !== undefined) {
+        break;
+      }
+      const deadline = Date.parse(ledger.deadlineAt);
+      if (ledger.watch?.nextCheckAt === undefined) {
+        const at = new Date(Math.min(clock.now() + night.watchMinutes * 60_000, deadline)).toISOString();
+        ledger = await this.#ledger.update((l) => ({ ...l, watch: { since: new Date(clock.now()).toISOString(), checks: 0, added: [], ...l.watch, nextCheckAt: at } }));
+      }
+      const watch = ledger.watch;
+      if (watch?.nextCheckAt === undefined) {
+        throw new Error("the watch has no next check");
+      }
+      this.#announceWait(watch);
+      await this.#sleep(Math.max(0, Date.parse(watch.nextCheckAt) - clock.now()));
+      if (!(clock.now() < deadline)) {
+        break;
+      }
+      const found: { reports: Awaited<ReturnType<typeof readSourcesNow>>; repoFiles: ReadonlySet<string> } = { reports: [], repoFiles: new Set() };
+      const read = await this.#stage("watch check", async () => {
+        const { baseSha } = await this.#ledgerNow();
+        const deps = { nightId: this.#nightId, config: this.#config, stateDir: this.#stateDir, github: this.#ports.github, sonar: this.#ports.sonar, git: this.#ports.git, baseSha };
+        found.reports = await readSourcesNow(deps);
+        found.repoFiles = new Set(await this.#ports.git.listFiles(baseSha));
+      });
+      if (read === "deadline") {
+        break;
+      }
+      const at = new Date(clock.now()).toISOString();
+      let added: readonly TriagedBug[] = [];
+      await this.#ledger.update((l) => {
+        const known = new Set<string>([...Object.keys(l.bugs), ...l.backlog.flatMap((bug) => bug.members)]);
+        const room = Math.max(0, night.maxBugs - l.backlog.length);
+        const fresh = found.reports.filter((report) => !known.has(report.key));
+        const candidates = rankCandidates(fresh, { limit: room, labelWeights: this.#config.triage.labelWeights, penaltyLabels: this.#config.triage.penaltyLabels, repoFiles: found.repoFiles });
+        added = finalizeTriage(candidates, null, room).backlog.map((bug, index) => ({ ...bug, rank: l.backlog.length + index + 1 }));
+        const current = l.watch ?? { since: at, checks: 0, added: [] };
+        return {
+          ...l,
+          backlog: [...l.backlog, ...added],
+          bugs: { ...l.bugs, ...Object.fromEntries(added.map((bug) => [bug.key, { key: bug.key, state: "queued" as const, attempts: 0, vetoes: 0, updatedAt: at }])) },
+          watch: { since: current.since, ...(current.endedAt === undefined ? {} : { endedAt: current.endedAt }), checks: current.checks + 1, added: added.length === 0 ? current.added : [...current.added, { at, keys: added.map((bug) => bug.key) }] },
+        };
+      });
+      if (added.length > 0) {
+        this.#events.append("triage.added", { bugs: this.#bugRows(added) });
+        if ((await this.#bugs()) !== "done") {
+          break;
+        }
+      }
+    }
+    await this.#ledger.update((l) => (l.watch === undefined || l.watch.endedAt !== undefined ? l : { ...l, watch: { since: l.watch.since, checks: l.watch.checks, added: l.watch.added, endedAt: new Date(this.#ports.clock.now()).toISOString() } }));
   }
 
   // ---- phase bugs ----
@@ -504,17 +607,18 @@ class Night {
     this.#testBoxPrepared = true;
   }
 
-  async #bugs(): Promise<void> {
+  /** "done": every bug has an end state or was worked on; "capped": a cap or the deadline skipped what was left. */
+  async #bugs(): Promise<"done" | "capped"> {
     const ledger = await this.#ledgerNow();
     this.#triageEventsFromDisk();
     if (!ledger.backlog.some((bug) => !isTerminal(ledger.bugs[bug.key]?.state ?? "queued"))) {
-      return;
+      return "done";
     }
     await this.#prepareTestBox(ledger);
     const baseline = await this.#baselineRun(ledger);
     if (!baseline.ok) {
       await this.#redBaseline(baseline);
-      return;
+      return "capped";
     }
     await this.#sonarBaseline(ledger);
     const agent = reviewerAgent(this.#config.agents.model);
@@ -529,15 +633,16 @@ class Night {
         const reason = this.#deadlineReached ? "the night deadline passed while an outage was waited out" : nightCapReason(current, this.#config, this.#ports.clock.now());
         if (reason !== undefined) {
           await this.#skipRemaining(reason);
-          return;
+          return "capped";
         }
       }
       if ((await this.#bug(bug.key, baseline, agent)) === "deadline") {
         this.#deadlineReached = true;
         await this.#skipRemaining("the night deadline passed while an outage was waited out");
-        return;
+        return "capped";
       }
     }
+    return "done";
   }
 
   #triageEventsFromDisk(): void {

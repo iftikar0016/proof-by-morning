@@ -75,7 +75,8 @@ function pathFrom(env: NodeJS.ProcessEnv, name: string, fallback: string): strin
  */
 export async function prepareFakePorts(config: PbmConfig, env: NodeJS.ProcessEnv): Promise<PortsFactory> {
   await assertLocalOrigin(config.target.repoPath);
-  const backlog = loadFakeBacklog(env["FAKE_BACKLOG"] === undefined || env["FAKE_BACKLOG"] === "" ? DEFAULT_BACKLOG : env["FAKE_BACKLOG"]);
+  const backlogPath = env["FAKE_BACKLOG"] === undefined || env["FAKE_BACKLOG"] === "" ? DEFAULT_BACKLOG : env["FAKE_BACKLOG"];
+  loadFakeBacklog(backlogPath); // checked now, before anything is written; the ports read it again at each look
   const agentScript = pathFrom(env, "FAKE_AGENT_SCRIPT", DEFAULT_AGENT_SCRIPT);
   const tirionScript = pathFrom(env, "FAKE_TIRION_SCRIPT", DEFAULT_TIRION_SCRIPT);
   if (!existsSync(tirionScript)) {
@@ -124,8 +125,9 @@ export async function prepareFakePorts(config: PbmConfig, env: NodeJS.ProcessEnv
         testGlobs: config.target.testGlobs,
         pidfileDir: guardsDir(request.stateDir, request.nightId),
       }),
-      sonar: new FakeSonar({ issues: backlog.sonar }),
-      github: new FakeGitHub(join(fakeDir, "github.json"), backlog.github),
+      // The file is read again at each look, so a night on watch sees a backlog that changed during the night.
+      sonar: new FakeSonar({ issues: () => loadFakeBacklog(backlogPath).sonar }),
+      github: new FakeGitHub(join(fakeDir, "github.json"), () => loadFakeBacklog(backlogPath).github),
       tirion,
       health,
       model,

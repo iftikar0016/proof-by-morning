@@ -38,3 +38,5 @@
 {"v":1,"seq":38,"ts":"2026-12-18T02:30:00.000Z","nightId":"n","pid":2,"type":"night.resumed","data":{"lastSeq":37,"gapMs":12000,"previousPid":1,"bugsDone":1,"currentBug":"gh-13"}}
 {"v":1,"seq":39,"ts":"2026-12-18T06:00:00.000Z","nightId":"n","pid":2,"type":"night.finished","data":{"counts":{"published":1,"errored":0,"gave_up":2},"prs":1,"tirionCalls":4,"durationMs":14400000}}
 {"v":1,"seq":40,"ts":"2026-12-18T06:00:01.000Z","nightId":"n","pid":2,"type":"night.stopped","data":{"reason":"the model API refused the key","unrecoverable":true}}
+{"v":1,"seq":41,"ts":"2026-12-18T06:00:02.000Z","nightId":"n","pid":2,"type":"triage.added","data":{"bugs":[{"key":"gh-14","rank":2,"title":"late bug","members":["gh-14"],"source":"github"}]}}
+{"v":1,"seq":42,"ts":"2026-12-18T06:00:03.000Z","nightId":"n","pid":2,"type":"watch.waiting","data":{"nextCheckAt":"2026-12-18T03:40:00.000Z","round":2}}

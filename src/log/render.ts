@@ -37,6 +37,11 @@ function clockOf(ts: unknown, timeZone: string | undefined): string {
   }
 }
 
+/** "On watch. Next look for new bugs at 03:40": the line of the city and of `pbm status` for a night that waits for new bugs. */
+export function watchLine(nextCheckAt: unknown, timeZone?: string): string {
+  return `On watch. Next look for new bugs at ${clockOf(nextCheckAt, timeZone).slice(0, 5)}`;
+}
+
 /** Control characters (line breaks and escape codes included) become spaces, so one event is one line. */
 function oneLine(text: string): string {
   let out = "";
@@ -209,7 +214,7 @@ function tirionFinished(d: Data): string {
   return `Tirion ended: ${status}${paren(join([exit === undefined ? undefined : `exit ${exit}`, spent], ", "))}${str(d.reason) === undefined ? "" : `: ${str(d.reason)}`}`;
 }
 
-function textOf(type: string, d: Data): string {
+function textOf(type: string, d: Data, timeZone?: string): string {
   switch (type) {
     case "night.started": {
       const caps = dataOf(d.caps);
@@ -245,6 +250,10 @@ function textOf(type: string, d: Data): string {
       return `cap reached: ${str(d.cap) ?? "?"}${str(d.detail ?? d.reason) === undefined ? "" : `: ${str(d.detail ?? d.reason)}`}`;
     case "triage.finished":
       return `triage ranked ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "bug", "bugs")}`;
+    case "triage.added":
+      return `triage added ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "new bug", "new bugs")} while on watch`;
+    case "watch.waiting":
+      return `${watchLine(d.nextCheckAt, timeZone)} (look ${str(d.round) ?? "?"})`;
     case "triage.fallback":
       return `triage used the plain ranking: ${str(d.reason) ?? "no reason given"}`;
     case "bug.state":
@@ -325,6 +334,9 @@ function roleOf(type: string, d: Data): string {
   if (type.startsWith("triage.")) {
     return "triage";
   }
+  if (type === "watch.waiting") {
+    return "watch";
+  }
   return "night";
 }
 
@@ -338,7 +350,7 @@ export function renderEvent(event: unknown, options: RenderOptions = {}): string
     const bug = oneLine(str(e.bugKey) ?? "-");
     const role = oneLine(`${roleOf(type, d)}${attempt === undefined || attempt === 0 ? "" : ` a${attempt}`}`);
     const recovered = d.recovered === true && type !== "tirion.finished" ? " (recovered from the ledger)" : "";
-    const text = cut(oneLine(textOf(oneLine(type), d) + recovered), MAX_TEXT);
+    const text = cut(oneLine(textOf(oneLine(type), d, options.timeZone) + recovered), MAX_TEXT);
     return `${clockOf(e.ts, options.timeZone)}  ${bug.padEnd(BUG_WIDTH)}  ${role.padEnd(ROLE_WIDTH)}  ${text}`.trimEnd();
   } catch {
     return "--:--:--  -         night         an event that could not be shown";

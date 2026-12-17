@@ -7,17 +7,18 @@ import type { BugReport } from "../types.js";
  */
 export class FakeSonar implements SonarPort {
   readonly checks: { readonly worktree: string; readonly changedFiles: readonly string[] }[] = [];
-  readonly #issues: readonly BugReport[];
+  readonly #issues: readonly BugReport[] | (() => readonly BugReport[]);
   readonly #answer: SonarCheck;
 
-  constructor(options: { readonly issues?: readonly BugReport[]; readonly newIssues?: readonly string[] } = {}) {
+  constructor(options: { readonly issues?: readonly BugReport[] | (() => readonly BugReport[]); readonly newIssues?: readonly string[] } = {}) {
     this.#issues = options.issues ?? [];
     const newIssues = options.newIssues ?? [];
     this.#answer = { clean: newIssues.length === 0, newIssues, source: "fake" };
   }
 
   listOpenIssues(q: { readonly max: number }): Promise<readonly BugReport[]> {
-    return Promise.resolve(this.#issues.slice(0, q.max));
+    const issues = typeof this.#issues === "function" ? this.#issues() : this.#issues;
+    return Promise.resolve(issues.slice(0, q.max));
   }
 
   checkChange(worktree: string, changedFiles: readonly string[]): Promise<SonarCheck> {

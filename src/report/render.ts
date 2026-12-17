@@ -88,6 +88,8 @@ export interface ReportFacts {
   readonly warnings: readonly string[];
   /** SonarQube is off in the config: rule P5 was not checked for any fix. */
   readonly sonarDisabled: boolean;
+  /** A night that kept watch (`night.watch`): for how long, how many times it looked, and the bugs that came in. */
+  readonly watch?: { readonly ms: number; readonly checks: number; readonly added: readonly { readonly key: BugKey; readonly title: string }[] };
 }
 
 const STATES: readonly BugState[] = [
@@ -251,7 +253,11 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
   }
   const own = events.filter((event) => !REPORT_EVENTS.has(event.type));
   const last = own[own.length - 1];
-  const endedAt = last === undefined ? Date.parse(ledger.startedAt) : Date.parse(last.ts);
+  const watched = ledger.watch;
+  const watchEnd = watched?.endedAt === undefined ? Number.NaN : Date.parse(watched.endedAt);
+  const lastEvent = last === undefined ? Date.parse(ledger.startedAt) : Date.parse(last.ts);
+  const endedAt = Number.isNaN(watchEnd) ? lastEvent : Math.max(lastEvent, watchEnd);
+  const addedKeys = new Set((watched?.added ?? []).flatMap((batch) => batch.keys));
   return {
     nightId: ledger.nightId,
     fake: ledger.mode === "fake",
@@ -274,6 +280,15 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
     unreproduced,
     warnings,
     sonarDisabled: options.sonarDisabled === true,
+    ...(watched === undefined
+      ? {}
+      : {
+          watch: {
+            ms: Math.max(0, (Number.isNaN(watchEnd) ? endedAt : watchEnd) - Date.parse(watched.since)),
+            checks: watched.checks,
+            added: ledger.backlog.filter((bug) => addedKeys.has(bug.key)).map((bug) => ({ key: bug.key, title: bug.title.text })),
+          },
+        }),
   };
 }
 
@@ -449,6 +464,14 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
       `Caps hit: ${facts.capsHit.length}.`,
     "",
   );
+  if (facts.watch !== undefined) {
+    const came = facts.watch.added.map((bug) => `${bug.key} ${inlineCode(bug.title, 80)}`);
+    lines.push(
+      `On watch: the night kept watch for ${duration(facts.watch.ms)} and looked for new bugs ${facts.watch.checks} time(s). ` +
+        `${came.length === 0 ? "No bug came in during the night." : `Bugs that came in during the night: ${came.join(", ")}.`}`,
+      "",
+    );
+  }
   lines.push("The Reporter agent's note (written by a model from the facts above, shown as plain text and not checked):", "");
   lines.push(
     options.summary === undefined ? fencedText("No note from the Reporter agent was available; the numbers above are the whole summary.") : fencedText(options.summary),

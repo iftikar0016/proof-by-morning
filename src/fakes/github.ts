@@ -26,9 +26,10 @@ interface Store {
  */
 export class FakeGitHub implements GitHubPort {
   readonly #file: string;
-  readonly #issues: readonly BugReport[];
+  /** A function is asked on every call, so that a backlog file that changes during the night is seen by a night on watch. */
+  readonly #issues: readonly BugReport[] | (() => readonly BugReport[]);
 
-  constructor(file: string, issues: readonly BugReport[] = []) {
+  constructor(file: string, issues: readonly BugReport[] | (() => readonly BugReport[]) = []) {
     this.#file = file;
     this.#issues = issues;
   }
@@ -53,7 +54,8 @@ export class FakeGitHub implements GitHubPort {
   }
 
   listOpenIssues(q: { readonly max: number }): Promise<readonly BugReport[]> {
-    return Promise.resolve(this.#issues.slice(0, q.max));
+    const issues = typeof this.#issues === "function" ? this.#issues() : this.#issues;
+    return Promise.resolve(issues.slice(0, q.max));
   }
 
   findOpenPrByHead(branch: string): Promise<OpenPr | undefined> {

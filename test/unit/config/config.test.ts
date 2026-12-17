@@ -98,7 +98,7 @@ describe("loadConfig", () => {
       JSON.stringify({ target: { repoPath: "../demo", github: { owner: "o", repo: "r" } } }),
     );
     const { config } = loadConfig(join(dir, "min.json"));
-    expect(config.night).toEqual({ maxBugs: 12, maxFixAttempts: 3, maxDraftPrs: 5, deadline: "06:30", maxHours: 8, maxMinutesPerBug: 45 });
+    expect(config.night).toEqual({ maxBugs: 12, maxFixAttempts: 3, maxDraftPrs: 5, deadline: "06:30", maxHours: 8, maxMinutesPerBug: 45, watch: false, watchMinutes: 20 });
     expect(config.tirion).toMatchObject({ command: "tirion", timeoutMinutes: 15, maxCallsPerNight: 60, maxCallsPerBug: 6, maxModelRequestsPerTurn: 80, maxUsdPerCall: 2 });
     expect(config.agents).toMatchObject({ model: "claude-haiku-5-5", timeoutSeconds: 300, maxTokens: 16000, maxCallsPerNight: 80, contextManagement: false });
     expect(config.agents.effort).toEqual({ triage: "low", reviewer: "medium", reporter: "low" });

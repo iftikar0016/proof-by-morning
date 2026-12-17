@@ -101,6 +101,17 @@ async function collect(deps: TriageDeps, step: "collect_github" | "collect_sonar
   return reports as BugReport[];
 }
 
+/**
+ * A fresh read of both sources for a night on watch: nothing is taken from or written to the memos of the first triage, so a bug
+ * reported since then is seen.
+ */
+export async function readSourcesNow(deps: TriageDeps): Promise<BugReport[]> {
+  const { github, sonar } = deps.config.sources;
+  const fromGithub = github.enabled ? reportsSchema.parse(await deps.github.listOpenIssues({ labels: github.labels, max: github.max })) : [];
+  const fromSonar = sonar.enabled && sonar.readIssues ? reportsSchema.parse(await deps.sonar.listOpenIssues({ types: sonar.types, severities: sonar.severities, max: sonar.max })) : [];
+  return [...fromGithub, ...fromSonar] as BugReport[];
+}
+
 async function collected(deps: TriageDeps): Promise<{ readonly github: BugReport[]; readonly sonar: BugReport[] }> {
   const github = deps.config.sources.github.enabled ? await collect(deps, "collect_github", () => deps.github.listOpenIssues({ labels: deps.config.sources.github.labels, max: deps.config.sources.github.max })) : [];
   const sonarSettings = deps.config.sources.sonar;
