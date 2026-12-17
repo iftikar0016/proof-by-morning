@@ -1,0 +1,182 @@
+// Core types shared across modules. Mirrors docs/SPEC.md sections 4.1 and 10.2.
+
+// ---- identity ----
+/** `sq-` keys use the SonarQube issue key, [A-Za-z0-9_-] only. */
+export type BugKey = `gh-${number}` | `sq-${string}`;
+/** "2026-12-18" (local date the night started), plus "-2", "-3" if repeated. */
+export type NightId = string;
+
+// ---- triage ----
+/** Never interpolated into a prompt without framing (SPEC 12.3). */
+export interface Untrusted {
+  readonly text: string;
+  readonly untrusted: true;
+}
+
+export type SonarSeverity = "BLOCKER" | "CRITICAL" | "MAJOR" | "MINOR" | "INFO";
+
+export interface BugReport {
+  readonly key: BugKey;
+  readonly source: "github" | "sonar";
+  readonly url: string;
+  readonly title: Untrusted;
+  /** GitHub issue body, or the Sonar rule message. */
+  readonly body: Untrusted;
+  readonly labels: readonly string[];
+  /** ISO timestamp. */
+  readonly createdAt: string;
+  readonly sonar?: {
+    readonly rule: string;
+    readonly severity: SonarSeverity;
+    readonly file: string;
+    readonly line?: number;
+  };
+}
+
+export interface TriagedBug {
+  /** Canonical key: the smallest member key in sort order. */
+  readonly key: BugKey;
+  /** All merged reports, canonical first. */
+  readonly members: readonly BugKey[];
+  readonly title: Untrusted;
+  /** 1 = first. */
+  readonly rank: number;
+  readonly score: number;
+  /** Why it ranks where it does, written by our code, not copied from issues. */
+  readonly reasons: readonly string[];
+  readonly reports: readonly BugReport[];
+}
+
+// ---- per-bug outcome ----
+export type BugState =
+  | "queued"
+  | "reproducing"
+  | "reproduced"
+  | "not_reproduced"
+  | "fixing"
+  | "checking"
+  | "rejected"
+  | "accepted"
+  | "published"
+  | "publish_skipped_cap"
+  | "disputed"
+  | "unreviewed"
+  | "gave_up"
+  | "skipped_cap"
+  | "errored";
+
+export const TERMINAL_STATES: readonly BugState[] = [
+  "not_reproduced",
+  "published",
+  "publish_skipped_cap",
+  "disputed",
+  "unreviewed",
+  "gave_up",
+  "skipped_cap",
+  "errored",
+];
+
+export interface BugLedgerEntry {
+  readonly key: BugKey;
+  readonly state: BugState;
+  /** Fix attempts started. */
+  readonly attempts: number;
+  /** Skeptic reviewer vetoes on attempts whose rules passed. */
+  readonly vetoes: number;
+  /** Last rejection, give-up or error reason, written by our code. */
+  readonly reason?: string;
+  /** Last veto reason from the reviewer agent (derived from issue text). */
+  readonly reviewerNote?: Untrusted;
+  readonly pr?: {
+    readonly number: number;
+    readonly url: string;
+    readonly branch: string;
+    readonly headSha: string;
+  };
+  /** runs/<night>/questions/<key>.md */
+  readonly questionPath?: string;
+  readonly updatedAt: string;
+}
+
+// ---- night ----
+export interface Ledger {
+  readonly version: 1;
+  readonly nightId: NightId;
+  /** sha256 of the normalised config; a resume with a different hash refuses (SPEC 9.4). */
+  readonly configHash: string;
+  /** Target repo commit every worktree starts from. */
+  readonly baseSha: string;
+  readonly phase: "triage" | "bugs" | "report" | "done";
+  readonly startedAt: string;
+  /** Absolute, fixed when the night starts. */
+  readonly deadlineAt: string;
+  /** Empty until triage finishes. */
+  readonly backlog: readonly TriagedBug[];
+  readonly bugs: Readonly<Record<BugKey, BugLedgerEntry>>;
+  readonly counters: {
+    readonly tirionCalls: number;
+    readonly agentCalls: number;
+    readonly agentRequests: number;
+    readonly prsOpened: number;
+    readonly spendUsd: {
+      readonly agents: number;
+      readonly tirion: number;
+      readonly tirionUnmeasuredCalls: number;
+    };
+  };
+  readonly processes: readonly {
+    readonly pid: number;
+    readonly startedAt: string;
+    readonly endedAt?: string;
+    readonly endReason?: string;
+  }[];
+}
+
+// ---- events (SPEC 10.2) ----
+export type EventType =
+  | "night.started"
+  | "night.resumed"
+  | "night.interrupted"
+  | "night.finished"
+  | "heartbeat"
+  | "orphan.killed"
+  | "config.changed"
+  | "cap.hit"
+  | "triage.finished"
+  | "bug.state"
+  | "bug.restarted"
+  | "step.started"
+  | "step.finished"
+  | "tirion.started"
+  | "tirion.finished"
+  | "agent.call"
+  | "agent.unusable"
+  | "provider.waiting"
+  | "night.paused"
+  | "night.unpaused"
+  | "night.stopped"
+  | "triage.fallback"
+  | "review.result"
+  | "review.unusable"
+  | "proof.result"
+  | "pr.opened"
+  | "question.drafted"
+  | "sonar.disagreed";
+
+/** Typed loosely for now; later tasks narrow each entry to the shape in SPEC 10.2. */
+export type EventData = { readonly [K in EventType]: Readonly<Record<string, unknown>> };
+
+export interface PbmEvent<T extends EventType = EventType> {
+  readonly v: 1;
+  /** Strictly increasing across process restarts within a night. */
+  readonly seq: number;
+  /** ISO with milliseconds. */
+  readonly ts: string;
+  readonly nightId: NightId;
+  /** The orchestrator process that wrote it. */
+  readonly pid: number;
+  readonly type: T;
+  readonly bugKey?: BugKey;
+  readonly attempt?: number;
+  readonly data: EventData[T];
+}
