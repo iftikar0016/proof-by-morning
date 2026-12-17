@@ -1,8 +1,10 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
+    // test/fixtures is data (a target repo with its own suite and known bugs), never run here.
+    exclude: [...configDefaults.exclude, "test/fixtures/**"],
     coverage: {
       provider: "v8",
       include: ["src/**"],

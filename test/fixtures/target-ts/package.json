@@ -1,0 +1,13 @@
+{
+  "name": "target-ts",
+  "version": "1.0.0",
+  "description": "Fixture target repository for Proof by Morning: a tiny library with a passing suite and two known bugs. Test data, not product code.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
