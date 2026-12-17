@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { GitError, PatchDoesNotApplyError } from "../ports/git.js";
 import type { GitPort, PatchRef } from "../ports/git.js";
@@ -68,7 +68,21 @@ export interface GitCliOptions {
    * clone's config is checked all the same. `worktreeRoot` is not used.
    */
   readonly readOnly?: boolean;
+  /**
+   * The token for `pushBranch` and `remoteBranchSha`, asked for at each call (undefined: none, and the call is made as without this
+   * option). It reaches only that one git child, through its environment and the askpass helper; it is sent only when the remote's
+   * fetch url and push url are each exactly `https://github.com/<owner>/<repo>` (optionally `.git`) of `github`, and never forced.
+   */
+  readonly credentials?: () => string | undefined;
+  /** The repository the token may be sent to. Required with `credentials`. */
+  readonly github?: { readonly owner: string; readonly repo: string };
+  /** Where `git-askpass.sh` is written (mode 0700, no token in it). Default: the folder that holds `worktreeRoot`; `.pbm` in a real run. */
+  readonly helperDir?: string;
 }
+
+/** The variable the askpass helper prints; set on the one child that pushes or lists. */
+const TOKEN_VARIABLE = "PBM_GIT_TOKEN";
+const ASKPASS_SCRIPT = `#!/bin/sh\ncase "$1" in\n  Username*) printf '%s\\n' x-access-token ;;\n  *) printf '%s\\n' "$${TOKEN_VARIABLE}" ;;\nesac\n`;
 
 /** An absolute path of a folder that exists, and nothing git could read as a host, a scheme or a remote helper. */
 function isLocalFolder(url: string): boolean {
@@ -249,6 +263,9 @@ export class GitCli implements GitPort {
   readonly #localOnly: boolean;
   readonly #readOnly: boolean;
   readonly #git: string;
+  readonly #credentials: (() => string | undefined) | undefined;
+  readonly #github: { readonly owner: string; readonly repo: string } | undefined;
+  readonly #helperDir: string;
   /** `<clone>/.git/pbm-tmp`, set by the first `#guardClone`. */
   #tmp: string | undefined;
 
@@ -270,6 +287,12 @@ export class GitCli implements GitPort {
     this.#worktreeRoot = root;
     this.#remote = remote;
     this.#localOnly = options.localRemoteOnly === true;
+    if (options.credentials !== undefined && options.github === undefined) {
+      throw new UnsafeGitInputError("credentials", "a token needs the owner and repository it may be sent to");
+    }
+    this.#credentials = options.credentials;
+    this.#github = options.github;
+    this.#helperDir = options.helperDir === undefined ? dirname(root) : assertAbsolutePath("helper folder", options.helperDir);
     this.#git = options.gitPath === undefined ? resolveSystemExecutable("git") : checkExecutableOverride("gitPath", options.gitPath);
   }
 
@@ -547,7 +570,7 @@ export class GitCli implements GitPort {
    * and real mode alike. In local-only mode every url must also be an existing folder on this machine. Asked again before each
    * push (and each listing), never trusted from an earlier look: the config can change between two calls.
    */
-  async #assertRemote(forPush: boolean): Promise<void> {
+  async #assertRemote(forPush: boolean): Promise<{ readonly fetch: readonly string[]; readonly push: readonly string[] }> {
     let urls: { readonly fetch: readonly string[]; readonly push: readonly string[] };
     try {
       urls = await this.remoteUrls();
@@ -566,6 +589,60 @@ export class GitCli implements GitPort {
         throw new UnsafeGitInputError("remote", `${this.#remote} is not exactly one absolute path of a folder on this machine, so a fake run could reach another place`);
       }
     }
+    return urls;
+  }
+
+  /**
+   * The token is sent only where git, after its own rewriting, goes to exactly `https://github.com/<owner>/<repo>` (or with `.git`):
+   * one fetch url and one push url, no user part, no other scheme or host. `url.*.insteadOf` is not on the clone's allow-list, so a
+   * rewrite is refused earlier still. Nothing has been started when this throws, and the url is not shown in the message.
+   */
+  #assertTokenUrl(urls: { readonly fetch: readonly string[]; readonly push: readonly string[] }): void {
+    const github = this.#github;
+    const exact = github === undefined ? [] : [`https://github.com/${github.owner}/${github.repo}`.toLowerCase(), `https://github.com/${github.owner}/${github.repo}.git`.toLowerCase()];
+    const all = [...urls.fetch, ...urls.push];
+    if (urls.fetch.length !== 1 || urls.push.length !== 1 || !all.every((url) => exact.includes(url.toLowerCase()))) {
+      throw new UnsafeGitInputError("remote", `${this.#remote} does not go to exactly https://github.com/<owner>/<repo> of the config (one fetch url, one push url, no user part), so the token is not sent`);
+    }
+  }
+
+  /** The token for this call, or undefined; a value that cannot be an environment variable is refused without being shown. */
+  #token(): string | undefined {
+    const token = this.#credentials?.();
+    if (token === undefined || token === "") {
+      return undefined;
+    }
+    if (token.includes("\0") || token.includes("\n") || token.includes("\r")) {
+      throw new UnsafeGitInputError("credentials", "the token is not a single line of text");
+    }
+    return token;
+  }
+
+  /** `git-askpass.sh`: written fresh with mode 0700, no token in it; it prints the variable of the child that runs it. */
+  #askpass(): string {
+    mkdirSync(this.#helperDir, { recursive: true });
+    const path = join(this.#helperDir, "git-askpass.sh");
+    if (path.includes("\n") || path.includes("\0")) {
+      throw new UnsafeGitInputError("helper folder", "its path holds a line break");
+    }
+    rmSync(path, { force: true });
+    writeFileSync(path, ASKPASS_SCRIPT, { flag: "wx", mode: 0o700 });
+    chmodSync(path, 0o700);
+    return path;
+  }
+
+  /** One git call that carries the token, in this child's environment only. Its errors never hold the token. */
+  async #withToken(token: string, cwd: string, args: readonly string[], env: Readonly<Record<string, string>>): Promise<RunResult> {
+    // Git runs the helper itself, not through a shell, so the path is given as it is, spaces and all.
+    const childEnv = { ...env, GIT_ASKPASS: this.#askpass(), [TOKEN_VARIABLE]: token };
+    try {
+      return await this.#run(cwd, ["-c", "credential.helper=", ...args], { env: childEnv });
+    } catch (error) {
+      if (error instanceof GitError) {
+        throw new GitError(error.args, error.exitCode, error.stderr.split(token).join("[redacted]"));
+      }
+      throw error;
+    }
   }
 
   async pushBranch(worktree: string, branch: string, sha: string): Promise<"pushed" | "already"> {
@@ -573,14 +650,24 @@ export class GitCli implements GitPort {
     assertBranchName(branch);
     assertSha(sha);
     const { dir, env } = await this.#trusted(worktree);
-    await this.#assertRemote(true);
+    const token = this.#token();
+    const first = await this.#assertRemote(true);
+    if (token !== undefined) {
+      this.#assertTokenUrl(first);
+    }
     if ((await this.remoteBranchSha(branch)) === sha) {
       return "already";
     }
     // The last look before the bytes leave: nothing between the first check and here is trusted.
-    await this.#assertRemote(true);
-    // A plain push: a branch that moved on the remote is refused, never overwritten here.
-    await this.#run(dir, ["push", "--no-verify", "--", this.#remote, `${sha}:refs/heads/${branch}`], { env });
+    const last = await this.#assertRemote(true);
+    const args = ["push", "--no-verify", "--", this.#remote, `${sha}:refs/heads/${branch}`];
+    if (token !== undefined) {
+      this.#assertTokenUrl(last);
+      // A plain push, never forced: a branch that moved on the remote is refused, not overwritten here.
+      await this.#withToken(token, dir, args, env);
+    } else {
+      await this.#run(dir, args, { env });
+    }
     return "pushed";
   }
 
@@ -588,10 +675,15 @@ export class GitCli implements GitPort {
     assertBranchName(branch);
     const ref = `refs/heads/${branch}`;
     await this.#guardClone();
-    if (this.#localOnly) {
-      await this.#assertRemote(false);
+    const token = this.#token();
+    if (this.#localOnly || token !== undefined) {
+      const urls = await this.#assertRemote(false);
+      if (token !== undefined) {
+        this.#assertTokenUrl(urls);
+      }
     }
-    const listing = await this.#text(this.#repoPath, ["ls-remote", "--refs", "--", this.#remote, ref]);
+    const args = ["ls-remote", "--refs", "--", this.#remote, ref];
+    const listing = token === undefined ? await this.#text(this.#repoPath, args) : (await this.#withToken(token, this.#repoPath, args, {})).stdout.toString("utf8").trim();
     for (const line of listing.split("\n")) {
       const [sha, name] = line.split("\t");
       if (name === ref && sha !== undefined) {
