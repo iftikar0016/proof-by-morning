@@ -28,6 +28,7 @@ A log a person can read at 7 a.m., a full morning report, a night that stops on 
 - `caps.ts` table-driven over every cap with an injected clock, including a deadline after midnight, and spend split between agents and Tirion.
 - E2e with fake-tirion: `maxCallsPerNight: 2` and a two-bug backlog → the first bug proceeds until the cap, the second is `skipped_cap`, the report lists the cap. `agents.maxCallsPerNight: 0` → every agent step falls back and the night still finishes.
 - A crash right after a counter increment and before the call does not let the night exceed the cap after restart.
+- Tirion spend survives a kill: a call that was started and never settled counts at its own cost cap after a resume (a saved reservation, as `counters.agentReserved` does for model calls), so repeated kills cannot pass `spend.maxUsdPerNight`. Today only the number of calls is safe; the dollars of a killed call are lost.
 - Heartbeat interval uses the injectable clock; no real 15 s waits in tests. Heartbeats keep coming while a provider wait is in progress.
 - E2e outage that recovers: the stub provider answers 529 for longer than the call budget, then recovers. The night pauses (`night.paused`), the health check fails twice then passes (stubbed endpoints), the night unpauses, the bug is `published`, fake-tirion was not called again for finished steps, and `run.log` reads as a wait, not an error.
 - E2e outage past the deadline: the night goes to the report at the deadline with the bug in its last state.
