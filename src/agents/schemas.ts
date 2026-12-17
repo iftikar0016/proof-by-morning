@@ -119,7 +119,8 @@ function topLevelKeys(json: string): string[] {
   const keys: string[] = [];
   let depth = 0;
   let expectKey = false;
-  for (let i = 0; i < json.length; i += 1) {
+  let i = 0;
+  while (i < json.length) {
     const ch = json[i];
     if (ch === '"') {
       let end = i + 1;
@@ -130,8 +131,10 @@ function topLevelKeys(json: string): string[] {
         keys.push(JSON.parse(json.slice(i, end + 1)) as string);
         expectKey = false;
       }
-      i = end;
-    } else if (ch === "{" || ch === "[") {
+      i = end + 1;
+      continue;
+    }
+    if (ch === "{" || ch === "[") {
       depth += 1;
       expectKey = ch === "{" && depth === 1;
     } else if (ch === "}" || ch === "]") {
@@ -139,6 +142,7 @@ function topLevelKeys(json: string): string[] {
     } else if (ch === "," && depth === 1) {
       expectKey = true;
     }
+    i += 1;
   }
   return keys;
 }
