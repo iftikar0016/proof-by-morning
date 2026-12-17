@@ -5,16 +5,17 @@ import type { SonarRest } from "./sonar-rest.js";
 import type { SonarScratch } from "./sonar-scratch.js";
 
 export class SonarCloud implements SonarPort {
-  readonly #rest: SonarRest;
+  readonly #rest: SonarRest | undefined;
   readonly #scratch: SonarScratch;
 
-  constructor(rest: SonarRest, scratch: SonarScratch) {
+  /** Without `rest` (`sources.sonar.readIssues: false`) nothing asks about the real project. */
+  constructor(rest: SonarRest | undefined, scratch: SonarScratch) {
     this.#rest = rest;
     this.#scratch = scratch;
   }
 
   listOpenIssues(q: { readonly types: readonly string[]; readonly severities: readonly SonarSeverity[]; readonly max: number }): Promise<readonly BugReport[]> {
-    return this.#rest.listOpenIssues(q);
+    return this.#rest === undefined ? Promise.resolve([]) : this.#rest.listOpenIssues(q);
   }
 
   prepare(worktree: string, baseSha: string): Promise<{ readonly issues: number }> {

@@ -50,6 +50,10 @@ scripts/pull-the-plug.sh
 
 It starts a night on a scratch copy of a small practice project, kills the program with `kill -9` in the middle of a fix, starts it again, prints the resumed log and checks the result. The program, the kill and the resume are real; the outside services are stand-ins, so it needs no keys and no network. A run against real services is refused until those parts are built.
 
+## Configuration: SonarQube
+
+`sources.sonar.enabled` turns SonarQube on (the backlog and rule P5). Set `sources.sonar.readIssues` to `false` to use SonarQube only as a check: no issues are read from `projectKey` and nothing asks about it, while P5 still runs on the scratch project (`<projectKey>-pbm-scratch`). `enabled: false` turns both off. With `readIssues: false` and GitHub off too the config is refused, because there is no source of bugs. See SPEC section 8.
+
 ## License
 
 [MIT](LICENSE)

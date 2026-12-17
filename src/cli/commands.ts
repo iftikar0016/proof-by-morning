@@ -158,7 +158,7 @@ async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text
   const out = (line: string): void => io.out(safeLine(redact, line));
   const settings = config.sources;
   const github = settings.github.enabled && sources.github !== undefined ? await sources.github.listOpenIssues({ labels: settings.github.labels, max: settings.github.max }) : undefined;
-  const sonar = settings.sonar.enabled && sources.sonar !== undefined ? await sources.sonar.listOpenIssues({ types: settings.sonar.types, severities: settings.sonar.severities, max: settings.sonar.max }) : undefined;
+  const sonar = settings.sonar.enabled && settings.sonar.readIssues && sources.sonar !== undefined ? await sources.sonar.listOpenIssues({ types: settings.sonar.types, severities: settings.sonar.severities, max: settings.sonar.max }) : undefined;
 
   let repoFiles: ReadonlySet<string> = new Set();
   const clone = config.target.repoPath;
@@ -172,8 +172,8 @@ async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text
   const maxBugs = config.night.maxBugs;
   const all = rankCandidates([...(github ?? []), ...(sonar ?? [])], { limit: Number.MAX_SAFE_INTEGER, labelWeights: config.triage.labelWeights, penaltyLabels: config.triage.penaltyLabels, repoFiles });
   const shown = all.slice(0, maxBugs * 2);
-  const counted = (reports: readonly unknown[] | undefined, name: string): string => (reports === undefined ? `${name} disabled` : `${reports.length} ${name} issue(s)`);
-  out(`read ${counted(github, "GitHub")} and ${counted(sonar, "SonarQube")}; ${all.length} bug(s) after merging; the night would work on the first ${Math.min(maxBugs, all.length)}`);
+  const counted = (reports: readonly unknown[] | undefined, name: string, why = "disabled"): string => (reports === undefined ? `${name} ${why}` : `${reports.length} ${name} issue(s)`);
+  out(`read ${counted(github, "GitHub")} and ${counted(sonar, "SonarQube", settings.sonar.enabled ? "not read" : "disabled")}; ${all.length} bug(s) after merging; the night would work on the first ${Math.min(maxBugs, all.length)}`);
   shown.forEach((bug, index) => {
     const others = bug.members.filter((key) => key !== bug.key);
     const title = safeLine(redact, bug.title.text).slice(0, TRIAGE_TITLE_LENGTH);

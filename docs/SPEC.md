@@ -1014,10 +1014,10 @@ One file, `pbm.config.json` at the working directory (or `--config <path>`), val
   },
   "sources": {
     "github": { "enabled": true, "labels": ["bug"], "max": 50 },
-    "sonar":  { "enabled": true, "organization": "someone", "projectKey": "someone_demo-target",
+    "sonar":  { "enabled": true, "readIssues": true, "organization": "someone", "projectKey": "someone_demo-target",
                 "types": ["BUG"], "severities": ["BLOCKER", "CRITICAL", "MAJOR"], "max": 50 }
   },
-  "triage": { "labelWeights": { "priority:high": 30, "priority:low": -10 }, "penaltyLabels": ["needs-info", "wontfix"] },
+  "triage": { "labelWeights": { "priority:high": 30, "priority:low": -10 }, "penaltyLabels": ["needs-info", "wontfix"] },   // sources.sonar.readIssues (default true): false = SonarQube is a check only: P5 runs on the scratch project, nothing is read from or asked about projectKey; `enabled: false` turns both off; readIssues false with GitHub off is refused (no source of bugs)
   "night": {
     "maxBugs": 12,
     "maxFixAttempts": 3,                       // 1..10

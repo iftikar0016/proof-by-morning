@@ -24,7 +24,7 @@ export function realSources(config: PbmConfig, env: NodeJS.ProcessEnv): { readon
   const sonarSettings = config.sources.sonar;
   const sonarToken = nonEmpty(env.SONAR_TOKEN);
   const sonar: SonarPort | undefined =
-    sonarSettings.enabled && sonarSettings.projectKey !== undefined
+    sonarSettings.enabled && sonarSettings.readIssues && sonarSettings.projectKey !== undefined
       ? new SonarRest({
           projectKey: sonarSettings.projectKey,
           ...(sonarSettings.organization === undefined ? {} : { organization: sonarSettings.organization }),

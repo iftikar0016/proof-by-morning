@@ -81,6 +81,16 @@ describe("pbm triage", () => {
     expect(out.some((line) => line.includes("sq-a (+ sq-b)"))).toBe(true);
   });
 
+  it("does not ask SonarQube and does not say it was searched when readIssues is false", async () => {
+    const config = writeConfig({ sources: { sonar: { enabled: true, readIssues: false, organization: "o", projectKey: "p" } } });
+    const asked: SonarPort = { listOpenIssues: () => Promise.reject(new Error("SonarQube must not be asked")), checkChange: () => Promise.reject(new Error("not used")) };
+    const code = await main(["triage", "--config", config], {}, io, { sources: { github: github([report("gh-1", "first")]), sonar: asked } });
+    expect(code).toBe(0);
+    expect(err).toEqual([]);
+    expect(out).toContain("read 1 GitHub issue(s) and SonarQube not read; 1 bug(s) after merging; the night would work on the first 1");
+    expect(out.join("\n")).not.toMatch(/SonarQube issue/);
+  });
+
   it("ranks with the file bonus when the clone exists, and changes nothing in it", async () => {
     const clone = join(root, "clone");
     mkdirSync(clone);

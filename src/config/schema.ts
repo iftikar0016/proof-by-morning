@@ -48,6 +48,8 @@ const githubSource = z.strictObject({
 const sonarSource = z
   .strictObject({
     enabled: z.boolean().default(true),
+    /** False: SonarQube is a check only (rule P5 on the scratch project); no issues are read from `projectKey`. */
+    readIssues: z.boolean().default(true),
     organization: nonEmptyString.optional(),
     projectKey: nonEmptyString.optional(),
     types: z.array(z.enum(["BUG", "VULNERABILITY", "CODE_SMELL"])).default(["BUG"]),
@@ -203,6 +205,14 @@ export const configSchema = z.strictObject({
   sandbox: sandbox.prefault({}),
   publish: publish.prefault({}),
   paths: paths.prefault({}),
+}).superRefine((value, ctx) => {
+  if (value.sources.sonar.enabled && !value.sources.sonar.readIssues && !value.sources.github.enabled) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["sources"],
+      message: "no source of bugs: sources.github.enabled is false and sources.sonar.readIssues is false",
+    });
+  }
 });
 
 export type PbmConfig = z.infer<typeof configSchema>;

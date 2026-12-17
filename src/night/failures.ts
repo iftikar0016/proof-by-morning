@@ -82,6 +82,31 @@ export function classifyFailure(error: unknown): FailureKind {
   return infra ? "infra" : "bug";
 }
 
+const KEY_REFUSED = "the model API refused the key (HTTP 401 or 403); set a valid ANTHROPIC_API_KEY and run pbm again";
+
+/**
+ * The stop line of a failure of kind `auth`. The model API's refusal names the key; any other error says what it says, redacted,
+ * and what to do: a refused token names its variable, a missing project or repository names the config field.
+ */
+export function authStopLine(error: unknown, redact: (text: string) => string): string {
+  const chain = causeChain(error);
+  if (chain.some((e) => e instanceof ProviderAuthError)) {
+    return KEY_REFUSED;
+  }
+  const found = chain.find((e) => e instanceof SourceAuthError || e instanceof SourceConfigError || e instanceof SonarSetupError);
+  const message = redact(found instanceof Error ? found.message.replace(/\s+/g, " ").trim() : describeError(error));
+  const sonar = chain.some((e) => e instanceof SonarSetupError) || message.includes("SonarQube");
+  if (found instanceof SourceAuthError) {
+    return `${message}; set a valid ${sonar ? "SONAR_TOKEN" : "GITHUB_TOKEN"} and run pbm again`;
+  }
+  if (found instanceof SourceConfigError) {
+    return sonar
+      ? `${message}; check sources.sonar.projectKey and sources.sonar.organization in the config`
+      : `${message}; check target.github.owner and target.github.repo in the config`;
+  }
+  return message;
+}
+
 /** Failures in a row at one step before the bug is `errored`: infrastructure 3, anything else 2 (SPEC 9.3, task 09). */
 export const MAX_INFRA_FAILURES = 3;
 export const MAX_BUG_FAILURES = 2;

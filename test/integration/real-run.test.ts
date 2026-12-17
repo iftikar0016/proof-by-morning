@@ -145,6 +145,64 @@ function findText(dir: string, needle: string): boolean {
   return false;
 }
 
+describe("a real night with SonarQube answering 404 (no network)", () => {
+  async function night(sonarConfig: Record<string, unknown>): Promise<{ code: number; err: string[]; report: string; sonarSeen: string[] }> {
+    const world = worldWith({ ...READY, sources: { sonar: { enabled: true, organization: "o", projectKey: "realproj", ...sonarConfig } } });
+    setup(world);
+    const github = await serve((req, res) => {
+      const path = (req.url ?? "").split("?")[0] ?? "";
+      if (path === "/repos/someone/demo/issues") {
+        json(res, 200, [{ number: 1, title: "Cart total ignores the quantity", body: "total() returns 800.", html_url: "https://example.invalid/issues/1", labels: ["bug"], created_at: "2026-12-17T00:00:00Z" }]);
+      } else {
+        json(res, 200, { full_name: "someone/demo" });
+      }
+    });
+    const api = await serve((req, res, count) => {
+      if (req.method === "POST") {
+        const text = '{"duplicates":[],"severity":{"gh-1":"high"},"notes":{"gh-1":"x"}}';
+        json(res, 200, { id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", content: [{ type: "text", text }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 } });
+      } else {
+        json(res, 200, { data: [], count });
+      }
+    });
+    const sonar = await serve((_req, res) => {
+      json(res, 404, { errors: [{ msg: "not found" }] });
+    });
+    const { io, err } = capture();
+    const code = await main(["run", "--config", world.configPath, "--allow-local-tests"], envOf(world, { ...KEYS, SONAR_TOKEN: "squ_localstandin0123456789" }), io, {
+      real: {
+        urls: { github: github.origin, modelApi: api.origin, provider: api.origin, sonar: sonar.origin },
+        tirionEnv: { FAKE_TIRION_SCRIPT: join(FAKE_SCRIPTS, "repro-then-fix.json"), FAKE_TIRION_CALLS: join(world.root, "tirion-calls.jsonl") },
+      },
+    });
+    const nightId = readFileSync(join(world.stateDir, "current-night"), "utf8").trim();
+    const report = readFileSync(join(world.runsDir, nightId, "morning-report.md"), "utf8");
+    return { code, err, report, sonarSeen: sonar.seen.map((seen) => seen.url) };
+  }
+
+  it("a missing SonarQube project stops the night with a SonarQube line, never the model key", async () => {
+    const result = await night({});
+    expect(result.code).toBe(5);
+    const text = result.err.join("\n");
+    expect(text).toContain("SonarQube");
+    expect(text).toContain("sources.sonar.projectKey");
+    expect(text).not.toContain("ANTHROPIC_API_KEY");
+    expect(result.report).toContain("SonarQube");
+    expect(result.report).not.toContain("ANTHROPIC_API_KEY");
+  }, 240_000);
+
+  it("with readIssues false nothing asks SonarQube about projectKey itself; the scratch project is still used", async () => {
+    const result = await night({ readIssues: false });
+    expect(result.sonarSeen.length).toBeGreaterThan(0);
+    for (const url of result.sonarSeen) {
+      const values = [...new URL(url, "http://x").searchParams.values()];
+      expect(values).not.toContain("realproj");
+    }
+    expect(result.sonarSeen.some((url) => url.includes("realproj-pbm-scratch"))).toBe(true);
+    expect(result.report).not.toMatch(/SonarQube issues? (read|searched)/);
+  }, 240_000);
+});
+
 describe("a whole real night against local stand-ins (no network)", () => {
   it("runs in dry-run mode: real ports, one bug fixed and proven, no PR because it was a dry run, the warning everywhere", async () => {
     const world = worldWith({ ...READY, tirion: { ...READY.tirion, timeoutMinutes: 2 } });

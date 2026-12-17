@@ -28,7 +28,7 @@ import { createRunner, runOrResume } from "../workflows/runner.js";
 import { finalizeFile, TRIAGE_WORKFLOW_ID, TRIAGE_WORKFLOW_VERSION, triageDir, triageTools, triageWorkflow } from "../workflows/triage.js";
 import type { FinalizeRecord } from "../workflows/triage.js";
 import { nextLocalTime, nightCapReason } from "./caps.js";
-import { classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
+import { authStopLine, classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
 import { NightInterrupted, signalNameOf } from "./interrupt.js";
 import { recoverNightOrphans, removeNightContainers } from "./orphans.js";
 import type { NightPorts, PortsFactory } from "./ports.js";
@@ -83,7 +83,6 @@ class NightStopped extends Error {
   }
 }
 
-const KEY_REFUSED = "the model API refused the key (HTTP 401 or 403); set a valid ANTHROPIC_API_KEY and run pbm again";
 
 const NIGHT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -326,7 +325,7 @@ class Night {
         const kind = classifyFailure(error);
         const text = this.#redact(describeError(error));
         if (kind === "auth" || kind === "disk") {
-          throw new NightStopped(kind === "auth" ? KEY_REFUSED : `the disk is full: ${text}`, { fatal: true });
+          throw new NightStopped(kind === "auth" ? authStopLine(error, this.#redact) : `the disk is full: ${text}`, { fatal: true });
         }
         if (kind === "infra" && !(await this.#ports.health.check()).ok) {
           if ((await this.#pause(`${name}: ${text}`)) === "deadline") {
@@ -684,7 +683,7 @@ class Night {
       const kind = classifyFailure(error);
       const text = this.#redact(describeError(error));
       if (kind === "auth" || kind === "disk") {
-        throw new NightStopped(kind === "auth" ? KEY_REFUSED : `the disk is full: ${text}`, { fatal: true });
+        throw new NightStopped(kind === "auth" ? authStopLine(error, this.#redact) : `the disk is full: ${text}`, { fatal: true });
       }
       this.#events.append("step.finished", { step: step.step, failed: true, kind, error: text }, { bugKey: key });
       if (kind === "infra" && !(await this.#ports.health.check()).ok) {

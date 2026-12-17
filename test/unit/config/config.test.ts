@@ -190,6 +190,23 @@ describe("loadConfig", () => {
     ]);
   });
 
+  it("reads SonarQube issues by default and accepts readIssues: false as a check only", () => {
+    const sonar = { enabled: true, organization: "o", projectKey: "p" };
+    expect(load([["sources.sonar", sonar]]).config.sources.sonar.readIssues).toBe(true);
+    expect(load([["sources.sonar", { ...sonar, readIssues: false }]]).config.sources.sonar.readIssues).toBe(false);
+  });
+
+  it("refuses readIssues: false with GitHub off, but not a Sonar source that is off", () => {
+    const sonar = { enabled: true, organization: "o", projectKey: "p", readIssues: false };
+    const found = problems([
+      ["sources.github.enabled", false],
+      ["sources.sonar", sonar],
+    ]);
+    expect(found.map((p) => p.path)).toEqual(["sources"]);
+    expect(found[0]?.message).toContain("no source of bugs");
+    expect(() => load([["sources.github.enabled", false], ["sources.sonar", { ...sonar, enabled: false }]])).not.toThrow();
+  });
+
   it("reports a missing file, bad JSON and a non-object file as config errors", () => {
     const dir = tempDir();
     expect(() => loadConfig(join(dir, "missing.json"))).toThrow(/cannot read file/);

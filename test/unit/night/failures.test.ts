@@ -1,12 +1,46 @@
 import { describe, expect, it } from "vitest";
 import { ProviderAuthError, TransientOutageError } from "../../../src/agents/provider.js";
-import { classifyFailure, describeError, FailureTap, NoTerminalStepError } from "../../../src/night/failures.js";
+import { authStopLine, classifyFailure, describeError, FailureTap, NoTerminalStepError } from "../../../src/night/failures.js";
 import { GitError, PatchDoesNotApplyError } from "../../../src/ports/git.js";
 import { SourceAuthError, SourceConfigError, SourceUnavailableError } from "../../../src/ports/source-errors.js";
-import { SonarUnavailableError } from "../../../src/ports/sonar.js";
+import { SonarSetupError, SonarUnavailableError } from "../../../src/ports/sonar.js";
 import { TestBoxError } from "../../../src/ports/testbox.js";
 import { BaselineNotGreenError } from "../../../src/roles/errors.js";
 import { TirionFailedError, TirionOutageError } from "../../../src/roles/tirion-call.js";
+
+describe("authStopLine", () => {
+  const redact = (text: string): string => text.replaceAll("s3cret", "[redacted]");
+
+  it("names the model key only for a ProviderAuthError, also as a cause", () => {
+    expect(authStopLine(new ProviderAuthError(401), redact)).toContain("ANTHROPIC_API_KEY");
+    expect(authStopLine(new Error("step failed", { cause: new ProviderAuthError(403) }), redact)).toContain("ANTHROPIC_API_KEY");
+  });
+
+  it("names the token of the service that refused it", () => {
+    const github = authStopLine(new SourceAuthError("GitHub /repos/a/b/issues refused the token (401)"), redact);
+    expect(github).toContain("GITHUB_TOKEN");
+    expect(github).not.toContain("ANTHROPIC_API_KEY");
+    const sonar = authStopLine(new SourceAuthError("SonarQube /api/issues/search refused the token (403)"), redact);
+    expect(sonar).toContain("SONAR_TOKEN");
+    expect(sonar).not.toContain("ANTHROPIC_API_KEY");
+  });
+
+  it("names the config field of a missing project or repository, redacted", () => {
+    const sonar = authStopLine(new SourceConfigError("SonarQube /api/issues/search was not found (404) s3cret"), redact);
+    expect(sonar).toContain("sources.sonar.projectKey");
+    expect(sonar).toContain("[redacted]");
+    expect(sonar).not.toContain("s3cret");
+    expect(sonar).not.toContain("ANTHROPIC_API_KEY");
+    const github = authStopLine(new SourceConfigError("GitHub /repos/a/b/issues was not found (404)"), redact);
+    expect(github).toContain("target.github.repo");
+    expect(github).not.toContain("ANTHROPIC_API_KEY");
+  });
+
+  it("gives a SonarSetupError's own message", () => {
+    const line = authStopLine(new SonarSetupError('SonarQube has no scratch project "k-pbm-scratch" s3cret'), redact);
+    expect(line).toBe('SonarQube has no scratch project "k-pbm-scratch" [redacted]');
+  });
+});
 
 describe("classifyFailure", () => {
   it("knows a refused key, also when it is the cause of another error", () => {

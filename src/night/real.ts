@@ -226,13 +226,15 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
     let sonar: SonarPort = new SonarDisabled();
     if (sonarSettings.enabled && sonarSettings.projectKey !== undefined) {
       const hostUrl = options.urls?.sonar;
-      const rest = new SonarRest({
-        projectKey: sonarSettings.projectKey,
-        ...(sonarSettings.organization === undefined ? {} : { organization: sonarSettings.organization }),
-        token: sonarToken,
-        ...(hostUrl === undefined ? {} : { baseUrl: hostUrl }),
-        ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-      });
+      const rest = sonarSettings.readIssues
+        ? new SonarRest({
+            projectKey: sonarSettings.projectKey,
+            ...(sonarSettings.organization === undefined ? {} : { organization: sonarSettings.organization }),
+            token: sonarToken,
+            ...(hostUrl === undefined ? {} : { baseUrl: hostUrl }),
+            ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+          })
+        : undefined;
       const scratch = new SonarScratch({
         projectKey: scratchKey(sonarSettings.projectKey),
         ...(sonarSettings.organization === undefined ? {} : { organization: sonarSettings.organization }),

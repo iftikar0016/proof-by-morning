@@ -104,7 +104,7 @@ async function collect(deps: TriageDeps, step: "collect_github" | "collect_sonar
 async function collected(deps: TriageDeps): Promise<{ readonly github: BugReport[]; readonly sonar: BugReport[] }> {
   const github = deps.config.sources.github.enabled ? await collect(deps, "collect_github", () => deps.github.listOpenIssues({ labels: deps.config.sources.github.labels, max: deps.config.sources.github.max })) : [];
   const sonarSettings = deps.config.sources.sonar;
-  const sonar = sonarSettings.enabled ? await collect(deps, "collect_sonar", () => deps.sonar.listOpenIssues({ types: sonarSettings.types, severities: sonarSettings.severities, max: sonarSettings.max })) : [];
+  const sonar = sonarSettings.enabled && sonarSettings.readIssues ? await collect(deps, "collect_sonar", () => deps.sonar.listOpenIssues({ types: sonarSettings.types, severities: sonarSettings.severities, max: sonarSettings.max })) : [];
   return { github, sonar };
 }
 

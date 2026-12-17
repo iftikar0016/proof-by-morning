@@ -25,6 +25,7 @@
     "github": { "enabled": true, "labels": ["bug"], "max": 50 },
     "sonar": {
       "enabled": false,
+      "readIssues": true,
       "organization": "pbm-fixtures",
       "projectKey": "pbm-fixtures_target-ts",
       "types": ["BUG"],
