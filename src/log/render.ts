@@ -1,5 +1,4 @@
 // The human log (SPEC 10.1): one line per event, for a person reading `run.log` at 7 in the morning. Pure; never throws.
-import type { PbmEvent } from "../types.js";
 
 export interface RenderOptions {
   /** IANA time zone of the time column; the machine's own when absent (tests give one). */
@@ -307,7 +306,7 @@ function roleOf(type: string, d: Data): string {
 }
 
 /** One line, no line break in it, for any value: an event nobody understands is still shown. */
-export function renderEvent(event: PbmEvent | unknown, options: RenderOptions = {}): string {
+export function renderEvent(event: unknown, options: RenderOptions = {}): string {
   try {
     const e = dataOf(event);
     const type = typeof e.type === "string" ? e.type : "unknown event";

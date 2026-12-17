@@ -29,6 +29,8 @@ import { finalizeFile, TRIAGE_WORKFLOW_ID, TRIAGE_WORKFLOW_VERSION, triageDir, t
 import type { FinalizeRecord } from "../workflows/triage.js";
 import { nextLocalTime, nightCapReason } from "./caps.js";
 import { authStopLine, classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
+import { Heartbeat } from "./heartbeat.js";
+import type { HeartbeatTimer } from "./heartbeat.js";
 import { NightInterrupted, signalNameOf } from "./interrupt.js";
 import { recoverNightOrphans, removeNightContainers } from "./orphans.js";
 import type { NightPorts, PortsFactory } from "./ports.js";
@@ -42,6 +44,8 @@ export interface NightDeps {
   readonly env: NodeJS.ProcessEnv;
   /** Default: `isPbmProcess`. */
   readonly isOurProcess?: (pid: number) => boolean | Promise<boolean>;
+  /** Drives the heartbeat; default: a real `setInterval` of 15 s. Tests give one they tick by hand. */
+  readonly heartbeatTimer?: HeartbeatTimer;
 }
 
 export interface RunOptions {
@@ -876,6 +880,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
   const ports = deps.makePorts({ nightId, config, stateDir, ledger, events, redact, ...(options.signal === undefined ? {} : { signal: options.signal }) });
   let announced = false;
   let ended = "error";
+  const heartbeat = new Heartbeat(events, deps.heartbeatTimer);
   try {
     let baseSha: string;
     if (resuming) {
@@ -915,6 +920,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
     }
     announce(events, registered, resuming, options.mode, config, previousPid, options.warnings ?? []);
     announced = true;
+    heartbeat.start();
     // Orphans of any night of this state folder, then the moves the ledger holds and the log lacks, all after the announcement
     // (which is what a refused run never gets to) and before any work.
     await recoverOrphans(stateDir, ports, events, config, nightId);
@@ -954,6 +960,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
     const done = await readLedgerOnDisk(stateDir, nightId);
     return { exitCode: 0, lines: done === undefined ? [] : summaryLines(done, config), nightId };
   } finally {
+    heartbeat.stop();
     if (announced) {
       await endProcess(ledger, ended);
     }

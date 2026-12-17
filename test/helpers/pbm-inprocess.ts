@@ -3,6 +3,7 @@ import { main } from "../../src/cli/commands.js";
 import { prepareFakePorts } from "../../src/fakes/index.js";
 import { runNight } from "../../src/night/driver.js";
 import type { NightResult } from "../../src/night/driver.js";
+import type { HeartbeatTimer } from "../../src/night/heartbeat.js";
 import type { NightPorts } from "../../src/night/ports.js";
 import type { PbmWorld } from "./pbm-world.js";
 
@@ -21,9 +22,9 @@ export async function mainIn(world: PbmWorld, args: readonly string[], extra: Re
 }
 
 /** `pbm run --fake` in this process, with the ports of the night changed by `wrap` (to make one of them fail, say). */
-export async function nightIn(world: PbmWorld, wrap: (ports: NightPorts) => NightPorts = (ports) => ports, options: { readonly newNight?: boolean; readonly signal?: AbortSignal } = {}): Promise<NightResult> {
+export async function nightIn(world: PbmWorld, wrap: (ports: NightPorts) => NightPorts = (ports) => ports, options: { readonly newNight?: boolean; readonly signal?: AbortSignal; readonly heartbeatTimer?: HeartbeatTimer } = {}): Promise<NightResult> {
   const loaded = loadConfig(world.configPath);
   const env = world.envFor();
   const factory = await prepareFakePorts(loaded.config, env);
-  return runNight({ config: loaded.config, configHash: loaded.hash, makePorts: (request) => wrap(factory(request)), env }, { mode: "fake", newNight: options.newNight ?? false, ...(options.signal === undefined ? {} : { signal: options.signal }) });
+  return runNight({ config: loaded.config, configHash: loaded.hash, makePorts: (request) => wrap(factory(request)), env, ...(options.heartbeatTimer === undefined ? {} : { heartbeatTimer: options.heartbeatTimer }) }, { mode: "fake", newNight: options.newNight ?? false, ...(options.signal === undefined ? {} : { signal: options.signal }) });
 }

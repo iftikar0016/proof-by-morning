@@ -1156,27 +1156,32 @@ export type EventType =
 | `orphan.killed` | `{ pid, pgid, signal: "SIGTERM" \| "SIGKILL" }` |
 | `orphan.unchecked` | `{ reason, pidfiles }` (`ps` could not be used: nothing was signalled and the pidfiles were kept, 6.5) |
 | `orphan.containers` | `{ removed, note? }` (leftover Docker containers of this night removed, or Docker did not answer, 12.4) |
-| `cap.hit` | `{ cap: string, detail: string }` |
+| `cap.hit` | `{ cap: string, detail?: string, reason?: string, agent?: string }` (as built: the night's cap has `detail`, a Tirion cap `reason`, an agent cap `detail` and `agent`, the draft-PR cap only `cap`) |
+| `sonar.baseline` | `{ issues, seconds }` (the SonarQube baseline of the base commit) |
 | `triage.finished` | `{ bugs: { key, rank, title, members, source }[] }` (titles redacted and cut to 120 chars) |
 | `bug.state` | `{ from: BugState, to: BugState, reason?: string }` |
 | `bug.restarted` | `{ reason }` |
-| `step.started` / `step.finished` | `{ role: "triage" \| "reproducer" \| "fixer" \| "skeptic" \| "reporter", node: string, pass?: number, durationMs?: number, memo?: boolean }` (`memo: true` when the step returned its memo without working) |
-| `tirion.started` / `tirion.finished` | `{ role, try: number, exitCode?, status?, durationMs?, costUsd? }`; `tirion.finished` also has `outcome?` (result-json `outcome.status`) and, when the status is not `ok`, `reason`: one line, redacted, at most 300 characters (for a permission request: "stopped: it asked for a permission", with the tool when stderr names it) |
-| `agent.call` | `{ agent: "triage-agent" \| "skeptic-reviewer" \| "reporter-agent", memo: boolean, requests, waitedMs, durationMs, usable: boolean, inputTokens?, outputTokens?, costUsd? }` |
+| `step.started` / `step.finished` | **As built:** `{ step: "reproduce" \| "fix" \| "skeptic" \| "verdict" \| "publish" \| "question" \| "dispute" \| "unreviewed" \| "giveup", memo?, capped?, reproduced?, files?, rulesPassed?, accepted?, state? }` with `bugKey` and, where it has one, `attempt` in the envelope; `memo: true` when the step returned its memo without working. The driver's `step.finished` for a step that threw is `{ step, failed: true, kind, error }` |
+| `tirion.started` / `tirion.finished` | **As built:** `tirion.started` is `{ role, firstTry }`; `tirion.finished` is `{ role, status, exitCode, tries, waitedMs, costUsd? }` (no `durationMs`; `run.log` shows one when it is there), with `recovered: true` for a call kept after a kill; `tirion.finished` also has `outcome?` (result-json `outcome.status`) and, when the status is not `ok`, `reason`: one line, redacted, at most 300 characters (for a permission request: "stopped: it asked for a permission", with the tool when stderr names it) |
+| `agent.call` | **As built:** `{ agent: "triage-agent" \| "skeptic-reviewer" \| "reporter-agent", requests, waitedMs?, costUsd, memo?: true, tries?, usable?: false, endedBy?: "capped" }` (a memo hit is `{ agent, memo: true, requests: 0, costUsd: 0 }`) |
 | `agent.unusable` | `{ agent, reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped", tries }` |
-| `provider.waiting` | `{ who: "agents" \| "tirion" \| "github" \| "sonar" \| "docker", status?, attempt, delayMs, waitedMs }` |
+| `provider.waiting` | `{ who: "agent:<agent id>" \| "tirion" \| "github" \| "sonar" \| "docker", status?, attempt, delayMs, waitedMs }` |
 | `night.paused` / `night.unpaused` | `{ reason, since }` / `{ pausedMs, checks }` |
 | `night.stopped` | `{ reason, unrecoverable: true }` (bad key, config, disk, lock) |
 | `triage.fallback` | `{ reason }` |
-| `review.result` | `{ veto, capturesReportedBug, specialCasesTest, vetoes, disputed }` (the reason text stays out of events; it is in the ledger as `Untrusted`) |
+| `review.result` | **As built:** `{ vetoed, accepted }` (the reason text stays out of events; it is in the ledger as `Untrusted`) |
 | `review.unusable` | `{ reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped" }` (the bug ends `unreviewed`) |
 | `pr.label_failed` | `{ number, reason }` |
 | `sonar.disagreed` | `{ pr, detail }` |
-| `proof.result` | `{ accepted, rules: { id, pass, detail }[] }` |
+| `proof.result` | **As built:** `{ accepted, reason, rules: { id, pass }[] }` |
 | `pr.opened` | `{ number, url, branch, existed: boolean }` |
 | `question.drafted` | `{ path }` |
 
 **Recovered events (task 10).** An event that the ledger held and the log lacked, written by a later process (6.5), has `data.recovered: true` and `data.happenedAt` (ISO, the ledger's time of the move) besides its usual data; its `ts` is when it was written. This applies to `bug.state`, `pr.opened`, a late `night.started`, and `tirion.finished` of a kept call.
+
+**`run.log`.** `EventLog.append` writes the event to `events.jsonl` first (fsynced), then one line rendered by `renderEvent` (`src/log/render.ts`: `HH:MM:SS  <bug or ->  <role and attempt>  <text>`, local time, control characters and line breaks replaced by spaces, never throws) to `run.log` from the already redacted event. A failure to write `run.log` is ignored; on open, `run.log` is rewritten from `events.jsonl` when its number of lines differs from the number of events.
+
+**Heartbeat.** From the announcement until the night ends, the driver appends `heartbeat` every 15 s from a timer of its own (`src/night/heartbeat.ts`, `unref`ed, injectable as `NightDeps.heartbeatTimer`). It follows the current bug and step from the events, and `waiting` is set between `night.paused` and `night.unpaused` and from a `provider.waiting` until the next event that is not one. It stops itself on `night.finished`, `night.stopped` and `night.interrupted`, and in the driver's `finally`, so no event follows those. The timer is real time: a night on the virtual clock gets none or a few.
 
 Writing: `appendFileSync` of one line with `O_APPEND`. On start, the writer reads the file, drops a trailing partial line (a `kill -9` can cut one), and continues from the last `seq`. Readers ignore a line that does not parse.
 
