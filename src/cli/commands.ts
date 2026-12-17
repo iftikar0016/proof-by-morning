@@ -42,7 +42,34 @@ function safeLine(redact: (text: string) => string, text: string): string {
 }
 
 function oneLine(text: string): string {
-  return cleanText(text).replace(/\s*\n\s*/g, "; ").trim().slice(0, 600);
+  return joinNewlineRuns(cleanText(text)).trim().slice(0, 600);
+}
+
+const WHITESPACE = /\s/;
+
+// Same result as the old replace of every whitespace run that holds a newline with "; " (the old pattern was slow on long runs of spaces).
+// Other whitespace stays as it is. Each character is scanned once, so the time grows in step with the length of the text.
+export function joinNewlineRuns(text: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    if (!WHITESPACE.test(text.charAt(i))) {
+      out += text.charAt(i);
+      i += 1;
+      continue;
+    }
+    let end = i;
+    let sawNewline = false;
+    while (end < text.length && WHITESPACE.test(text.charAt(end))) {
+      if (text.charAt(end) === "\n") {
+        sawNewline = true;
+      }
+      end += 1;
+    }
+    out += sawNewline ? "; " : text.slice(i, end);
+    i = end;
+  }
+  return out;
 }
 
 /**
