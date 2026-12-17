@@ -165,6 +165,7 @@ export type EventType =
   | "heartbeat"
   | "orphan.killed"
   | "orphan.unchecked"
+  | "orphan.containers"
   | "config.changed"
   | "cap.hit"
   | "triage.finished"

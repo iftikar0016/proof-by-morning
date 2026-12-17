@@ -5,6 +5,7 @@ import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { compareCodeUnits } from "../util/compare.js";
+import { dockerEnv, resolveDocker } from "../util/docker.js";
 import { resolveSystemExecutable } from "../util/executables.js";
 
 /** What `bin/pbm-guard.mjs` writes to its pidfile. */
@@ -262,6 +263,95 @@ export async function recoverNightOrphans(stateDir: string, options: NightOrphan
     );
   }
   return { killed };
+}
+
+function allChars(text: string, ok: (char: string) => boolean): boolean {
+  for (const char of text) {
+    if (!ok(char)) {
+      return false;
+    }
+  }
+  return text !== "";
+}
+
+const isDigit = (char: string): boolean => char >= "0" && char <= "9";
+const isKeyChar = (char: string): boolean => isDigit(char) || (char >= "a" && char <= "z") || (char >= "A" && char <= "Z") || char === "-" || char === "_";
+
+/**
+ * Is `name` a container this night made: `pbm-<nightId>-<what>-<n>` with `<what>` a bug key (`gh-12`, `sq-...`) or one of our own words?
+ * A night whose id starts with this one's (`2026-12-18` and `2026-12-18-2`) has names that fail here, because after the prefix
+ * the part must be exactly one of those.
+ */
+export function isNightContainer(name: string, nightId: string): boolean {
+  const prefix = `pbm-${nightId}-`;
+  if (!name.startsWith(prefix)) {
+    return false;
+  }
+  const rest = name.slice(prefix.length);
+  const dash = rest.lastIndexOf("-");
+  if (dash <= 0) {
+    return false;
+  }
+  const what = rest.slice(0, dash);
+  const count = rest.slice(dash + 1);
+  if (count.length > 9 || !allChars(count, isDigit)) {
+    return false;
+  }
+  if (what === "deps" || what === "baseline" || what === "run" || what === "sonar") {
+    return true;
+  }
+  if (what.startsWith("gh-")) {
+    return what.length <= 18 && allChars(what.slice(3), isDigit);
+  }
+  return what.startsWith("sq-") && what.length <= 103 && allChars(what.slice(3), isKeyChar);
+}
+
+function docker(program: string, args: readonly string[]): Promise<{ readonly ok: boolean; readonly stdout: string; readonly error: string }> {
+  return new Promise((resolve) => {
+    try {
+      execFile(program, [...args], { env: dockerEnv(), timeout: 60_000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+        resolve({ ok: error === null, stdout, error: error === null ? "" : (stderr.trim() || error.message).slice(0, 200) });
+      });
+    } catch (error) {
+      resolve({ ok: false, stdout: "", error: error instanceof Error ? error.message.slice(0, 200) : "docker could not be started" });
+    }
+  });
+}
+
+export interface ContainerSweep {
+  readonly removed: readonly string[];
+  /** Set when Docker did not answer: noted, never fatal here. */
+  readonly note?: string;
+}
+
+/** Removes the containers a dead run of THIS night left (`pbm-<nightId>-...`); the names are checked again here, whatever the filter says. */
+export async function removeNightContainers(nightId: string, options: { readonly dockerProgram?: string } = {}): Promise<ContainerSweep> {
+  let program: string;
+  try {
+    program = options.dockerProgram ?? resolveDocker();
+  } catch {
+    return { removed: [], note: "Docker is not installed, so no leftover containers were looked for" };
+  }
+  const literal = nightId.split(".").join("\\.");
+  const listed = await docker(program, ["ps", "-a", "--filter", `name=^pbm-${literal}-`, "--format", "{{.Names}}"]);
+  if (!listed.ok) {
+    return { removed: [], note: `Docker did not answer, so no leftover containers were looked for: ${listed.error}` };
+  }
+  const removed: string[] = [];
+  let note: string | undefined;
+  for (const line of listed.stdout.split("\n")) {
+    const name = line.trim();
+    if (name === "" || !isNightContainer(name, nightId)) {
+      continue;
+    }
+    const gone = await docker(program, ["rm", "-f", name]);
+    if (gone.ok) {
+      removed.push(name);
+    } else {
+      note = `a leftover container could not be removed: ${name}: ${gone.error}`;
+    }
+  }
+  return { removed, ...(note === undefined ? {} : { note }) };
 }
 
 export interface Sweeper {
