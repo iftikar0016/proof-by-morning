@@ -346,14 +346,12 @@ describe("OmegaTirionAdapter: environment", () => {
 
   it("gives fake-tirion the allowlist, Omega's own variables and the host's PATH, and nothing else", async () => {
     vi.stubEnv("PBM_TIRION_PROVIDER_KEY", "tirion-key-for-test");
-    vi.stubEnv("TIRION_VORTEX_PROJECT", "demo");
     vi.stubEnv("LC_ALL", "C");
     const rig = makeRig(tempDir, [{}], { processEnv: process.env });
     await rig.adapter.run(rig.request());
     const keys = rig.readCalls()[0]?.envKeys ?? [];
     for (const name of [
       "PBM_TIRION_PROVIDER_KEY",
-      "TIRION_VORTEX_PROJECT",
       "TIRION_HOME",
       "HOME",
       "TIRION_SESSION_COST_CAP_USD",
@@ -371,7 +369,7 @@ describe("OmegaTirionAdapter: environment", () => {
     expect(keys).not.toContain("PBM_GUARD_PIDFILE");
     expect(keys).not.toContain("PBM_GUARD_PARENT_PID");
     const known = new Set([
-      "PBM_TIRION_PROVIDER_KEY", "TIRION_VORTEX_PROJECT", "TIRION_HOME", "HOME", "TIRION_SESSION_COST_CAP_USD",
+      "PBM_TIRION_PROVIDER_KEY", "TIRION_HOME", "HOME", "TIRION_SESSION_COST_CAP_USD",
       "TIRION_DISABLE_TELEMETRY", "TIRION_DISABLE_UPDATE_CHECK", "TIRION_DISABLE_SELF_UPDATE",
       "TERM", "NO_COLOR", "PATH", "FAKE_TIRION_SCRIPT", "FAKE_TIRION_CALLS",
       // set by Omega's sandbox or the platform, not by us

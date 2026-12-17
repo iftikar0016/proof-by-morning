@@ -104,8 +104,7 @@ describe("tirionEnv", () => {
     HOME: "/Users/someone",
     PATH: "/usr/bin",
     PBM_TIRION_PROVIDER_KEY: "tirion-key",
-    TIRION_VORTEX_TOKEN: "vortex-token",
-    TIRION_VORTEX_PROJECT: "proj",
+    TIRION_VORTEX_TOKEN: "no-longer-passed",
     TIRION_HOME: "/Users/someone/.tirion",
     TIRION_SESSION_COST_CAP_USD: "999",
     OTHER: "x",
@@ -127,8 +126,6 @@ describe("tirionEnv", () => {
         "TIRION_DISABLE_UPDATE_CHECK",
         "TIRION_HOME",
         "TIRION_SESSION_COST_CAP_USD",
-        "TIRION_VORTEX_PROJECT",
-        "TIRION_VORTEX_TOKEN",
       ].sort(),
     );
   });
@@ -151,9 +148,9 @@ describe("tirionEnv", () => {
     expect(tirionHome(config, "/base")).toBe("/base/.pbm/tirion-home");
   });
 
-  it("passes the provider key and Vortex variables through, and the guard pidfile", () => {
+  it("passes the provider key through, and the guard pidfile, and no Vortex variable", () => {
     expect(env.PBM_TIRION_PROVIDER_KEY).toBe("tirion-key");
-    expect(env.TIRION_VORTEX_TOKEN).toBe("vortex-token");
+    expect(Object.keys(env).filter((name) => name.includes("VORTEX"))).toEqual([]);
     expect(env.PBM_GUARD_PIDFILE).toBe("/guards/x.json");
     expect(env.PBM_GUARD_PARENT_PID).toBe("4242");
   });

@@ -88,11 +88,6 @@ export function tirionEnv(
   if (providerKey !== undefined && providerKey !== "") {
     env.PBM_TIRION_PROVIDER_KEY = providerKey;
   }
-  for (const [name, value] of Object.entries(processEnv)) {
-    if (name.startsWith("TIRION_VORTEX_") && value !== undefined && value !== "") {
-      env[name] = value;
-    }
-  }
   env.TIRION_HOME = home;
   env.HOME = join(home, "home");
   env.TIRION_SESSION_COST_CAP_USD = formatUsd(Math.min(config.tirion.maxUsdPerCall, remainingUsd));

@@ -164,7 +164,7 @@ exit 0:  session=succeeded exitCode=0
 exit 1:  session=failed    exitCode=1
 exit 75: session=failed    exitCode=75
    child saw: argv=["--prompt","fix bug 7",...] stdin="TASK ON STDIN: reproduce bug 7" secretVisible=false profileVar=demo-project
-   envKeys=HOME,OMEGA_SUBAGENT_DEPTH,PATH,TEMP,TIRION_VORTEX_PROJECT,TMP,TMPDIR,_OMEGA_SBX_REAP_ID,__CF_USER_TEXT_ENCODING
+   envKeys=HOME,OMEGA_SUBAGENT_DEPTH,PATH,TEMP,TMP,TMPDIR,_OMEGA_SBX_REAP_ID,__CF_USER_TEXT_ENCODING
 timeout 1000ms (hang + grandchild): session=timed_out exitCode=1 timedOut=true
    after timeout: child alive=false, grandchild alive=false
 cancel: session=cancelled exitCode=130 cancelled=true
@@ -1232,11 +1232,11 @@ GitHub issue text (and, to a lesser degree, SonarQube messages and the target re
 | Secret | Who holds it | Never given to |
 |---|---|---|
 | `GITHUB_TOKEN` | orchestrator process; passed only to the `git push` child as an askpass env var for that one call, and to the GitHub REST client | Tirion, tests, the guard |
-| `SONAR_TOKEN` | orchestrator (`SonarPort`) | Tirion (it gets `TIRION_VORTEX_TOKEN`, which may be a narrower token), tests |
+| `SONAR_TOKEN` | orchestrator (`SonarPort`) | Tirion, tests |
 | Anthropic key for Omega agents (`ANTHROPIC_API_KEY`) | orchestrator, used only by Omega's provider inside the agent wrapper | Tirion, tests, the guard, logs |
 | Model provider key for Tirion (`PBM_TIRION_PROVIDER_KEY`; may hold the same Anthropic key) | Tirion only; its settings name this variable as the key source; `hide_credentials_from_commands = true` keeps it from commands Tirion runs (3.11) | tests, GitHub, logs |
 
-- Tirion runs with `inheritEnv: false` [verified: a parent secret was not visible, 3.5] and an explicit `env` allowlist: `PBM_TIRION_PROVIDER_KEY`, `TIRION_VORTEX_*`, `TIRION_HOME` and `HOME` (next point), `TIRION_SESSION_COST_CAP_USD`, `TIRION_DISABLE_TELEMETRY=1`, `TIRION_DISABLE_UPDATE_CHECK=1`, `TIRION_DISABLE_SELF_UPDATE=1`, `PBM_GUARD_PIDFILE`, `TERM=dumb`, `NO_COLOR=1`. `ANTHROPIC_API_KEY` is not on the list unless it is the variable Tirion's settings name. `ANTHROPIC_BASE_URL` is never passed: Tirion would use it and the request can fail with a 404 (3.11). `tirionEnv` refuses to build an environment when the night has no money left, rather than send a cap of 0, which Tirion might read as no cap.
+- Tirion runs with `inheritEnv: false` [verified: a parent secret was not visible, 3.5] and an explicit `env` allowlist: `PBM_TIRION_PROVIDER_KEY`, `PATH` (the folder of the running Node plus the system folders, never the user's own), `TIRION_HOME` and `HOME` (next point), `TIRION_SESSION_COST_CAP_USD`, `TIRION_DISABLE_TELEMETRY=1`, `TIRION_DISABLE_UPDATE_CHECK=1`, `TIRION_DISABLE_SELF_UPDATE=1`, `PBM_GUARD_PIDFILE`, `TERM=dumb`, `NO_COLOR=1`. `ANTHROPIC_API_KEY` is not on the list unless it is the variable Tirion's settings name. `ANTHROPIC_BASE_URL` is never passed: Tirion would use it and the request can fail with a 404 (3.11). `tirionEnv` refuses to build an environment when the night has no money left, rather than send a cap of 0, which Tirion might read as no cap.
 - `TIRION_HOME` for Tirion is `config.tirion.home` (`.pbm/tirion-home`), and `HOME` is `<that>/home`. Tirion keeps settings, auth and state under `TIRION_HOME` (3.11, honoured by `tirion storage paths`), so the user's `~/.tirion` is never read or changed, and `$HOME` does not lead to `~/.ssh` or `~/.config/gh`. A profile `env.HOME` overrides the sandbox's `HOME` [verified, 3.9]. `pbm setup` writes `<home>/config/user-settings.toml` with: the provider profile reading `PBM_TIRION_PROVIDER_KEY` from the environment [syntax unverified, task 02], `permissions.shell_sandbox.hide_credentials_from_commands = true`, no MCP servers, telemetry off, and the Vortex connection. Tirion's own shell sandbox runs with `--shell-sandbox required` (deny-default Seatbelt profile on macOS, per `doctor`). None of this stops Tirion's own process from opening absolute paths; see 12.5.
 - The target clone at `target.repoPath` is dedicated to pbm: its `origin` URL has no credentials and it has no credential helper configured (`pbm setup` checks with `git config --get-regexp credential` and refuses if one is set). Worktrees share this clone's `.git/config`, so this matters.
 - The orchestrator never logs its environment; redaction (10.4) covers accidents.
