@@ -10,6 +10,7 @@ Run a coding CLI through Omega's `SubagentSupervisor` the way the spike proved w
 
 ## Files
 
+- `sonar-project.properties`: add `bin` back to `sonar.sources` (task 03 follow-up set it to `src` because `bin/` did not exist yet), now that `bin/pbm-guard.mjs` exists.
 - `bin/pbm-guard.mjs`: exactly as SPEC 5.6 describes (plain JS, no dependencies). Writes its pidfile from `PBM_GUARD_PIDFILE`, runs the command in its own process group, kills the group when its parent changes, forwards signals, exits with the child's code.
 - `src/ports/tirion.ts`: `TirionPort`, `TirionRequest`, `TirionResult` from SPEC 4.2.
 - `src/adapters/tirion-omega.ts`: `OmegaTirionAdapter` built on `SubagentSupervisor` (stable `supervisorId: "pbm-<nightId>"`), `FileSubagentSessionStore`, `LocalSandbox({ mode: "local", root: worktree, inheritEnv: false })` and `createShellSubagentProfile`. Status mapping and exit-75 retry as in SPEC 5.6 (make the retry waits injectable so tests do not sleep). The env allowlist from SPEC 12.2 (with `TIRION_HOME`, `HOME`, the cost-cap and telemetry variables) is built by an exported pure function `tirionEnv(processEnv, config, remainingUsd)`. The argv of SPEC 5.6 is built by an exported pure function `tirionArgs(...)`. The prompt goes on stdin (`--prompt -`); results are read from `--result-file` and `--output-last-message`, with exit codes 143 and 130 mapped as SPEC 5.6.
