@@ -1,9 +1,11 @@
-// GitHub's REST API for the triage backlog (task 11): open issues, not pull requests, read through `getJson`.
+// GitHub's REST API: the triage backlog (task 11, open issues read through `getJson`) and the draft PR (task 13). The adapter
+// sends exactly four requests: GET issues, GET pulls, POST pulls (draft) and POST issue labels. It never merges, approves,
+// closes or marks a PR ready.
 import { z } from "zod";
 import type { GitHubPort, OpenPr } from "../ports/github.js";
 import { SourceUnavailableError } from "../ports/source-errors.js";
 import type { BugReport } from "../types.js";
-import { getJson } from "./http-json.js";
+import { getJson, PostAnswerLostError, postJson } from "./http-json.js";
 import type { JsonSource } from "./http-json.js";
 
 const DEFAULT_BASE_URL = "https://api.github.com";
@@ -19,6 +21,37 @@ export interface GitHubRestOptions {
   readonly baseUrl?: string;
   readonly fetch?: typeof fetch;
   readonly sleep?: (ms: number) => Promise<void>;
+  /** Told when a label could not be added to a PR that was opened; the step goes on. The message names no token. */
+  readonly onLabelFailure?: (number: number, message: string) => void;
+}
+
+const MARKER_START = "<!-- pbm:";
+
+const pullSchema = z.object({
+  number: z.number().int().positive(),
+  html_url: z.string().optional(),
+  body: z.string().nullable(),
+  head: z.object({ ref: z.string(), sha: z.string().min(1), repo: z.object({ full_name: z.string() }).nullable() }),
+});
+
+const createdSchema = z.object({
+  number: z.number().int().positive(),
+  html_url: z.string().optional(),
+  draft: z.boolean().optional(),
+});
+
+const refusalSchema = z.object({ errors: z.array(z.unknown()).optional() });
+
+/** True when a 422 answer says a pull request already exists for the branch. */
+function saysPrExists(body: unknown): boolean {
+  const parsed = refusalSchema.safeParse(body);
+  if (!parsed.success) {
+    return false;
+  }
+  return (parsed.data.errors ?? []).some((error) => {
+    const message = typeof error === "object" && error !== null ? (error as { message?: unknown }).message : undefined;
+    return typeof message === "string" && message.toLowerCase().includes("pull request already exists");
+  });
 }
 
 const issueSchema = z.object({
@@ -39,10 +72,14 @@ export class GitHubRest implements GitHubPort {
   readonly #owner: string;
   readonly #repo: string;
   readonly #issuesPath: string;
+  readonly #pullsPath: string;
+  readonly #onLabelFailure: ((number: number, message: string) => void) | undefined;
 
   constructor(options: GitHubRestOptions) {
     this.#owner = options.owner;
     this.#repo = options.repo;
+    this.#onLabelFailure = options.onLabelFailure;
+    this.#pullsPath = `/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/pulls`;
     this.#issuesPath = `/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/issues`;
     this.#source = {
       service: "GitHub",
@@ -69,14 +106,105 @@ export class GitHubRest implements GitHubPort {
     return [...byKey.values()].sort(newestFirst).slice(0, q.max);
   }
 
-  /** Task 13. */
-  findOpenPrByHead(): Promise<OpenPr | undefined> {
-    throw new Error("not implemented (task 13)");
+  /**
+   * The open PR whose head is `branch` of this repository. GitHub ignores a malformed `head` filter and then lists every open PR,
+   * so the head branch name and the head repository of each entry are compared here, exactly (the repository without regard to case).
+   */
+  async findOpenPrByHead(branch: string): Promise<OpenPr | undefined> {
+    const body = await getJson(this.#source, this.#pullsPath, { state: "open", head: `${this.#owner}:${branch}`, per_page: PAGE_SIZE });
+    const entries = pageSchema.safeParse(body);
+    if (!entries.success) {
+      throw new SourceUnavailableError(`GitHub ${this.#pullsPath} answered with something unexpected`);
+    }
+    const wanted = `${this.#owner}/${this.#repo}`.toLowerCase();
+    let fit = 0;
+    let found: OpenPr | undefined;
+    for (const raw of entries.data) {
+      const parsed = pullSchema.safeParse(raw);
+      if (!parsed.success) {
+        continue;
+      }
+      fit += 1;
+      const { head } = parsed.data;
+      if (found === undefined && head.ref === branch && head.repo !== null && head.repo.full_name.toLowerCase() === wanted) {
+        found = { number: parsed.data.number, url: this.#prUrl(parsed.data.html_url, parsed.data.number), headSha: head.sha, body: parsed.data.body ?? "" };
+      }
+    }
+    if (entries.data.length > 0 && fit === 0) {
+      throw new SourceUnavailableError(`GitHub ${this.#pullsPath} answered with no pull request that fits the expected shape`);
+    }
+    return found;
   }
 
-  /** Task 13. */
-  openDraftPr(): Promise<{ readonly number: number; readonly url: string }> {
-    throw new Error("not implemented (task 13)");
+  /**
+   * Opens the PR as a draft, then adds the labels. The POST is sent once: after a lost answer, or a 422 that says a PR exists, the
+   * PR found for the branch is used only if its head sha is `headSha` and its body holds the marker (the first line of `body`).
+   * A label that cannot be added does not fail the step; `onLabelFailure` is told.
+   */
+  async openDraftPr(p: {
+    readonly branch: string;
+    readonly base: string;
+    readonly title: string;
+    readonly body: string;
+    readonly labels: readonly string[];
+    readonly headSha: string;
+  }): Promise<{ readonly number: number; readonly url: string }> {
+    const marker = p.body.split("\n", 1)[0] ?? "";
+    const ours = async (cause: Error): Promise<{ readonly number: number; readonly url: string }> => {
+      const existing = await this.findOpenPrByHead(p.branch);
+      if (existing === undefined) {
+        throw cause;
+      }
+      if (!marker.startsWith(MARKER_START) || !existing.body.includes(marker) || existing.headSha !== p.headSha) {
+        throw new SourceUnavailableError(`GitHub ${this.#pullsPath}: a pull request for the branch exists that is not this night's (#${existing.number})`);
+      }
+      await this.#label(existing.number, p.labels);
+      return { number: existing.number, url: existing.url };
+    };
+
+    let answer: { readonly status: number; readonly body: unknown };
+    try {
+      answer = await postJson(this.#source, this.#pullsPath, { title: p.title, head: p.branch, base: p.base, body: p.body, draft: true });
+    } catch (error) {
+      if (error instanceof PostAnswerLostError) {
+        return ours(error);
+      }
+      throw error;
+    }
+    if (answer.status === 422) {
+      const refusal = new SourceUnavailableError(`GitHub ${this.#pullsPath} refused the pull request (422)`);
+      if (!saysPrExists(answer.body)) {
+        throw refusal;
+      }
+      return ours(refusal);
+    }
+    const created = createdSchema.safeParse(answer.body);
+    if (!created.success) {
+      throw new SourceUnavailableError(`GitHub ${this.#pullsPath} answered with something unexpected`);
+    }
+    if (created.data.draft !== true) {
+      throw new Error(`GitHub opened pull request #${created.data.number} and it is not a draft: it was left as it is`);
+    }
+    await this.#label(created.data.number, p.labels);
+    return { number: created.data.number, url: this.#prUrl(created.data.html_url, created.data.number) };
+  }
+
+  async #label(number: number, labels: readonly string[]): Promise<void> {
+    if (labels.length === 0) {
+      return;
+    }
+    try {
+      const answer = await postJson(this.#source, `/repos/${encodeURIComponent(this.#owner)}/${encodeURIComponent(this.#repo)}/issues/${number}/labels`, { labels });
+      if (answer.status !== 200 && answer.status !== 201) {
+        this.#onLabelFailure?.(number, `GitHub refused the labels (${answer.status})`);
+      }
+    } catch (error) {
+      this.#onLabelFailure?.(number, error instanceof Error ? error.message : "unknown error");
+    }
+  }
+
+  #prUrl(text: string | undefined, number: number): string {
+    return githubUrl(text) ?? `https://github.com/${encodeURIComponent(this.#owner)}/${encodeURIComponent(this.#repo)}/pull/${number}`;
   }
 
   /** Pages of one listing, until `max` issues are found, a page is short, or `MAX_PAGES` pages have been read. */

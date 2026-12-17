@@ -187,6 +187,7 @@ export type EventType =
   | "review.unusable"
   | "proof.result"
   | "pr.opened"
+  | "pr.label_failed"
   | "question.drafted"
   | "sonar.disagreed";
 

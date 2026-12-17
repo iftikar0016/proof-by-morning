@@ -279,10 +279,4 @@ describe("GitHubRest.listOpenIssues: failures", () => {
     expect(downError).toBeInstanceOf(SourceUnavailableError);
     expect((downError as Error).message).not.toContain(TOKEN);
   });
-
-  it("reports findOpenPrByHead and openDraftPr as not implemented until task 13", () => {
-    const gh = new GitHubRest({ owner: "o", repo: "r" });
-    expect(() => gh.findOpenPrByHead()).toThrow("not implemented (task 13)");
-    expect(() => gh.openDraftPr()).toThrow("not implemented (task 13)");
-  });
 });

@@ -844,7 +844,7 @@ Attempt numbers are derived from disk, never from a counter in memory, so a re-r
 |---|---|---|---|
 | Branch on the remote | `pbm/<bugKey>` (one per bug, not per attempt) | `git ls-remote origin refs/heads/pbm/<bugKey>` | Same sha as ours: skip push. Any other sha, or an open PR on the branch without this night's marker or at another sha: do not touch it; state `publish_skipped_cap` with reason `branch exists`. (Built differently, task 08: no `--force-with-lease`. The commit is deterministic, so a branch of ours that differs can only be someone else's, and `GitPort.pushBranch` never forces.) |
 | Commit | Deterministic: tree from `baseSha` + `test.patch` + `fix-a<n>.patch`; message from a template with no outside text (`fix: <key>`, the night id: 10.4); author and committer `Proof by Morning <pbm@users.noreply.github.com>`; both dates = the ledger's `startedAt` | none needed | The same inputs give the same sha, so a re-run produces an identical commit. |
-| Draft PR | head branch `pbm/<bugKey>`; body contains `<!-- pbm:key=<bugKey> night=<nightId> -->` | `findOpenPrByHead("pbm/<bugKey>")` | Record its number and URL; do not create another. Count it toward the cap only if its marker names this night. |
+| Draft PR | head branch `pbm/<bugKey>`; body contains `<!-- pbm:key=<bugKey> night=<nightId> -->` | `findOpenPrByHead("pbm/<bugKey>")` | Record its number and URL; do not create another. Count it toward the cap only if its marker names this night. **As built (task 13):** `findOpenPrByHead` is `GET /repos/{o}/{r}/pulls?state=open&head={owner}:{branch}` and compares the head branch name and head repository of every entry itself (GitHub ignores a malformed filter and lists everything). `openDraftPr` is `POST /repos/{o}/{r}/pulls` with `draft: true`, then `POST /repos/{o}/{r}/issues/{n}/labels`. A POST is sent once: after a lost answer (no answer, time limit, 5xx, cut-short answer) or a 422 that says a PR already exists, `findOpenPrByHead` is asked, and that PR is used only if its head sha is the commit's and its body holds the marker (the first line of the body we sent); any other PR on the branch fails the step, and no PR means the original fault is thrown. A rate limit (429, or a 403 that says so) refused the request and is waited out and sent again. An answer whose `draft` is not `true` throws. A 401 or 403 is `SourceAuthError`. A label that cannot be added does not fail the step: the PR is returned and `pr.label_failed` is logged. The adapter sends only `GET pulls`, `GET issues`, `POST pulls` and `POST issues/{n}/labels`; nothing in the code merges, approves, closes or marks a PR ready. |
 | PR count | `ledger.counters.prsOpened` | read the ledger; at `>= maxDraftPrs` skip | Incremented in the same atomic ledger write that records the PR. If a crash lands between the GitHub call and the ledger write, the re-run finds the PR by head (row above) and records it then. |
 | Question draft | `runs/<id>/questions/<bugKey>.md` | none needed | Overwritten with identical content. |
 | Issue comment | none: never posted in v1 | | |
@@ -1140,7 +1140,7 @@ export type EventType =
   | "tirion.started" | "tirion.finished"
   | "agent.call" | "agent.unusable" | "provider.waiting" | "night.paused" | "night.unpaused" | "night.stopped"
   | "triage.fallback" | "review.result" | "review.unusable"
-  | "proof.result" | "pr.opened" | "question.drafted" | "sonar.disagreed";
+  | "proof.result" | "pr.opened" | "pr.label_failed" | "question.drafted" | "sonar.disagreed";
 ```
 
 `data` by type (all fields required unless marked `?`):
@@ -1169,6 +1169,7 @@ export type EventType =
 | `triage.fallback` | `{ reason }` |
 | `review.result` | `{ veto, capturesReportedBug, specialCasesTest, vetoes, disputed }` (the reason text stays out of events; it is in the ledger as `Untrusted`) |
 | `review.unusable` | `{ reason: "refusal" \| "cut_off" \| "invalid" \| "stale" \| "rejected" \| "capped" }` (the bug ends `unreviewed`) |
+| `pr.label_failed` | `{ number, reason }` |
 | `sonar.disagreed` | `{ pr, detail }` |
 | `proof.result` | `{ accepted, rules: { id, pass, detail }[] }` |
 | `pr.opened` | `{ number, url, branch, existed: boolean }` |

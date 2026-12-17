@@ -30,8 +30,49 @@ export interface JsonSource {
 export type JsonQuery = Readonly<Record<string, string | number>>;
 
 type Outcome =
-  | { readonly kind: "answer"; readonly body: unknown }
-  | { readonly kind: "retry"; readonly why: string; readonly retryAfterMs?: number | undefined };
+  | { readonly kind: "answer"; readonly body: unknown; readonly status: number }
+  | { readonly kind: "retry"; readonly why: string; readonly limited: boolean; readonly retryAfterMs?: number | undefined };
+
+/** What a POST sends: a JSON body, once. */
+interface Post {
+  readonly body: string;
+}
+
+/**
+ * A POST was sent and its answer was lost (no answer, a time limit, a 5xx, an answer cut short): the server may or may not have
+ * acted. The request is never sent again here; the caller must look at what exists first.
+ */
+export class PostAnswerLostError extends SourceUnavailableError {
+  constructor(message: string) {
+    super(message);
+    this.name = "PostAnswerLostError";
+  }
+}
+
+/**
+ * POST `body` as JSON to `path`, once. A rate limit (429, or a 403 that says so) means the request was refused, so it is sent
+ * again after the wait, as `getJson` does; any other fault that leaves the result unknown throws `PostAnswerLostError`. Answers
+ * 2xx and 422 are returned with their status; the rest throws as in `getJson`. A redirect is never followed.
+ */
+export async function postJson(source: JsonSource, path: string, body: unknown): Promise<{ readonly status: number; readonly body: unknown }> {
+  const url = new URL(path, source.baseUrl);
+  const post: Post = { body: JSON.stringify(body) };
+  const sleep = source.sleep ?? ((ms: number) => delay(ms));
+  let attempt = 0;
+  let outcome = await send(source, url, url.pathname, post);
+  while (outcome.kind === "retry") {
+    if (!outcome.limited) {
+      throw new PostAnswerLostError(`${source.service} ${url.pathname} was sent, but the answer was lost: ${outcome.why}`);
+    }
+    if (attempt >= RETRY_DELAYS_MS.length) {
+      throw new SourceUnavailableError(`${source.service} ${url.pathname} was rate limited after ${attempt + 1} requests`);
+    }
+    await sleep(outcome.retryAfterMs ?? RETRY_DELAYS_MS[attempt] ?? 0);
+    attempt += 1;
+    outcome = await send(source, url, url.pathname, post);
+  }
+  return { status: outcome.status, body: outcome.body };
+}
 
 /**
  * GET `path` on `source.baseUrl` with `query`, retried as task 11 says (four requests in all). Returns the parsed body,
@@ -57,7 +98,7 @@ export async function getJson(source: JsonSource, path: string, query: JsonQuery
   return outcome.body;
 }
 
-async function send(source: JsonSource, first: URL, path: string): Promise<Outcome> {
+async function send(source: JsonSource, first: URL, path: string, post?: Post): Promise<Outcome> {
   const label = `${source.service} ${path}`;
   const origin = new URL(source.baseUrl).origin;
   let url = first;
@@ -65,14 +106,17 @@ async function send(source: JsonSource, first: URL, path: string): Promise<Outco
   for (;;) {
     let response: Response;
     try {
-      response = await (source.fetch ?? fetch)(url, requestInit(source));
+      response = await (source.fetch ?? fetch)(url, requestInit(source, post));
     } catch (error) {
-      return { kind: "retry", why: `no answer (${faultName(error)})` };
+      return { kind: "retry", why: `no answer (${faultName(error)})`, limited: false };
     }
     if (!REDIRECT_STATUSES.has(response.status)) {
-      return answerOf(response, label);
+      return answerOf(response, label, post !== undefined);
     }
     await discard(response);
+    if (post !== undefined) {
+      throw new SourceUnavailableError(`${label} answered ${response.status}: a POST is not sent anywhere else`);
+    }
     const location = response.headers.get("location");
     if (location === null) {
       throw new SourceUnavailableError(`${label} answered ${response.status} without a location`);
@@ -94,7 +138,7 @@ async function send(source: JsonSource, first: URL, path: string): Promise<Outco
   }
 }
 
-async function answerOf(response: Response, label: string): Promise<Outcome> {
+async function answerOf(response: Response, label: string, isPost: boolean): Promise<Outcome> {
   const status = response.status;
   const hasRetryAfter = response.headers.get("retry-after") !== null;
   const retryAfter = retryAfterMs(response.headers.get("retry-after"));
@@ -111,24 +155,31 @@ async function answerOf(response: Response, label: string): Promise<Outcome> {
     await discard(response);
     throw new SourceConfigError(`${label} answered 410 (gone): issues are switched off for it`);
   }
+  if (isPost && !rateLimited && status >= 500) {
+    await discard(response);
+    return { kind: "retry", why: `server error (${status})`, limited: false };
+  }
   if (rateLimited || status >= 500) {
     await discard(response);
     if (retryAfter !== undefined && retryAfter > MAX_RETRY_AFTER_MS) {
       throw new SourceUnavailableError(`${label} asked to wait ${Math.ceil(retryAfter / 1000)} s (${status}); not waiting that long`);
     }
-    return { kind: "retry", why: rateLimited ? `rate limited (${status})` : `server error (${status})`, retryAfterMs: retryAfter };
+    return { kind: "retry", why: rateLimited ? `rate limited (${status})` : `server error (${status})`, limited: rateLimited, retryAfterMs: retryAfter };
+  }
+  if (isPost && status === 422) {
+    return { kind: "answer", status, body: await readAnswer(response, label) };
   }
   if (status < 200 || status > 299) {
     await discard(response);
     throw new SourceUnavailableError(`${label} answered ${status}`);
   }
   try {
-    return { kind: "answer", body: await readAnswer(response, label) };
+    return { kind: "answer", status, body: await readAnswer(response, label) };
   } catch (error) {
     if (error instanceof SourceUnavailableError) {
       throw error;
     }
-    return { kind: "retry", why: `answer cut short (${faultName(error)})` };
+    return { kind: "retry", why: `answer cut short (${faultName(error)})`, limited: false };
   }
 }
 
@@ -166,12 +217,16 @@ function tooLarge(label: string): SourceUnavailableError {
   return new SourceUnavailableError(`${label} answered with more than ${MAX_ANSWER_BYTES / (1024 * 1024)} MB`);
 }
 
-function requestInit(source: JsonSource): RequestInit {
+function requestInit(source: JsonSource, post?: Post): RequestInit {
   const headers: Record<string, string> = { accept: "application/json", "user-agent": "proof-by-morning", ...source.headers };
+  if (post !== undefined) {
+    headers["content-type"] = "application/json";
+  }
   if (source.token !== undefined && source.token !== "") {
     headers["authorization"] = `Bearer ${source.token}`;
   }
-  return { method: "GET", redirect: "manual", headers, signal: AbortSignal.timeout(source.timeoutMs ?? DEFAULT_TIMEOUT_MS) };
+  const signal = AbortSignal.timeout(source.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  return post === undefined ? { method: "GET", redirect: "manual", headers, signal } : { method: "POST", redirect: "manual", headers, body: post.body, signal };
 }
 
 /** `Retry-After` in seconds, as milliseconds; undefined when absent or not a whole number of seconds. */
