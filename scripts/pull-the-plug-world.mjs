@@ -5,7 +5,7 @@
 //   node scripts/pull-the-plug-world.mjs build <scratch>                  "key path" lines (dir, config, state, runs, hang)
 //   node scripts/pull-the-plug-world.mjs pids <scratch>                   "guard <pid> <pidfile>" and "tirion <pid>" lines
 //   node scripts/pull-the-plug-world.mjs check <scratch> <killedPid>      "ok ..." and "FAILED ..." lines; exit 1 if one failed
-//   node scripts/pull-the-plug-world.mjs log <scratch> <type>             one line per event, from the first one of <type> on
+//   node scripts/pull-the-plug-world.mjs log <scratch> <type>             one line per event, from the first one of <type> on, with its step, role or state, memo and recovered
 
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
@@ -175,6 +175,24 @@ function check(scratch, killedPidText) {
   }
 }
 
+/** What a viewer needs from an event's data: its step, role or target state, and whether it was a memo or a recovery. */
+function details(event) {
+  const data = event.data ?? {};
+  const out = [];
+  for (const key of ["step", "role", "to"]) {
+    if (typeof data[key] === "string") {
+      out.push(`${key}=${data[key]}`);
+    }
+  }
+  if (data.memo === true) {
+    out.push("memo: true");
+  }
+  if (data.recovered === true) {
+    out.push("recovered: true");
+  }
+  return out;
+}
+
 function log(scratch, type) {
   const events = eventsOf(worldPaths(scratch));
   const start = events.findIndex((event) => event.type === type);
@@ -182,7 +200,7 @@ function log(scratch, type) {
     throw new Error(`no ${type} event in the log`);
   }
   for (const event of events.slice(start)) {
-    console.log(`${event.seq} ${event.ts} ${event.type} ${event.bugKey ?? "-"}`);
+    console.log([`${event.seq}`, event.ts, event.type, event.bugKey ?? "-", ...details(event)].join(" "));
   }
 }
 
