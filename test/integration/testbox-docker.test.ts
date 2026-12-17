@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DockerTestBox, installArgs, testRunArgs } from "../../src/adapters/testbox-docker.js";
@@ -49,6 +49,8 @@ function world(): World {
         uid: 1000,
         gid: 1000,
         pollMs: 10,
+        platform: "linux",
+        arch: "x64",
         ...extra,
       }),
     worktree: (name = "gh-7/proof", lock = "{}") => {
@@ -246,6 +248,76 @@ describe("DockerTestBox with a fake docker", () => {
     expect(w.docker.calls().some((call) => call.env["DOCKER_CONTEXT"] === "desktop-linux")).toBe(true);
   });
 
+  describe("the private copy of the worktree (SPEC 12.4)", () => {
+    const boxDir = (w: World): string => join(w.state, "real", "box");
+
+    it("two runs of the same worktree mount two different paths, neither the worktree, and both are gone afterwards", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      await box.run(work, { timeoutMs: 20_000 });
+      await box.run(work, { timeoutMs: 20_000 });
+      const [a, b] = w.docker.workMounts();
+      expect(a?.src).not.toBe(b?.src);
+      for (const mount of [a, b]) {
+        expect(mount?.src.endsWith(`${join("", "/work")}`)).toBe(true);
+        expect(mount?.src).not.toContain(work);
+        expect(mount?.src).toContain(boxDir(w));
+        expect(existsSync(mount?.src as string)).toBe(false);
+      }
+      expect(readdirSync(boxDir(w))).toEqual([]);
+    });
+
+    it("the copy has the content of the worktree at that moment, and the folder is private", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      writeFileSync(join(work, "a.txt"), "one");
+      await box.run(work, { timeoutMs: 20_000 });
+      writeFileSync(join(work, "a.txt"), "two");
+      await box.run(work, { timeoutMs: 20_000 });
+      expect(w.docker.workMounts().map((m) => m.seen["a.txt"])).toEqual(["one", "two"]);
+      expect(statSync(boxDir(w)).mode & 0o077).toBe(0);
+    });
+
+    it("a link in the worktree stays a link and is not followed", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      symlinkSync("/etc/hosts", join(work, "hosts-link"));
+      symlinkSync("missing-target", join(work, "dangling"));
+      await box.run(work, { timeoutMs: 20_000 });
+      expect(w.docker.workMounts()[0]?.seen).toMatchObject({ "hosts-link": "link:/etc/hosts", dangling: "link:missing-target" });
+    });
+
+    it("what the container writes does not reach the worktree", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      w.docker.set({ scribble: true });
+      const before = readdirSync(work).sort();
+      await box.run(work, { timeoutMs: 20_000 });
+      expect(readdirSync(work).sort()).toEqual(before);
+      expect(lstatSync(join(work, ".git")).isFile()).toBe(true);
+      expect(readFileSync(join(work, "package.json"), "utf8")).toBe("{}\n");
+    });
+
+    it("is removed after a time-out and after an abort, and a leftover of this night is swept at the start, another night's is not", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      w.docker.set({ run: "hang" });
+      await box.run(work, { timeoutMs: 300 });
+      expect(readdirSync(boxDir(w))).toEqual([]);
+      mkdirSync(join(boxDir(w), `${NIGHT}.dead`, "work"), { recursive: true });
+      mkdirSync(join(boxDir(w), "2026-01-01.other", "work"), { recursive: true });
+      await w.box().prepare("abc", w.worktree("baseline"));
+      expect(readdirSync(boxDir(w))).toEqual(["2026-01-01.other"]);
+    });
+
+    it("a copy that cannot be made is the box's fault", async () => {
+      const w = world();
+      const { box, work } = await ready(w);
+      writeFileSync(join(w.state, "real", "box"), "a file where the folder should be");
+      await expect(box.run(work, { timeoutMs: 1000 })).rejects.toThrow(TestBoxError);
+    });
+  });
+
   describe("what is the box's fault: TestBoxError", () => {
     it("docker missing", async () => {
       const w = world();
@@ -400,6 +472,46 @@ describe("DockerTestBox with a fake docker", () => {
       expect(folder).not.toContain(base);
       expect(JSON.stringify(w.docker.calls())).not.toContain("SECRETVALUE");
       expect(readdirSync(join(w.state, "nights", NIGHT, "deps")).filter((name) => name.includes(".tmp-"))).toEqual([]);
+    });
+
+    it("on a host that is not Linux gets a second install for the host, with its flags and its own cache folder", async () => {
+      const w = world();
+      const box = w.box({ platform: "darwin", arch: "arm64" });
+      await box.prepare("abc", w.worktree("baseline", '{"a":1}'));
+      const installs = w.docker.callsOf("run").filter((args) => args.includes("npm"));
+      expect(installs).toHaveLength(2);
+      expect(installs[0]?.some((arg) => arg.startsWith("--os=") || arg.startsWith("--cpu="))).toBe(false);
+      expect(installs[1]?.slice(-2)).toEqual(["--os=darwin", "--cpu=arm64"]);
+      expect(installs[1]).toContain("--ignore-scripts");
+      expect(JSON.stringify(installs)).not.toContain("SECRET");
+      const host = box.dependencies as string;
+      expect(existsSync(join(host, "pkg", "index.js"))).toBe(true);
+      await box.run(w.worktree(), { timeoutMs: 20_000 });
+      const mounted = (w.docker.callsOf("run").slice(-1)[0] as string[]).find((arg) => arg.endsWith("dst=/work/node_modules,readonly")) as string;
+      expect(mounted).not.toContain(host);
+      expect(readdirSync(join(w.state, "nights", NIGHT, "deps"))).toHaveLength(2);
+      // The same box prepared again installs nothing more, and another arch has its own folder.
+      await box.prepare("abc", w.worktree("baseline", '{"a":1}'));
+      await w.box({ platform: "darwin", arch: "x64" }).prepare("abc", w.worktree("baseline", '{"a":1}'));
+      expect(w.docker.callsOf("run").filter((args) => args.includes("npm"))).toHaveLength(3);
+      expect(readdirSync(join(w.state, "nights", NIGHT, "deps"))).toHaveLength(3);
+    });
+
+    it("on Linux the container's folder is used for both and no second install is made", async () => {
+      const w = world();
+      const box = w.box({ platform: "linux", arch: "arm64" });
+      await box.prepare("abc", w.worktree("baseline"));
+      expect(w.docker.callsOf("run").filter((args) => args.includes("npm"))).toHaveLength(1);
+      await box.run(w.worktree(), { timeoutMs: 20_000 });
+      const call = w.docker.callsOf("run").slice(-1)[0] as string[];
+      expect(call).toContain(`type=bind,src=${box.dependencies as string},dst=/work/node_modules,readonly`);
+    });
+
+    it("takes only plain known words for the platform and cpu", () => {
+      const w = world();
+      expect(() => w.box({ platform: "darwin --network=host" })).toThrow(RangeError);
+      expect(() => w.box({ arch: "x64;rm" })).toThrow(RangeError);
+      expect(() => installArgs({ name: "n", image: IMAGE, memory: "2g", cpus: 2, uid: 1, gid: 2, folder: "/f", target: { os: "darwin", cpu: "a b" } })).toThrow(RangeError);
     });
 
     it("is reused by a new box (a resumed night) and by the next run's mounts", async () => {

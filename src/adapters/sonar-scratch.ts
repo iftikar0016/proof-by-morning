@@ -13,6 +13,8 @@ import { SonarSetupError, SonarUnavailableError } from "../ports/sonar.js";
 import { SourceAuthError, SourceConfigError, SourceUnavailableError } from "../ports/source-errors.js";
 import { atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
 import { dockerEnv, resolveDocker } from "../util/docker.js";
+import { copyWorktree, sweepCopies } from "./private-copy.js";
+import type { PrivateCopy } from "./private-copy.js";
 import { getJson } from "./http-json.js";
 import type { JsonQuery, JsonSource } from "./http-json.js";
 
@@ -135,6 +137,7 @@ export class SonarScratch {
   readonly #now: () => number;
   #tail: Promise<unknown> = Promise.resolve();
   #count = 0;
+  #swept = false;
   #baseline: Baseline | undefined;
 
   constructor(options: SonarScratchOptions) {
@@ -295,12 +298,28 @@ export class SonarScratch {
     await mkdir(cache, { recursive: true, mode: 0o700 });
     await chmod(cache, 0o700);
     const out = await mkdtemp(join(o.workDir ?? tmpdir(), "pbm-sonar-"));
+    let copy: PrivateCopy | undefined;
     try {
+      // The scanner reads a copy made now, at a path no container has seen, never the worktree's own folder.
+      const copies = join(o.stateDir, "nights", o.nightId, "sonar-copy");
+      try {
+        if (!this.#swept) {
+          this.#swept = true;
+          sweepCopies(copies, o.nightId);
+        }
+        copy = await copyWorktree(worktree, copies, o.nightId);
+      } catch (error) {
+        throw new SonarUnavailableError(`the private copy of the worktree cannot be made: ${error instanceof Error ? printable(error.message).slice(0, 200) : "unknown error"}`, { cause: error });
+      }
+      if (copy.path.includes(":") || copy.path.includes("\n")) {
+        throw new SonarUnavailableError("the worktree path cannot be given to the scanner");
+      }
       await writeFile(join(out, "empty.properties"), "");
       await mkdir(join(out, "work"), { recursive: true });
-      await this.#run(program, name, scannerArgs({ name, worktree, out, cache, projectKey: o.projectKey, organization: o.organization }));
+      await this.#run(program, name, scannerArgs({ name, worktree: copy.path, out, cache, projectKey: o.projectKey, organization: o.organization }));
       await this.#wait(await taskIdOf(join(out, "report-task.txt")));
     } finally {
+      copy?.remove();
       await rm(out, { recursive: true, force: true });
     }
   }

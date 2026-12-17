@@ -7,12 +7,14 @@
 // with a `problem`.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { TestBoxError } from "../ports/testbox.js";
 import type { TestBoxPort, TestRun } from "../ports/testbox.js";
 import { dockerEnv, resolveDocker } from "../util/docker.js";
+import type { PrivateCopy } from "./private-copy.js";
+import { copyWorktree, sweepCopies } from "./private-copy.js";
 import { checkOnly, failed, isInside, lstatExists, privateDir, readReport, setup } from "./testbox-shared.js";
 
 /** Where the worktree is inside the container; the names in the report are relative to it. */
@@ -44,7 +46,13 @@ export interface DockerTestBoxOptions {
   readonly gid?: number;
   readonly installTimeoutMs?: number;
   readonly pollMs?: number;
+  /** The host's `process.platform` and `process.arch`; only plain known words are accepted. */
+  readonly platform?: string;
+  readonly arch?: string;
 }
+
+const PLATFORMS: ReadonlySet<string> = new Set(["aix", "android", "darwin", "freebsd", "linux", "openbsd", "sunos", "win32"]);
+const ARCHS: ReadonlySet<string> = new Set(["arm", "arm64", "ia32", "loong64", "mips", "mipsel", "ppc64", "riscv64", "s390x", "x64"]);
 
 export interface RunArgsInput {
   readonly name: string;
@@ -53,7 +61,7 @@ export interface RunArgsInput {
   readonly cpus: number;
   readonly uid: number;
   readonly gid: number;
-  /** Host folder of the worktree; fresh for every proof run (each run starts with `freshWorktree`), so it holds nothing from an earlier one. */
+  /** Host folder of the private copy of the worktree made for this one run. */
   readonly worktree: string;
   /** Host folder of the dependency cache's `node_modules`. */
   readonly nodeModules: string;
@@ -177,10 +185,16 @@ export interface InstallArgsInput {
   readonly gid: number;
   /** Host folder holding a copy of `package.json` and the lock file and nothing else. */
   readonly folder: string;
+  /** Install the packages of this host (`--os`, `--cpu`) instead of the container's own. */
+  readonly target?: { readonly os: string; readonly cpu: string };
 }
 
 /** `docker run` for `npm ci`: the only container with a network, and it gets neither a worktree nor an environment of ours. */
 export function installArgs(input: InstallArgsInput): string[] {
+  const target = input.target;
+  if (target !== undefined && (!PLATFORMS.has(target.os) || !ARCHS.has(target.cpu))) {
+    throw new RangeError("the platform or cpu cannot be used");
+  }
   return [
     "run",
     ...hardening(input, "1g"),
@@ -201,6 +215,7 @@ export function installArgs(input: InstallArgsInput): string[] {
     "--ignore-scripts",
     "--no-audit",
     "--no-fund",
+    ...(target === undefined ? [] : [`--os=${target.os}`, `--cpu=${target.cpu}`]),
   ];
 }
 
@@ -292,6 +307,8 @@ export class DockerTestBox implements TestBoxPort {
   readonly #installs = new Map<string, Promise<string>>();
   #count = 0;
   #nodeModules: string | undefined;
+  #hostModules: string | undefined;
+  #swept = false;
 
   constructor(options: DockerTestBoxOptions) {
     if (options.command.length === 0) {
@@ -300,14 +317,29 @@ export class DockerTestBox implements TestBoxPort {
     if (!allNameChars(options.nightId, 64)) {
       throw new RangeError("the night id is not usable in a container name");
     }
+    if (!PLATFORMS.has(options.platform ?? process.platform) || !ARCHS.has(options.arch ?? process.arch)) {
+      throw new RangeError("the platform or cpu is not one that can be used");
+    }
     this.#options = options;
     this.#uid = options.uid ?? process.getuid?.() ?? 1000;
     this.#gid = options.gid ?? process.getgid?.() ?? 1000;
   }
 
-  /** The `node_modules` of the night's dependency cache once `prepare` has made or found it. */
+  /**
+   * The `node_modules` for programs on this machine (Tirion's), once `prepare` has made or found it: a second install for the host
+   * when it is not Linux, the container's own otherwise. The container's folder is private to the box.
+   */
   get dependencies(): string | undefined {
-    return this.#nodeModules;
+    return this.#hostModules;
+  }
+
+  #hostTarget(): { readonly os: string; readonly cpu: string } | undefined {
+    const os = this.#options.platform ?? process.platform;
+    return os === "linux" ? undefined : { os, cpu: this.#options.arch ?? process.arch };
+  }
+
+  #copies(): string {
+    return join(dirname(privateDir(this.#options.reportDir)), "box");
   }
 
   #program(): string {
@@ -421,14 +453,26 @@ export class DockerTestBox implements TestBoxPort {
     const root = setup("the worktree folder cannot be opened", () => realpathSync(worktree));
     const packageJson = setup("package.json", () => readRegular(join(root, "package.json"), "package.json"));
     const lock = this.#readLock(root);
-    const hash = createHash("sha256").update(lock).update("\0").update(options.image).digest("hex");
+    if (!this.#swept) {
+      this.#swept = true;
+      setup("the box folder", () => sweepCopies(this.#copies(), options.nightId));
+    }
+    const base = createHash("sha256").update(lock).update("\0").update(options.image);
+    const inContainer = await this.#cached(base.copy().digest("hex"), packageJson, lock, undefined);
+    this.#nodeModules = inContainer;
+    const target = this.#hostTarget();
+    // One after the other: two npm installs at once would only fight over the network and the disk.
+    this.#hostModules = target === undefined ? inContainer : await this.#cached(base.update(`\0${target.os}\0${target.cpu}`).digest("hex"), packageJson, lock, target);
+  }
+
+  #cached(hash: string, packageJson: Buffer, lock: Buffer, target: { readonly os: string; readonly cpu: string } | undefined): Promise<string> {
     let pending = this.#installs.get(hash);
     if (pending === undefined) {
-      pending = this.#install(hash, packageJson, lock);
+      pending = this.#install(hash, packageJson, lock, target);
       this.#installs.set(hash, pending);
       pending.catch(() => this.#installs.delete(hash));
     }
-    this.#nodeModules = await pending;
+    return pending;
   }
 
   #readLock(root: string): Buffer {
@@ -439,7 +483,7 @@ export class DockerTestBox implements TestBoxPort {
     return setup("package-lock.json", () => readRegular(file, "package-lock.json"));
   }
 
-  async #install(hash: string, packageJson: Buffer, lock: Buffer): Promise<string> {
+  async #install(hash: string, packageJson: Buffer, lock: Buffer, target: { readonly os: string; readonly cpu: string } | undefined): Promise<string> {
     const options = this.#options;
     const depsDir = join(options.stateDir, "nights", options.nightId, "deps");
     const final = join(depsDir, hash);
@@ -459,7 +503,7 @@ export class DockerTestBox implements TestBoxPort {
       const name = this.#name("deps");
       let args: string[];
       try {
-        args = installArgs({ name, image: options.image, memory: options.memory, cpus: options.cpus, uid: this.#uid, gid: this.#gid, folder: realpathSync(temp) });
+        args = installArgs({ name, image: options.image, memory: options.memory, cpus: options.cpus, uid: this.#uid, gid: this.#gid, folder: realpathSync(temp), ...(target === undefined ? {} : { target }) });
       } catch (error) {
         throw new TestBoxError(error instanceof Error ? error.message : "the install command cannot be made");
       }
@@ -539,7 +583,13 @@ export class DockerTestBox implements TestBoxPort {
     setup("the report folder", () => mkdirSync(runDir, { mode: 0o700 }));
     const reportName = `${randomBytes(16).toString("hex")}.json`;
     const name = this.#name(labelOf(root));
+    let copy: PrivateCopy | undefined;
     try {
+      try {
+        copy = await copyWorktree(root, this.#copies(), options.nightId);
+      } catch (error) {
+        throw new TestBoxError(`the private copy of the worktree cannot be made: ${error instanceof Error ? snippet(error.message) : "unknown error"}`, { cause: error });
+      }
       let args: string[];
       try {
         args = testRunArgs({
@@ -549,7 +599,7 @@ export class DockerTestBox implements TestBoxPort {
           cpus: options.cpus,
           uid: this.#uid,
           gid: this.#gid,
-          worktree: root,
+          worktree: copy.path,
           nodeModules,
           reportDir: realpathSync(runDir),
           reportName,
@@ -589,17 +639,8 @@ export class DockerTestBox implements TestBoxPort {
       });
     } finally {
       rmSync(runDir, { recursive: true, force: true });
-      removeMountPoint(join(root, "node_modules"));
+      copy?.remove();
     }
-  }
-}
-
-/** Docker makes an empty folder in the worktree to mount `node_modules` on and leaves it there; the next run would refuse it. */
-function removeMountPoint(path: string): void {
-  try {
-    rmdirSync(path);
-  } catch {
-    // Not there, or not empty: then it is not ours, and the next run says so.
   }
 }
 

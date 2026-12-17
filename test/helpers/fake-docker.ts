@@ -10,6 +10,8 @@ export interface DockerControl {
   install?: string;
   lingerAfterKill?: boolean;
   psFails?: boolean;
+  /** A test run writes a file into its /work. */
+  scribble?: boolean;
   extraNames?: string[];
 }
 
@@ -22,6 +24,8 @@ export interface FakeDocker {
   /** The calls whose first argument is `command`. */
   callsOf(command: string): string[][];
   containers(): string[];
+  /** For each test run: the host folder mounted as /work and what was in it at the start. */
+  workMounts(): { src: string; seen: Record<string, string> }[];
 }
 
 /** Copies the fake `docker` into `dir` (a temp folder) and returns what the tests need to steer and read it. */
@@ -48,6 +52,15 @@ export function installFakeDocker(dir: string): FakeDocker {
     set: (control) => writeFileSync(join(dir, "control.json"), JSON.stringify(control)),
     calls,
     callsOf: (command) => calls().filter((call) => call.args[0] === command).map((call) => call.args),
+    workMounts: () => {
+      const file = join(dir, "mounts.jsonl");
+      return existsSync(file)
+        ? readFileSync(file, "utf8")
+            .split("\n")
+            .filter((line) => line !== "")
+            .map((line) => JSON.parse(line) as { src: string; seen: Record<string, string> })
+        : [];
+    },
     containers: () => (existsSync(join(dir, "containers")) ? readdirSync(join(dir, "containers")) : []),
   };
 }

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,6 +43,7 @@ run)
   for a in "$@"; do
     if [ "$prev" = "-v" ]; then
       case "$a" in *:/out) out="\${a%:/out}";; esac
+      case "$a" in *:/usr/src:ro) src="\${a%:/usr/src:ro}"; ls -A "$src" > "$dir/src-listing"; cat "$src/src/a.ts" > "$dir/src-a" 2>/dev/null;; esac
     fi
     prev="$a"
   done
@@ -231,6 +232,25 @@ describe("SonarScratch", () => {
     await t.make({ projectKey: "other-pbm-scratch" }).prepareBaseline(base, "sha2");
     expect(t.read("order.log").split("\n").filter((l) => l === "start")).toHaveLength(3);
     expect(t.read("calls.log")).toContain("rm -f pbm-n1-sonar-1");
+  });
+
+  it("gives the scanner a private copy made at that moment, never the worktree's own path, and removes it afterwards", async () => {
+    const t = await setup();
+    const tree = worktree({ "src/a.ts": BASE_FILE });
+    await t.scratch.prepareBaseline(tree, "sha1");
+    const mounts = (): string[] => t.read("calls.log").split("\n").flatMap((line) => line.split(" ")).filter((word) => word.endsWith(":/usr/src:ro"));
+    const first = mounts();
+    expect(first).toHaveLength(1);
+    expect(first[0]).not.toContain(tree);
+    expect(first[0]).toContain(join(t.stateDir, "nights", "n1", "sonar-copy"));
+    expect(t.read("src-a")).toBe(BASE_FILE);
+    put(tree, "src/a.ts", "changed\n");
+    await t.scratch.checkChange(tree, ["src/a.ts"]);
+    const both = mounts();
+    expect(both).toHaveLength(2);
+    expect(both[1]).not.toBe(both[0]);
+    expect(t.read("src-a")).toBe("changed\n");
+    expect(readdirSync(join(t.stateDir, "nights", "n1", "sonar-copy"))).toEqual([]);
   });
 
   it("keeps the scanner's cache in a folder only the user can use", async () => {

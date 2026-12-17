@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A small stand-in for `docker`, copied to a temp folder by test/helpers/fake-docker.ts. Its behaviour is in `control.json` beside
 // it; every call is written to `calls.jsonl` (arguments and environment); containers are files in `containers/`.
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -122,6 +122,17 @@ if (command === "run") {
     }
   } else {
     const mode = control.run ?? "pass";
+    // What the container sees of /work when it starts: the top-level entries, a link as `link:<target>`.
+    const work = all.find((mount) => mount.dst === "/work").src;
+    const seen = {};
+    for (const entry of readdirSync(work, { withFileTypes: true })) {
+      const path = join(work, entry.name);
+      seen[entry.name] = entry.isSymbolicLink() ? `link:${readlinkSync(path)}` : entry.isFile() ? readFileSync(path, "utf8") : "dir";
+    }
+    appendFileSync(join(dir, "mounts.jsonl"), `${JSON.stringify({ src: work, seen })}\n`);
+    if (control.scribble === true) {
+      writeFileSync(join(work, "scribble.txt"), "written by the container");
+    }
     const out = all.find((mount) => mount.dst === "/report").src;
     const file = join(out, basename(args.find((arg) => arg.startsWith("--outputFile="))));
     if (mode === "hang") {

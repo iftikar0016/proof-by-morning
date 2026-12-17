@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -71,6 +71,23 @@ describe.skipIf(!enabled)("DockerTestBox with real Docker", () => {
       // Docker's mount point is gone, so the same worktree can be used again.
       expect(await t.box.run(work, { timeoutMs: 120_000 })).toMatchObject({ ok: true, exitCode: 0 });
       expect(run.tests.map((x) => [x.file, x.name, x.status])).toEqual([["test/ok.test.ts", "adds", "passed"]]);
+      expect(containers(t.night)).toEqual([]);
+    },
+    SUITE_TIMEOUT_MS,
+  );
+
+  it(
+    "a worktree removed and made again at the same path is seen with its new content every time",
+    async () => {
+      const t = setup();
+      await t.box.prepare("base", t.base);
+      for (let round = 0; round < 10; round += 1) {
+        rmSync(join(t.base, "..", "gh-1"), { recursive: true, force: true });
+        const work = t.make({ "round.test.ts": `${HEAD}it("round", () => { expect(fs.readFileSync("/work/test/value.txt", "utf8")).toBe("${String(round)}"); });\n`, "value.txt": String(round) });
+        const run = await t.box.run(work, { timeoutMs: 120_000 });
+        expect(run.problem, String(round)).toBeUndefined();
+        expect(run.ok, String(round)).toBe(true);
+      }
       expect(containers(t.night)).toEqual([]);
     },
     SUITE_TIMEOUT_MS,
