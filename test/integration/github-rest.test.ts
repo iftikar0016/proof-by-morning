@@ -95,18 +95,31 @@ describe("GitHubRest.listOpenIssues: paging and filters", () => {
     expect(seen).toHaveLength(10);
   });
 
-  it("sends one listing per label, each issue once, and the newest over all labels", async () => {
+  it("keeps the issues with any of the labels, each once, and the newest over all labels", async () => {
     const items = [issue(5, ["bug", "security"]), issue(4, ["bug"]), issue(3, ["security"]), issue(2, ["docs"])];
     const { origin, seen } = await serve(github(items));
     const first = await adapter(origin).listOpenIssues({ labels: ["bug", "security"], max: 10 });
     expect(first.map((r) => r.key)).toEqual(["gh-5", "gh-4", "gh-3"]);
-    expect(seen.map((s) => s.url)).toEqual([
-      "/repos/o/r/issues?state=open&sort=created&direction=desc&per_page=100&page=1&labels=bug",
-      "/repos/o/r/issues?state=open&sort=created&direction=desc&per_page=100&page=1&labels=security",
-    ]);
+    // GitHub matches a label name exactly, so the listing is not filtered by it.
+    expect(seen.map((s) => s.url)).toEqual(["/repos/o/r/issues?state=open&sort=created&direction=desc&per_page=100&page=1"]);
     const capped = await adapter(origin).listOpenIssues({ labels: ["bug", "security"], max: 2 });
     expect(capped.map((r) => r.key)).toEqual(["gh-5", "gh-4"]);
     expect(await adapter(origin).listOpenIssues({ labels: ["bug", "security"], max: 10 })).toEqual(first);
+  });
+
+  it("matches a configured label to a repository label by letters and digits in lower case", async () => {
+    const items = [issue(6, ["\u274c Bug"]), issue(5, ["\u{1F64B}Question"]), issue(4, ["P1"]), issue(3, ["BUG"]), issue(2, ["debug"])];
+    const { origin } = await serve(github(items));
+    const reports = await adapter(origin).listOpenIssues({ labels: ["bug"], max: 10 });
+    expect(reports.map((r) => r.key)).toEqual(["gh-6", "gh-3"]);
+  });
+
+  it("keeps reading pages until max issues with the label are found", async () => {
+    const items = [...descending(100, (n) => issue(n + 100, ["docs"])), issue(5, ["\u274c Bug"])];
+    const { origin, seen } = await serve(github(items));
+    const reports = await adapter(origin).listOpenIssues({ labels: ["bug"], max: 1 });
+    expect(reports.map((r) => r.key)).toEqual(["gh-5"]);
+    expect(seen).toHaveLength(2);
   });
 
   it("lists all open issues when no label is configured", async () => {

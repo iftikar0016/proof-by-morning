@@ -7,10 +7,11 @@ import type { PbmConfig } from "../config/schema.js";
 import type { GitPort } from "../ports/git.js";
 import type { GitHubPort } from "../ports/github.js";
 import type { SonarPort } from "../ports/sonar.js";
-import { finalizeTriage, rankCandidates } from "../roles/triage.js";
+import { finalizeTriage, mentionHints, rankCandidates } from "../roles/triage.js";
 import { atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
 import { hashCanonical } from "../state/hash.js";
 import { readMemo, writeMemo } from "../state/memo.js";
+import type { PutLast } from "../roles/triage.js";
 import type { BugReport, NightId, TriagedBug } from "../types.js";
 import { registerTool } from "./tools.js";
 import type { FailureTap } from "./tools.js";
@@ -18,6 +19,15 @@ import type { FailureTap } from "./tools.js";
 /** The triage graph of SPEC 5.4: workflow id `pbm-triage`, version `1`. */
 export const TRIAGE_WORKFLOW_ID = "pbm-triage";
 export const TRIAGE_WORKFLOW_VERSION = "1";
+
+/** The agent sees up to this many times `night.maxBugs` candidates, and at most `MOST_CANDIDATES` (SPEC 5.4). */
+const CANDIDATE_FACTOR = 3;
+const MOST_CANDIDATES = 40;
+
+/** How many candidates are kept: never fewer than the night can work on. */
+export function candidateLimit(maxBugs: number): number {
+  return Math.max(maxBugs, Math.min(MOST_CANDIDATES, maxBugs * CANDIDATE_FACTOR));
+}
 
 const ARGS = { nightId: "{{input.nightId}}" } as const;
 
@@ -127,6 +137,7 @@ export interface FinalizeRecord {
   readonly backlog: readonly TriagedBug[];
   readonly fellBack: boolean;
   readonly reason?: string;
+  readonly putLast?: PutLast;
 }
 
 function checkNight(deps: TriageDeps, input: JsonObject): void {
@@ -167,20 +178,21 @@ export function triageTools(deps: TriageDeps, tap?: FailureTap): ToolRegistry {
     registry,
     {
       name: "candidates",
-      description: "Rank the reports by the deterministic rules; the first maxBugs x 2 go to the triage agent.",
+      description: "Rank the reports by the deterministic rules; the first 3 x maxBugs (at most 40) go to the triage agent.",
       run: async (input) => {
         checkNight(deps, input);
         const { github, sonar } = await collected(deps);
         const repoFiles = new Set(await deps.git.listFiles(deps.baseSha));
         const candidates = rankCandidates([...github, ...sonar], {
-          limit: deps.config.night.maxBugs * 2,
+          limit: candidateLimit(deps.config.night.maxBugs),
           labelWeights: deps.config.triage.labelWeights,
           penaltyLabels: deps.config.triage.penaltyLabels,
           repoFiles,
         });
         await atomicWriteJson(candidatesFile(deps), { candidates });
-        const reports = candidates.flatMap((bug) => bug.reports);
-        return { count: candidates.length, hasCandidates: candidates.length > 0, agentInput: triageInput(reports) };
+        const shown = candidates.slice(0, MOST_CANDIDATES);
+        const reports = shown.flatMap((bug) => bug.reports);
+        return { count: candidates.length, hasCandidates: candidates.length > 0, agentInput: triageInput(reports, mentionHints(shown)) };
       },
     },
     tap,
@@ -199,7 +211,7 @@ export function triageTools(deps: TriageDeps, tap?: FailureTap): ToolRegistry {
         }
         const answer = typeof input["answer"] === "string" ? input["answer"] : null;
         const result = finalizeTriage(stored.candidates, answer, deps.config.night.maxBugs);
-        const record: FinalizeRecord = { backlog: result.backlog, fellBack: result.fellBack, ...(result.reason === undefined ? {} : { reason: result.reason }) };
+        const record: FinalizeRecord = { backlog: result.backlog, fellBack: result.fellBack, ...(result.reason === undefined ? {} : { reason: result.reason }), ...(result.putLast === undefined ? {} : { putLast: result.putLast }) };
         await atomicWriteJson(finalizeFile(deps.stateDir, deps.nightId), record);
         return { count: record.backlog.length, fellBack: record.fellBack };
       },

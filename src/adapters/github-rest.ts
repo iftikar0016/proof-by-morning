@@ -4,6 +4,7 @@
 import { z } from "zod";
 import type { GitHubPort, OpenPr } from "../ports/github.js";
 import { SourceUnavailableError } from "../ports/source-errors.js";
+import { labelForm } from "../roles/report-text.js";
 import type { BugReport } from "../types.js";
 import { getJson, PostAnswerLostError, postJson } from "./http-json.js";
 import type { JsonSource } from "./http-json.js";
@@ -93,15 +94,16 @@ export class GitHubRest implements GitHubPort {
 
   /**
    * The newest `max` open issues that carry any of `labels` (no label means all of them), newest first, ties by number,
-   * highest first. A label is one listing; several labels in one listing would mean "all of them".
+   * highest first. The listing is not filtered by GitHub, which matches a label name exactly: a repository may call its label
+   * "❌ Bug" where the config says `bug`. The labels are compared here by their letters and digits in lower case, so the config's
+   * meaning (an issue with any of these labels) is kept.
    */
   async listOpenIssues(q: { readonly labels: readonly string[]; readonly max: number }): Promise<readonly BugReport[]> {
-    const listings: readonly (string | undefined)[] = q.labels.length === 0 ? [undefined] : q.labels;
+    const wanted = new Set(q.labels.map(labelForm));
+    const carries = (report: BugReport): boolean => wanted.size === 0 || report.labels.some((label) => wanted.has(labelForm(label)));
     const byKey = new Map<string, BugReport>();
-    for (const label of listings) {
-      for (const report of await this.#listing(label, q.max)) {
-        byKey.set(report.key, report);
-      }
+    for (const report of await this.#listing(carries, q.max)) {
+      byKey.set(report.key, report);
     }
     return [...byKey.values()].sort(newestFirst).slice(0, q.max);
   }
@@ -207,8 +209,8 @@ export class GitHubRest implements GitHubPort {
     return githubUrl(text) ?? `https://github.com/${encodeURIComponent(this.#owner)}/${encodeURIComponent(this.#repo)}/pull/${number}`;
   }
 
-  /** Pages of one listing, until `max` issues are found, a page is short, or `MAX_PAGES` pages have been read. */
-  async #listing(label: string | undefined, max: number): Promise<BugReport[]> {
+  /** Pages of the listing, keeping the issues `keep` accepts, until `max` issues are found, a page is short, or `MAX_PAGES` pages have been read. */
+  async #listing(keep: (report: BugReport) => boolean, max: number): Promise<BugReport[]> {
     const found: BugReport[] = [];
     let page = 1;
     let full = true;
@@ -219,13 +221,12 @@ export class GitHubRest implements GitHubPort {
         direction: "desc",
         per_page: PAGE_SIZE,
         page,
-        ...(label === undefined ? {} : { labels: label }),
       });
       const entries = pageSchema.safeParse(body);
       if (!entries.success) {
         throw new SourceUnavailableError(`GitHub ${this.#issuesPath} answered with something unexpected`);
       }
-      found.push(...this.#fit(entries.data));
+      found.push(...this.#fit(entries.data).filter(keep));
       // Pull requests are dropped below, after the page is counted: a page of 100 pull requests is still a full page.
       full = entries.data.length === PAGE_SIZE;
       page += 1;

@@ -10,6 +10,8 @@ export const triageOutputSchema = z.object({
   duplicates: z.array(z.array(bugKey).min(2).max(50)).max(100),
   severity: z.record(bugKey, z.enum(["high", "medium", "low"])),
   notes: z.record(bugKey, z.string().max(200)).default({}),
+  // Lenient on purpose: an unknown or missing kind counts as "bug", and the reason is cut to 15 words by the code.
+  kinds: z.record(bugKey, z.object({ kind: z.string().max(60).optional(), reason: z.string().max(1000).optional() })).default({}),
 });
 
 export const reviewerOutputSchema = z.object({
@@ -30,6 +32,8 @@ export interface TriageOutput {
   readonly severity: Readonly<Record<BugKey, "high" | "medium" | "low">>;
   /** One sentence each, at most 200 characters. Untrusted. */
   readonly notes: Readonly<Record<BugKey, string>>;
+  /** "bug", "feature", "question", "elsewhere" or "spam" for each key, with a short reason. Untrusted; anything but "bug" only moves a bug behind the bugs. */
+  readonly kinds: Readonly<Record<BugKey, { readonly kind?: string; readonly reason?: string }>>;
 }
 
 export interface ReviewerOutput {

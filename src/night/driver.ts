@@ -420,6 +420,7 @@ class Night {
       this.#events.append("triage.finished", {
         ...mark,
         bugs: this.#bugRows(record.backlog),
+        ...(record.putLast === undefined ? {} : { putLast: record.putLast }),
       });
     }
   }

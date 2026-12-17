@@ -285,6 +285,20 @@ function tirionFinished(d: Data): string {
   return `Tirion ended: ${status}${paren(join([exit === undefined ? undefined : `exit ${exit}`, spent], ", "))}${str(d.reason) === undefined ? "" : `: ${str(d.reason)}`}`;
 }
 
+/** ", N put last (2 feature, 1 spam)" for the reports the triage agent called something other than a bug. */
+function putLastText(value: unknown): string {
+  const data = dataOf(value);
+  const reports = num(data.reports);
+  if (reports === undefined || reports <= 0) {
+    return "";
+  }
+  const kinds = dataOf(data.kinds);
+  const parts = Object.keys(kinds)
+    .sort()
+    .map((kind) => `${num(kinds[kind]) ?? 0} ${kind}`);
+  return `, ${plural(reports, "report", "reports")} put last${parts.length === 0 ? "" : ` (${parts.join(", ")})`}`;
+}
+
 function textOf(type: string, d: Data, timeZone?: string): string {
   switch (type) {
     case "night.started": {
@@ -320,7 +334,7 @@ function textOf(type: string, d: Data, timeZone?: string): string {
     case "cap.hit":
       return `cap reached: ${str(d.cap) ?? "?"}${str(d.detail ?? d.reason) === undefined ? "" : `: ${str(d.detail ?? d.reason)}`}`;
     case "triage.finished":
-      return `triage ranked ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "bug", "bugs")}`;
+      return `triage ranked ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "bug", "bugs")}${putLastText(d.putLast)}`;
     case "triage.added":
       return `triage added ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "new bug", "new bugs")} while on watch`;
     case "watch.waiting":

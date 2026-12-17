@@ -3,7 +3,7 @@ import { parseAgentJson, triageOutputSchema } from "../agents/schemas.js";
 import type { TriageOutput } from "../agents/schemas.js";
 import { compareCodeUnits } from "../util/compare.js";
 import type { BugKey, BugReport, SonarSeverity, TriagedBug } from "../types.js";
-import { codeItems, hasCodeOrStack, pathsNamed, referenceTokens, sharesItem, similarWords, wordSet } from "./report-text.js";
+import { codeItems, duplicateReferenceTokens, hasActualAndExpected, hasCodeOrStack, labelForm, looksLikeRequest, pathsNamed, referenceTokens, sharesItem, similarWords, wordSet } from "./report-text.js";
 
 /** How far the agent's severity band may move a bug's score (SPEC 5.4). */
 export const SEVERITY_SHIFT: Readonly<Record<"high" | "medium" | "low", number>> = { high: 20, medium: 0, low: -20 };
@@ -12,6 +12,8 @@ export const SEVERITY_POINTS: Readonly<Record<SonarSeverity, number>> = { BLOCKE
 const CODE_OR_STACK_POINTS = 15;
 const REPO_FILE_POINTS = 10;
 const PENALTY_POINTS = -20;
+const ACTUAL_EXPECTED_POINTS = 10;
+const REQUEST_TITLE_POINTS = -15;
 const DUPLICATE_POINTS = 5;
 const MAX_DUPLICATE_POINTS = 15;
 
@@ -38,6 +40,9 @@ interface Analysis {
   readonly codeItems: ReadonlySet<string>;
   /** The words of a GitHub body that could name a report, in the order they appear. */
   readonly references: readonly string[];
+  /** The words that name a report right after a duplicate phrase ("duplicate of", "same as", ...). */
+  readonly saidDuplicates: readonly string[];
+  readonly isDuplicateLabelled: boolean;
   readonly points: number;
   readonly reasons: readonly string[];
 }
@@ -56,7 +61,7 @@ function analyse(report: BugReport, options: RankOptions, weights: ReadonlyMap<s
   if (report.sonar !== undefined) {
     add(SEVERITY_POINTS[report.sonar.severity], `SonarQube severity ${report.sonar.severity}`);
   }
-  const labels = new Set(report.labels.map((label) => label.toLowerCase()));
+  const labels = new Set(report.labels.map(labelForm));
   let weight = 0;
   for (const label of labels) {
     weight += weights.get(label) ?? 0;
@@ -68,6 +73,12 @@ function analyse(report: BugReport, options: RankOptions, weights: ReadonlyMap<s
   const namesFile = pathsNamed(`${title}\n${body}`, options.repoFiles).length > 0 || (report.sonar !== undefined && options.repoFiles.has(report.sonar.file));
   if (namesFile) {
     add(REPO_FILE_POINTS, "names a file of the repository");
+  }
+  if (hasActualAndExpected(body)) {
+    add(ACTUAL_EXPECTED_POINTS, "states an actual and an expected result");
+  }
+  if (looksLikeRequest(title)) {
+    add(REQUEST_TITLE_POINTS, "the title reads as a feature request or a question");
   }
   if ([...labels].some((label) => penalties.has(label))) {
     add(PENALTY_POINTS, "penalty label");
@@ -81,6 +92,8 @@ function analyse(report: BugReport, options: RankOptions, weights: ReadonlyMap<s
     titleWords: wordSet(title),
     codeItems: items,
     references: report.source === "github" ? referenceTokens(body) : [],
+    saidDuplicates: report.source === "github" ? duplicateReferenceTokens(body) : [],
+    isDuplicateLabelled: labels.has("duplicate"),
     points,
     reasons,
   };
@@ -105,8 +118,12 @@ export function rankCandidates(reports: readonly BugReport[], options: RankOptio
       unique.push(report);
     }
   }
-  const weights = new Map(Object.entries(options.labelWeights).map(([label, weight]) => [label.toLowerCase(), weight] as const));
-  const penalties = new Set(options.penaltyLabels.map((label) => label.toLowerCase()));
+  const weights = new Map<string, number>();
+  for (const [label, weight] of Object.entries(options.labelWeights)) {
+    const form = labelForm(label);
+    weights.set(form, (weights.get(form) ?? 0) + weight);
+  }
+  const penalties = new Set(options.penaltyLabels.map(labelForm));
   const items = unique.map((report) => analyse(report, options, weights, penalties));
 
   // Merging: union-find over the positions in `unique`.
@@ -145,25 +162,31 @@ export function rankCandidates(reports: readonly BugReport[], options: RankOptio
       join(first, index);
     }
   });
-  // (b) a GitHub body that names exactly one other report; (c) a `duplicate` issue, merged with the first report it names.
+  // (b) a GitHub body that says "duplicate of" (or "same as", ...) right before a report; (c) a `duplicate` issue that names exactly
+  // one other report. A plain mention merges nothing: the agent gets it as a hint.
+  const targetOf = (token: string): number | undefined => byKey.get(token) ?? byNumber.get(token) ?? byUrl.get(token);
   items.forEach((item, index) => {
     if (item.report.source !== "github") {
       return;
     }
-    const named: number[] = [];
-    for (const token of item.references) {
-      const target = byKey.get(token) ?? byNumber.get(token) ?? byUrl.get(token);
-      if (target !== undefined && target !== index && !named.includes(target)) {
-        named.push(target);
+    for (const token of item.saidDuplicates) {
+      const target = targetOf(token);
+      if (target !== undefined && target !== index) {
+        join(index, target);
       }
     }
-    const first = named[0];
-    if (first === undefined) {
-      return;
-    }
-    const duplicate = item.report.labels.some((label) => label.toLowerCase() === "duplicate");
-    if (named.length === 1 || duplicate) {
-      join(index, first);
+    if (item.isDuplicateLabelled) {
+      const named: number[] = [];
+      for (const token of item.references) {
+        const target = targetOf(token);
+        if (target !== undefined && target !== index && !named.includes(target)) {
+          named.push(target);
+        }
+      }
+      const only = named[0];
+      if (named.length === 1 && only !== undefined) {
+        join(index, only);
+      }
     }
   });
   // (d) similar titles that share a file path or identifier in code.
@@ -229,12 +252,74 @@ export interface TriageResult {
   readonly fellBack: boolean;
   /** Why it fell back; a fixed phrase, never text from the answer. */
   readonly reason?: string;
+  /** The reports the agent called something other than a bug, which went behind every bug (SPEC 5.4); absent when none did. */
+  readonly putLast?: PutLast;
 }
 
-function ranked(bugs: readonly TriagedBug[], maxBugs: number): TriagedBug[] {
+export interface PutLast {
+  /** Reports (merged ones count each member) put last. */
+  readonly reports: number;
+  readonly kinds: Readonly<Record<string, number>>;
+}
+
+const REASON_WORDS = 15;
+const REASON_CHARS = 160;
+const OTHER_KINDS: ReadonlySet<string> = new Set(["feature", "question", "elsewhere", "spam"]);
+
+/** The agent's reason cut to 15 words on one line. It is text from the model, shown as such and never acted on. */
+function shortReason(text: string | undefined): string {
+  if (text === undefined) {
+    return "";
+  }
+  const words: string[] = [];
+  for (const word of text.split(/\s+/)) {
+    if (word !== "" && words.length < REASON_WORDS) {
+      words.push(word);
+    }
+  }
+  return words.join(" ").slice(0, REASON_CHARS);
+}
+
+/**
+ * What the agent said each report mentions, for the prompt: the keys of other candidates that a report names without saying it is a
+ * duplicate. Written by code from keys only.
+ */
+export function mentionHints(bugs: readonly TriagedBug[]): Map<BugKey, BugKey[]> {
+  const owner = new Map<string, BugKey>();
+  for (const bug of bugs) {
+    for (const report of bug.reports) {
+      owner.set(report.key, bug.key);
+      owner.set(report.url, bug.key);
+      if (report.key.startsWith("gh-")) {
+        owner.set(`#${report.key.slice(3)}`, bug.key);
+      }
+    }
+  }
+  const hints = new Map<BugKey, BugKey[]>();
+  for (const bug of bugs) {
+    for (const report of bug.reports) {
+      if (report.source !== "github") {
+        continue;
+      }
+      const named: BugKey[] = [];
+      for (const token of referenceTokens(report.body.text)) {
+        const target = owner.get(token);
+        if (target !== undefined && target !== bug.key && !named.includes(target)) {
+          named.push(target);
+        }
+      }
+      if (named.length > 0) {
+        hints.set(report.key, named);
+      }
+    }
+  }
+  return hints;
+}
+
+function ranked(bugs: readonly TriagedBug[], maxBugs: number, last: ReadonlySet<BugKey> = new Set()): TriagedBug[] {
   return bugs
     .map((bug, index) => ({ bug, index }))
-    .sort((a, b) => b.bug.score - a.bug.score || a.index - b.index)
+    .sort((a, b) => Number(last.has(a.bug.key)) - Number(last.has(b.bug.key)) || b.bug.score - a.bug.score || a.index - b.index)
     .slice(0, maxBugs)
     .map(({ bug }, position) => ({ ...bug, rank: position + 1 }));
 }
@@ -294,7 +379,15 @@ export function finalizeTriage(candidates: readonly TriagedBug[], answer: string
   const byKey = new Map<BugKey, TriagedBug>(candidates.map((bug) => [bug.key, bug]));
   const merged = new Set<BugKey>();
   const results: TriagedBug[] = [];
-  for (const members of mergeGroups(output.duplicates, new Set(byKey.keys()))) {
+  // A key of a merged report stands for its bug.
+  const canonicalOf = new Map<BugKey, BugKey>();
+  for (const bug of candidates) {
+    for (const member of bug.members) {
+      canonicalOf.set(member, bug.key);
+    }
+  }
+  const groups = output.duplicates.map((group) => group.map((key) => canonicalOf.get(key) ?? key));
+  for (const members of mergeGroups(groups, new Set(byKey.keys()))) {
     const ordered = [...members].sort(compareCodeUnits);
     const canonicalKey = ordered[0];
     const canonical = canonicalKey === undefined ? undefined : byKey.get(canonicalKey);
@@ -329,5 +422,23 @@ export function finalizeTriage(candidates: readonly TriagedBug[], answer: string
     }
     return { ...bug, score: bug.score + SEVERITY_SHIFT[band], reasons: [...bug.reasons, `the triage agent put it in the ${band} severity band`] };
   });
-  return { backlog: ranked(shifted, maxBugs), fellBack: false };
+  // A bug goes behind the others only when every report in it was called something other than a bug; an unknown kind is a bug.
+  const last = new Set<BugKey>();
+  const kinds: Record<string, number> = {};
+  let putReports = 0;
+  const marked = shifted.map((bug) => {
+    const answers = bug.members.map((key) => output.kinds[key]);
+    const found = answers.map((answer) => (answer?.kind ?? "bug").trim().toLowerCase());
+    const kind = found[0] ?? "bug";
+    if (!OTHER_KINDS.has(kind) || !found.every((item) => OTHER_KINDS.has(item))) {
+      return bug;
+    }
+    last.add(bug.key);
+    kinds[kind] = (kinds[kind] ?? 0) + 1;
+    putReports += bug.members.length;
+    const why = shortReason(answers[0]?.reason);
+    return { ...bug, reasons: [...bug.reasons, `put last: the triage agent called it ${kind === "elsewhere" ? "a problem elsewhere" : `a ${kind}`}${why === "" ? "" : ` (${why})`}`] };
+  });
+  const putLast: PutLast | undefined = last.size === 0 ? undefined : { reports: putReports, kinds };
+  return { backlog: ranked(marked, maxBugs, last), fellBack: false, ...(putLast === undefined ? {} : { putLast }) };
 }

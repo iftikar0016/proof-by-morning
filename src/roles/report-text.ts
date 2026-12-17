@@ -91,6 +91,111 @@ export function referenceTokens(text: string): string[] {
   return tokens;
 }
 
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+function isLetterOrDigit(char: string): boolean {
+  return LETTER_OR_DIGIT.test(char);
+}
+
+const PHRASE_EDGE = "*_>#.:!?-~";
+
+/** A word of a text for phrase matching: lower case, without the marks of Markdown and sentence ends around it. */
+function phraseWord(raw: string): string {
+  const word = raw.toLowerCase();
+  let start = 0;
+  let end = word.length;
+  while (start < end && PHRASE_EDGE.includes(word.charAt(start))) {
+    start += 1;
+  }
+  while (end > start && PHRASE_EDGE.includes(word.charAt(end - 1))) {
+    end -= 1;
+  }
+  return word.slice(start, end);
+}
+
+/**
+ * The words of a text that name a report and have a duplicate phrase right before them: "duplicate of", "dup of", "dupe of",
+ * "same as", "same bug as", "same issue as" (SPEC 5.4). One pass over the words.
+ */
+export function duplicateReferenceTokens(text: string): string[] {
+  const raws = text.split(REFERENCE_BREAK);
+  const words = raws.map(phraseWord);
+  const found: string[] = [];
+  for (let i = 0; i < raws.length; i += 1) {
+    const token = unpunctuated(raws[i] ?? "");
+    if (token === "") {
+      continue;
+    }
+    const one = words[i - 1];
+    const two = words[i - 2];
+    const three = words[i - 3];
+    const dup = one === "of" && (two === "duplicate" || two === "dup" || two === "dupe");
+    const same = one === "as" && (two === "same" || ((two === "bug" || two === "issue") && three === "same"));
+    if (dup || same) {
+      found.push(token);
+    }
+  }
+  return found;
+}
+
+/** A label compared by its letters and digits in lower case: "❌ Bug" is `bug`, "🙋Question" is `question`. */
+export function labelForm(label: string): string {
+  let form = "";
+  for (const char of label.toLowerCase()) {
+    if (isLetterOrDigit(char)) {
+      form += char;
+    }
+  }
+  return form;
+}
+
+const ACTUAL_STARTS = ["actual", "what happened", "what actually", "what happens", "current behavior", "current behaviour"];
+const EXPECTED_STARTS = ["expected", "expect ", "what should", "what i expected", "instead of"];
+
+/** True when a line starts, after Markdown marks and emoji, with one of the phrases. */
+function startsWithAny(line: string, phrases: readonly string[]): boolean {
+  let start = 0;
+  while (start < line.length && !isLetterOrDigit(line.charAt(start))) {
+    start += 1;
+  }
+  const rest = line.slice(start).toLowerCase();
+  return phrases.some((phrase) => rest.startsWith(phrase));
+}
+
+/** True when the text has a line that starts an actual result and a line that starts an expected result (SPEC 5.4). */
+export function hasActualAndExpected(text: string): boolean {
+  let actual = false;
+  let expected = false;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    actual = actual || startsWithAny(line, ACTUAL_STARTS);
+    expected = expected || startsWithAny(line, EXPECTED_STARTS);
+  }
+  return actual && expected;
+}
+
+const FEATURE_STARTS = ["feature", "feat", "proposal", "question", "how to", "offer"];
+
+/** True when a title starts with feature, feat, proposal, question, how to or offer, or is tagged [feature] or [question]. */
+export function looksLikeRequest(title: string): boolean {
+  const lower = title.toLowerCase();
+  if (lower.includes("[feature]") || lower.includes("[question]")) {
+    return true;
+  }
+  let start = 0;
+  while (start < lower.length && !isLetterOrDigit(lower.charAt(start))) {
+    start += 1;
+  }
+  const rest = lower.slice(start);
+  return FEATURE_STARTS.some((word) => {
+    if (!rest.startsWith(word)) {
+      return false;
+    }
+    const next = rest.charAt(word.length);
+    return next === "" || !isLetterOrDigit(next);
+  });
+}
+
 /**
  * The repository paths a text names exactly: a word with a `/` or a dot, which is a file of the repository once a leading
  * `./` and a trailing `:<line>` are taken off. A bare word is never a path.

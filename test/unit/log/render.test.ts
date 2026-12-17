@@ -30,6 +30,15 @@ describe("renderEvent: times inside the text", () => {
   });
 });
 
+describe("renderEvent: triage", () => {
+  it("says how many reports were put last and why", () => {
+    const bugs = [{ key: "gh-1" }, { key: "gh-2" }];
+    expect(renderEvent(event("triage.finished", { bugs }), UTC)).toContain("triage ranked 2 bugs");
+    const line = renderEvent(event("triage.finished", { bugs, putLast: { reports: 3, kinds: { spam: 1, feature: 2 } } }), UTC);
+    expect(line).toContain("triage ranked 2 bugs, 3 reports put last (2 feature, 1 spam)");
+  });
+});
+
 describe("renderEvent: state names", () => {
   it("says the end of a night in the words of stateWords", () => {
     const line = renderEvent(event("night.finished", { prs: 0, tirionCalls: 1, counts: { publish_skipped_cap: 2, gave_up: 1, queued: 0 } }), UTC);

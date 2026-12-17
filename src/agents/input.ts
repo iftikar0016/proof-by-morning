@@ -33,10 +33,21 @@ function reportText(report: BugReport, bodyChars: number): string {
   return `key: ${report.key}\ntitle: ${title}\nlabels: ${report.labels.join(", ")}\nbody:\n${cutBody}`;
 }
 
-/** Candidate titles, bodies (cut to 2 KB each) and keys. */
-export function triageInput(candidates: readonly BugReport[]): string {
-  const frames = candidates.map((report) => frameUntrusted("CANDIDATE", reportText(report, TRIAGE_BODY_CHARS)));
-  return [`Candidates: ${candidates.length}`, UNTRUSTED_NOTICE, ...frames].join("\n\n");
+/** The most characters of body text the agent is given, in all; each candidate's share is cut to fit. */
+const TRIAGE_TOTAL_BODY_CHARS = 48 * 1024;
+const TRIAGE_MIN_BODY_CHARS = 400;
+
+/** Candidate titles, bodies (cut to 2 KB each, less when there are many) and keys, with the code's hints of what each one mentions. */
+export function triageInput(candidates: readonly BugReport[], hints: ReadonlyMap<string, readonly string[]> = new Map()): string {
+  const share = Math.floor(TRIAGE_TOTAL_BODY_CHARS / Math.max(candidates.length, 1));
+  const chars = Math.min(TRIAGE_BODY_CHARS, Math.max(TRIAGE_MIN_BODY_CHARS, share));
+  const frames = candidates.map((report) => frameUntrusted("CANDIDATE", reportText(report, chars)));
+  // The hints are written by our code from bug keys, outside the frames, so no report can forge one.
+  const hintLines = candidates.flatMap((report) => {
+    const named = hints.get(report.key);
+    return named === undefined || named.length === 0 ? [] : [`hint: ${report.key} mentions ${named.join(", ")}`];
+  });
+  return [`Candidates: ${candidates.length}`, ...(hintLines.length === 0 ? [] : [hintLines.join("\n")]), UNTRUSTED_NOTICE, ...frames].join("\n\n");
 }
 
 function ruleLines(rules: readonly RuleResult[]): string {
