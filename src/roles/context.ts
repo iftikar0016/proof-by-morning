@@ -27,6 +27,13 @@ export interface BugDeps {
   readonly github: GitHubPort;
   /** The cached run of the full suite at `baseSha` (P0, SPEC 7.1); the Skeptic checks it again. */
   readonly baseline: () => Promise<TestRun>;
+  /**
+   * Removes secrets (patterns, and the literal values in the environment) from text that leaves the machine: the PR title and
+   * body, and the scan of a patch before it is published. Default: the patterns only.
+   */
+  readonly redact?: (text: string) => string;
+  /** The literal secret values in the environment right now, for the scan of a patch. Default: none (the patterns still apply). */
+  readonly secrets?: () => readonly string[];
 }
 
 const NIGHT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

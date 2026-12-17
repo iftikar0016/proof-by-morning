@@ -1,5 +1,8 @@
 import { decideVerdict } from "./skeptic.js";
 import { readEvents } from "../log/events.js";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { holdsSecret, redact as redactPatterns } from "../log/redact.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { setBugState } from "../state/ledger.js";
 import type { BugState } from "../types.js";
@@ -155,6 +158,7 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
   }
   const { bug, report } = bugOf(ledger, ctx.key);
   const entry = entryOf(ledger, ctx.key);
+  const redact = ctx.redact ?? ((text: string): string => redactPatterns(text));
   const branch = `pbm/${ctx.key}`;
   const done = (out: TerminalOutput): TerminalOutput => {
     finished({ state: out.state });
@@ -173,10 +177,19 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
 
   const base = ctx.config.target;
   const worktree = ctx.layout.worktree("publish");
+  // The patches cannot be rewritten after the proof, so a patch that holds a secret is not published at all. The reason does
+  // not show it. Files below .pbm are private state and are left as they are.
+  for (const patch of [ctx.layout.testPatch, ctx.layout.fixPatch(proven.attempt)]) {
+    if (holdsSecret(readFileSync(patch, "latin1"), ctx.secrets?.() ?? [])) {
+      return skip(`a patch (${basename(patch)}) holds what looks like a secret (a key, a token or a value from the environment); it was not pushed, and the patches are kept for a person to read`);
+    }
+  }
   await ctx.git.freshWorktree(worktree, disk.baseSha);
   await ctx.git.applyPatch(worktree, ctx.layout.testPatch);
   await ctx.git.applyPatch(worktree, ctx.layout.fixPatch(proven.attempt));
-  const message = `${prTitle(ctx.key, bug.title.text)}\n\nProof by Morning draft fix for ${ctx.key} (night ${ctx.nightId}).`;
+  // The commit message holds nothing that comes from outside (no issue title): the same night builds the same sha after a
+  // restart whatever secrets the environment holds then, and nothing can be redacted out of a commit once it is made.
+  const message = `fix: ${ctx.key}\n\nProof by Morning draft fix for ${ctx.key} (night ${ctx.nightId}). The bug report is linked in the pull request.`;
   const sha = await ctx.git.commit(worktree, message, ledger.startedAt);
   // The commit was built from the files read a moment ago; they must still be the ones the proof was made for.
   if (patchSha(ctx.layout.testPatch) !== proven.testSha || patchSha(ctx.layout.fixPatch(proven.attempt)) !== proven.fixSha) {
@@ -209,8 +222,8 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
     const opened = await ctx.github.openDraftPr({
       branch,
       base: base.baseBranch,
-      title: prTitle(ctx.key, bug.title.text),
-      body: prBody(ctx, marker, proven.record, report.url),
+      title: redact(prTitle(ctx.key, bug.title.text)),
+      body: redact(prBody(ctx, marker, proven.record, report.url)),
       labels: [ctx.config.publish.label],
       headSha: sha,
     });

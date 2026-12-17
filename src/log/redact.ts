@@ -31,6 +31,15 @@ export function secretValues(env: NodeJS.ProcessEnv): string[] {
   return [...values].sort((a, b) => b.length - a.length);
 }
 
+// For deciding that a patch holds a secret. The same shapes, but `sk-` must start a word: "risk-assessment-calculator" is code,
+// not a key, and a patch that is refused for it could never be published.
+const STRICT_PATTERNS: readonly RegExp[] = PATTERNS.map((pattern) => (pattern.source.startsWith("sk-") ? /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}/ : new RegExp(pattern.source)));
+
+/** True when `text` holds a secret shape or one of the literal `secrets`. Never returns the secret. */
+export function holdsSecret(text: string, secrets: readonly string[] = []): boolean {
+  return secrets.some((secret) => secret.length >= MIN_LITERAL_CHARS && text.includes(secret)) || STRICT_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 /** Replaces what matches a secret pattern, and every literal in `secrets`, with `[redacted]`. */
 export function redact(text: string, secrets: readonly string[] = []): string {
   let out = text;

@@ -161,6 +161,7 @@ async function readLedgerOnDisk(stateDir: string, nightId: NightId): Promise<Led
 /** The state of the world for one run of `pbm run`: everything below needs it, so it lives in one object. */
 class Night {
   readonly #options: RunOptions;
+  readonly #env: NodeJS.ProcessEnv;
   readonly #stateDir: string;
   readonly #ledger: LedgerStore;
   readonly #ports: NightPorts;
@@ -175,6 +176,7 @@ class Night {
 
   constructor(deps: NightDeps, options: RunOptions, parts: { ledger: LedgerStore; ports: NightPorts; events: EventLog; nightId: NightId; redact: (text: string) => string }) {
     this.#options = options;
+    this.#env = deps.env;
     this.#config = deps.config;
     this.#stateDir = deps.config.paths.state;
     this.#ledger = parts.ledger;
@@ -539,6 +541,8 @@ class Night {
       tirion: this.#ports.tirion,
       github: this.#ports.github,
       baseline: () => Promise.resolve(baseline),
+      redact: this.#redact,
+      secrets: () => secretValues(this.#env),
     };
     const workflow = bugWorkflow(this.#config.night.maxFixAttempts, reviewer.spec);
     for (;;) {

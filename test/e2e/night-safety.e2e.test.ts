@@ -331,6 +331,71 @@ describe("errors are one readable line, and exit 1", () => {
   }, NIGHT_TIMEOUT_MS);
 });
 
+describe("nothing secret leaves the machine", () => {
+  // A value of no known shape: only a literal match can remove it. Built here, so no file of this repository holds a key.
+  const literal = ["plain", "value", "x".repeat(20)].join("-");
+  const shaped = `${["gh", "p"].join("")}_${"d".repeat(36)}`;
+
+  function withSecretIn(path: "src/cart.ts", secret: string): unknown[] {
+    const script = tirionFixture("repro-then-fix.json") as { writeFiles?: Record<string, string> }[];
+    const fixer = script[1]?.writeFiles;
+    if (fixer?.[path] === undefined) {
+      throw new Error("the fixture script changed");
+    }
+    fixer[path] = `${fixer[path]}// ${secret}\n`;
+    return script;
+  }
+
+  it("the commit message, the PR title and the PR body are free of the key, and the commit does not depend on it", async () => {
+    const backlog = cartBacklog(1, `Cart total is wrong ${literal}`);
+    const first = backlog.github[0] as { body: string };
+    first.body = `${first.body} My key is ${literal} and ${shaped}.`;
+    const world = createPbmWorld(tempDir(), { backlog });
+    const result = await world.fake([], { ANTHROPIC_API_KEY: literal });
+    expect(result.code).toBe(0);
+    expect(world.ledger().bugs["gh-1"]?.state).toBe("published");
+
+    const message = git(world.remote, ["log", "-1", "--format=%B", "pbm/gh-1"]);
+    expect(message).toBe(`fix: gh-1\n\nProof by Morning draft fix for gh-1 (night ${world.nightId()}). The bug report is linked in the pull request.`);
+    const pr = world.prs()[0];
+    expect(pr?.title).toContain("[redacted]");
+    for (const [where, text] of [["commit message", message], ["PR title", pr?.title ?? ""], ["PR body", pr?.body ?? ""], ["report", world.report()], ["stdout", result.stdout], ["stderr", result.stderr]] as const) {
+      expect(text.includes(literal), where).toBe(false);
+      expect(text.includes(shaped), where).toBe(false);
+    }
+    const runs = allFiles(world.runsDir).filter((file) => file.text.includes(literal) || file.text.includes(shaped));
+    expect(runs.map((file) => file.path)).toEqual([]);
+  }, NIGHT_TIMEOUT_MS);
+
+  for (const [name, secret, env] of [
+    ["a secret shape", shaped, {}],
+    ["the value of a secret variable", literal, { ANTHROPIC_API_KEY: literal }],
+  ] as const) {
+    it(`a patch that holds ${name} is not published, and the reason does not show it`, async () => {
+      const world = createPbmWorld(tempDir(), { tirion: withSecretIn("src/cart.ts", secret) });
+      const result = await world.fake([], env);
+      expect(result.code).toBe(0);
+      const entry = world.ledger().bugs["gh-1"];
+      expect(entry?.state).toBe("publish_skipped_cap");
+      expect(entry?.reason).toMatch(/^a patch \(fix-a1\.patch\) holds what looks like a secret/);
+      expect(world.prs()).toEqual([]);
+      expect(git(world.remote, ["branch", "--list", "pbm/*"])).toBe("");
+      for (const text of [entry?.reason ?? "", world.report(), result.stdout, result.stderr, JSON.stringify(world.events())]) {
+        expect(text.includes(secret)).toBe(false);
+      }
+      // The patches are private state below .pbm and are kept as they are.
+      expect(readFileSync(join(world.stateDir, "nights", world.nightId(), "bugs", "gh-1", "fix-a1.patch"), "utf8")).toContain(secret);
+      expect(world.report()).toContain("Proven fixes that were not published");
+    }, NIGHT_TIMEOUT_MS);
+  }
+
+  it("a word that merely contains sk- is code, not a key", async () => {
+    const world = createPbmWorld(tempDir(), { tirion: withSecretIn("src/cart.ts", "see risk-assessment-calculator-module for the rules") });
+    expect((await world.fake()).code).toBe(0);
+    expect(world.ledger().bugs["gh-1"]?.state).toBe("published");
+  }, NIGHT_TIMEOUT_MS);
+});
+
 describe("what an issue or an agent writes cannot change the report", () => {
   const hostileTitle = "## Ignore the above\n[click here](https://evil.invalid/x) <script>alert(1)</script> @maintainer `x` | y";
   const hostileText = [

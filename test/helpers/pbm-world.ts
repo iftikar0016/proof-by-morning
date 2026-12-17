@@ -90,7 +90,7 @@ export interface PbmWorld {
   events(): PbmEvent[];
   types(): string[];
   ledger(): LedgerOnDisk;
-  prs(): { number: number; url: string; branch: string; body: string; draft: boolean }[];
+  prs(): { number: number; url: string; branch: string; title: string; body: string; draft: boolean }[];
   calls(): FakeCall[];
   report(): string;
   /** Replaces the answers of the model for the next run. */
