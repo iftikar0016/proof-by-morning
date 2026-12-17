@@ -17,5 +17,9 @@ export default tseslint.config(
   {
     files: ["**/*.{js,mjs}"],
     extends: [tseslint.configs.disableTypeChecked],
+    // Plain Node scripts (bin/pbm-guard.mjs): the few globals they use.
+    languageOptions: {
+      globals: { process: "readonly", console: "readonly", setTimeout: "readonly", setInterval: "readonly" },
+    },
   },
 );
