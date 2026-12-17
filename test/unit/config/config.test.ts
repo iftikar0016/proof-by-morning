@@ -49,6 +49,30 @@ function problems(edits: readonly Edit[]): { path: string; message: string }[] {
   throw new Error("expected the config to be rejected");
 }
 
+describe("the model of the agents and its price", () => {
+  it.each([
+    [[["agents.model", "claude-sonnet-5-5"], ["agents.pricing", {}]], "agents.pricing.inputUsdPerMTok"],
+    [[["agents.model", "claude-sonnet-5-5"], ["agents.pricing", { inputUsdPerMTok: 3 }]], "agents.pricing.outputUsdPerMTok"],
+  ] as const)("refuses another model without a price (%#)", (edits, path) => {
+    const found = problems(edits);
+    expect(found.map((p) => p.path)).toContain(path);
+    expect(found.some((p) => p.message.includes("no price known"))).toBe(true);
+  });
+
+  it("accepts another model with both prices", () => {
+    const { config } = load([["agents.model", "claude-sonnet-5-5"], ["agents.pricing", { inputUsdPerMTok: 3, outputUsdPerMTok: 15 }]]);
+    expect(config.agents.model).toBe("claude-sonnet-5-5");
+    expect(config.agents.pricing).toEqual({ inputUsdPerMTok: 3, outputUsdPerMTok: 15 });
+  });
+
+  it("knows the price of the default model, so a config may leave it out", () => {
+    const { config } = load([["agents.pricing", REMOVE], ["agents.model", REMOVE]]);
+    expect(config.agents.model).toBe("claude-haiku-5-5");
+    expect(config.agents.pricing).toEqual({ inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 });
+    expect(config.agents.maxTokens).toBe(16000);
+  });
+});
+
 describe("loadConfig", () => {
   it("accepts the example, which spells out every key", () => {
     const { config, hash } = loadConfig(examplePath);
@@ -76,9 +100,9 @@ describe("loadConfig", () => {
     const { config } = loadConfig(join(dir, "min.json"));
     expect(config.night).toEqual({ maxBugs: 12, maxFixAttempts: 3, maxDraftPrs: 5, deadline: "06:30", maxHours: 8, maxMinutesPerBug: 45 });
     expect(config.tirion).toMatchObject({ command: "tirion", timeoutMinutes: 15, maxCallsPerNight: 60, maxCallsPerBug: 6, maxModelRequestsPerTurn: 80, maxUsdPerCall: 2 });
-    expect(config.agents).toMatchObject({ model: "claude-opus-5-5", timeoutSeconds: 300, maxTokens: 32000, maxCallsPerNight: 80, contextManagement: false });
+    expect(config.agents).toMatchObject({ model: "claude-haiku-5-5", timeoutSeconds: 300, maxTokens: 16000, maxCallsPerNight: 80, contextManagement: false });
     expect(config.agents.effort).toEqual({ triage: "low", reviewer: "medium", reporter: "low" });
-    expect(config.agents.pricing).toEqual({ inputUsdPerMTok: 4, outputUsdPerMTok: 20 });
+    expect(config.agents.pricing).toEqual({ inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 });
     expect(config.spend.maxUsdPerNight).toBe(15);
     expect(config.outage).toEqual({ budgetMinutes: 20, pauseMinutes: 5 });
     expect(config.sandbox).toMatchObject({ tests: "docker", image: "node:22-bookworm-slim", memory: "2g", cpus: 2, testTimeoutMinutes: 10 });

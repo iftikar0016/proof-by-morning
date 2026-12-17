@@ -1017,13 +1017,13 @@ One file, `pbm.config.json` at the working directory (or `--config <path>`), val
     "home": ".pbm/tirion-home"                 // TIRION_HOME given to Tirion; HOME = <home>/home (12.2)
   },
   "agents": {
-    "model": "claude-opus-5-5",                // Anthropic model id; Omega's provider wiring checked in task 12
+    "model": "claude-haiku-5-5",              // Anthropic model id; a real night ran on it (3.12)
     "timeoutSeconds": 300,                     // per request (non-streaming, 3.12)
-    "maxTokens": 32000,                        // what Omega sends anyway with adaptive thinking (3.12); the spend check assumes it
+    "maxTokens": 16000,                        // the spend check assumes it per call
     "effort": { "triage": "low", "reviewer": "medium", "reporter": "low" },   // adaptive thinking at this effort
     "contextManagement": false,                // single short calls: no clearing, no compaction betas
     "maxCallsPerNight": 80,                    // logical calls (5.7); the usability retry counts as one
-    "pricing": { "inputUsdPerMTok": 4, "outputUsdPerMTok": 20 },   // Claude Opus 5.5 list price; counts agent spend
+    "pricing": { "inputUsdPerMTok": 0.10, "outputUsdPerMTok": 0.50 },   // Haiku 5.5; counts agent spend. Another model must name both prices: the config is refused otherwise
     "reviewer": { "maxVetoes": 2 }
   },
   "spend": { "maxUsdPerNight": 15 },           // agents + Tirion together (9.1)

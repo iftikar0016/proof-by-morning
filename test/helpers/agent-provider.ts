@@ -18,7 +18,8 @@ export const TEST_KEY = "sk-ant-test-0123456789abcdef";
 export function makeConfig(overrides: { agents?: Record<string, unknown>; spend?: Record<string, unknown>; outage?: Record<string, unknown> } = {}): PbmConfig {
   return configSchema.parse({
     target: { repoPath: "x", github: { owner: "o", repo: "r" } },
-    ...(overrides.agents === undefined ? {} : { agents: overrides.agents }),
+    // The metering tests count with a priced, large model whatever the defaults of the config are.
+    agents: { model: "claude-opus-5-5", maxTokens: 32000, pricing: { inputUsdPerMTok: 4, outputUsdPerMTok: 20 }, ...overrides.agents },
     ...(overrides.spend === undefined ? {} : { spend: overrides.spend }),
     ...(overrides.outage === undefined ? {} : { outage: overrides.outage }),
   });

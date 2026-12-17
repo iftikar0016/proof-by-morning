@@ -98,10 +98,14 @@ const tirion = z.strictObject({
   home: nonEmptyString.default(".pbm/tirion-home"),
 });
 
-const agents = z.strictObject({
-  model: nonEmptyString.default("claude-opus-5-5"),
+/** The one model whose price is known here (dollars per million tokens). Any other model needs `agents.pricing`. */
+export const DEFAULT_AGENT_MODEL = "claude-haiku-5-5";
+export const DEFAULT_AGENT_PRICING = { inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 } as const;
+
+const agentsObject = z.strictObject({
+  model: nonEmptyString.default(DEFAULT_AGENT_MODEL),
   timeoutSeconds: positiveInt.default(300),
-  maxTokens: positiveInt.default(32000),
+  maxTokens: positiveInt.default(16000),
   effort: z
     .strictObject({
       triage: effort.default("low"),
@@ -113,14 +117,34 @@ const agents = z.strictObject({
   maxCallsPerNight: positiveInt.default(80),
   pricing: z
     .strictObject({
-      inputUsdPerMTok: positiveNumber.default(4),
-      outputUsdPerMTok: positiveNumber.default(20),
+      inputUsdPerMTok: positiveNumber.optional(),
+      outputUsdPerMTok: positiveNumber.optional(),
     })
     .prefault({}),
   reviewer: z
     .strictObject({ maxVetoes: z.number().int().min(1).max(5).default(2) })
     .prefault({}),
 });
+
+// A price that is not known is refused rather than guessed: the spend cap counts with it.
+const agents = agentsObject
+  .superRefine((value, ctx) => {
+    if (value.model === DEFAULT_AGENT_MODEL) {
+      return;
+    }
+    for (const field of ["inputUsdPerMTok", "outputUsdPerMTok"] as const) {
+      if (value.pricing[field] === undefined) {
+        ctx.addIssue({ code: "custom", path: ["pricing", field], message: `required: agents.model ${JSON.stringify(value.model)} has no price known here` });
+      }
+    }
+  })
+  .transform((value) => ({
+    ...value,
+    pricing: {
+      inputUsdPerMTok: value.pricing.inputUsdPerMTok ?? DEFAULT_AGENT_PRICING.inputUsdPerMTok,
+      outputUsdPerMTok: value.pricing.outputUsdPerMTok ?? DEFAULT_AGENT_PRICING.outputUsdPerMTok,
+    },
+  }));
 
 const spend = z.strictObject({ maxUsdPerNight: positiveNumber.default(15) });
 
