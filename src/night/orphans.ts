@@ -14,6 +14,11 @@ export interface GuardRecord {
   /** ISO time the guard started. */
   readonly startedAt: string;
   readonly command: string;
+  /**
+   * Text that must be in the command line of the process, in place of the `pbm-guard.mjs` argument: what a process that has
+   * no guard (the test box's) puts there that nobody else has, such as the random name of its report file.
+   */
+  readonly marker?: string;
 }
 
 export interface KilledGuard {
@@ -29,6 +34,8 @@ export interface OrphanOptions {
   readonly isGuard: (pid: number, record: GuardRecord) => boolean | Promise<boolean>;
   /** Wait between SIGTERM and SIGKILL. Default 2000. */
   readonly graceMs?: number;
+  /** Called for each group that was signalled, before its pidfile is removed: a kill in between loses nothing from the log. */
+  readonly onKilled?: (killed: KilledGuard) => void | Promise<void>;
 }
 
 function parseRecord(text: string): GuardRecord | undefined {
@@ -41,12 +48,13 @@ function parseRecord(text: string): GuardRecord | undefined {
   if (typeof json !== "object" || json === null) {
     return undefined;
   }
-  const { pid, pgid, startedAt, command } = json as Record<string, unknown>;
+  const { pid, pgid, startedAt, command, marker } = json as Record<string, unknown>;
   if (
     typeof pid !== "number" ||
     typeof pgid !== "number" ||
     typeof startedAt !== "string" ||
     typeof command !== "string" ||
+    (marker !== undefined && (typeof marker !== "string" || marker.length < 8)) ||
     !Number.isSafeInteger(pid) ||
     pid <= 1 ||
     pgid !== pid ||
@@ -54,7 +62,7 @@ function parseRecord(text: string): GuardRecord | undefined {
   ) {
     return undefined;
   }
-  return { pid, pgid, startedAt, command };
+  return { pid, pgid, startedAt, command, ...(typeof marker === "string" ? { marker } : {}) };
 }
 
 function alive(pid: number): boolean {
@@ -123,7 +131,9 @@ export async function killOrphans(guardsDir: string, options: OrphanOptions): Pr
           // gone between the check and the kill
         }
       }
-      killed.push({ pid: record.pid, pgid: record.pgid, pidfile, signal });
+      const entry = { pid: record.pid, pgid: record.pgid, pidfile, signal };
+      killed.push(entry);
+      await options.onKilled?.(entry);
     }
     rmSync(pidfile, { force: true });
   }
@@ -170,7 +180,11 @@ export async function isPbmGuard(pid: number, record: GuardRecord, now: () => nu
   if (command === undefined || pgid === undefined || etime === undefined) {
     return false;
   }
-  if (!command.split(/\s+/).some((part) => /(^|\/)pbm-guard\.mjs$/.test(part))) {
+  if (record.marker === undefined) {
+    if (!command.split(/\s+/).some((part) => /(^|\/)pbm-guard\.mjs$/.test(part))) {
+      return false;
+    }
+  } else if (!command.includes(record.marker)) {
     return false;
   }
   if (Number(pgid) !== record.pgid) {
@@ -184,6 +198,71 @@ export async function isPbmGuard(pid: number, record: GuardRecord, now: () => nu
 }
 
 const REAL_GUARD_CHECK: OrphanOptions = { isGuard: (pid, record) => isPbmGuard(pid, record) };
+
+/** Can `ps` be started and does it answer for this very process? Without it nothing can be proven about any pid. */
+export async function psAvailable(): Promise<boolean> {
+  return (await ps("pid", process.pid)) !== undefined;
+}
+
+export interface NightOrphanOptions {
+  /** Default: `isPbmGuard`. */
+  readonly isGuard?: OrphanOptions["isGuard"];
+  /** Default: `psAvailable`. */
+  readonly psAvailable?: () => boolean | Promise<boolean>;
+  readonly graceMs?: number;
+  readonly onKilled?: OrphanOptions["onKilled"];
+}
+
+export interface NightOrphanResult {
+  readonly killed: readonly KilledGuard[];
+  /** Set when there were pidfiles and `ps` could not be used: nothing was signalled and no pidfile was removed. */
+  readonly unchecked?: { readonly pidfiles: number; readonly reason: string };
+}
+
+/** The pidfiles of every night below `stateDir/nights`, as `<night>/guards` folders. */
+export function guardFolders(stateDir: string): string[] {
+  const nights = join(stateDir, "nights");
+  try {
+    return readdirSync(nights).sort(compareCodeUnits).map((night) => join(nights, night, "guards"));
+  } catch {
+    return [];
+  }
+}
+
+function pidfilesIn(folder: string): number {
+  try {
+    return readdirSync(folder).filter((name) => name.endsWith(".json")).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * SPEC 6.5 step 2 over every night of the state folder. Only a process that is proven to be what its pidfile describes is
+ * signalled (see `isPbmGuard`). If `ps` cannot be used nothing can be proven: nothing is signalled, the pidfiles stay for a
+ * run that can, and the result says so for the log.
+ */
+export async function recoverNightOrphans(stateDir: string, options: NightOrphanOptions = {}): Promise<NightOrphanResult> {
+  const folders = guardFolders(stateDir);
+  const pidfiles = folders.reduce((sum, folder) => sum + pidfilesIn(folder), 0);
+  if (pidfiles === 0) {
+    return { killed: [] };
+  }
+  if (!(await (options.psAvailable ?? psAvailable)())) {
+    return { killed: [], unchecked: { pidfiles, reason: "ps could not be started, so no process could be told apart from another and none was signalled" } };
+  }
+  const killed: KilledGuard[] = [];
+  for (const folder of folders) {
+    killed.push(
+      ...(await killOrphans(folder, {
+        isGuard: options.isGuard ?? ((pid, record) => isPbmGuard(pid, record)),
+        ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+        ...(options.onKilled === undefined ? {} : { onKilled: options.onKilled }),
+      })),
+    );
+  }
+  return { killed };
+}
 
 export interface Sweeper {
   sweepStaleSessions(reason?: string): Promise<readonly unknown[]>;

@@ -47,9 +47,10 @@ function oneLine(text: string): string {
 
 /**
  * `pbm run` and `pbm status` (docs/SPEC.md 6.5). Returns the exit code: 0 done, 1 any other error (one line on stderr, no stack,
- * never a secret), 3 already running, 4 config or base commit changed, 5 stopped by an unrecoverable failure.
+ * never a secret), 3 already running, 4 config or base commit changed, 5 stopped by an unrecoverable failure, 130 interrupted by
+ * SIGINT or SIGTERM (`options.signal` was aborted).
  */
-export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: Io): Promise<number> {
+export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: Io, options: { readonly signal?: AbortSignal } = {}): Promise<number> {
   const redact = redactorFor(env);
   try {
     const command = parseArgs(argv);
@@ -63,7 +64,7 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
       return 1;
     }
     const makePorts = await prepareFakePorts(loaded.config, env);
-    const result = await runNight({ config: loaded.config, configHash: loaded.hash, makePorts, env }, { mode: "fake", newNight: command.newNight });
+    const result = await runNight({ config: loaded.config, configHash: loaded.hash, makePorts, env }, { mode: "fake", newNight: command.newNight, ...(options.signal === undefined ? {} : { signal: options.signal }) });
     for (const line of result.lines) {
       io.out(safeLine(redact, line));
     }

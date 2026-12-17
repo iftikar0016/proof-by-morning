@@ -1,4 +1,5 @@
 import type { PbmConfig } from "../config/schema.js";
+import { readEvents } from "../log/events.js";
 import { reservedAgentUsd } from "../agents/provider.js";
 import type { PatchRef } from "../ports/git.js";
 import type { TirionResult } from "../ports/tirion.js";
@@ -84,6 +85,44 @@ function infoOf(result: TirionResult): TirionInfo {
 }
 
 /**
+ * Puts the cost of a call that ended into the ledger, once for each session id: the record of a finished call is written before
+ * this, so a kill in between is repaired by doing it again, and doing it again never counts a call twice (SPEC 6.3).
+ */
+function countSpend(ctx: StepContext, sessionId: string, costUsd: number | undefined, unmeasured: number): Promise<Ledger> {
+  return ctx.ledger.update((ledger) => {
+    if (ledger.counters.tirionPaid?.includes(sessionId) === true) {
+      return ledger;
+    }
+    return {
+      ...ledger,
+      counters: {
+        ...ledger.counters,
+        tirionPaid: [...(ledger.counters.tirionPaid ?? []), sessionId],
+        spendUsd: { ...ledger.counters.spendUsd, tirion: ledger.counters.spendUsd.tirion + (costUsd ?? 0), tirionUnmeasuredCalls: ledger.counters.spendUsd.tirionUnmeasuredCalls + unmeasured },
+      },
+    };
+  });
+}
+
+/** `tirion.finished` for a call that finished while no process was there to log it, unless the log has it already (`recovered: true`, SPEC 10.2). */
+function logFinishedLate(ctx: StepContext, spec: WorkSpec, info: TirionInfo): void {
+  let finishedAfterStart = false;
+  for (const event of readEvents(ctx.events.file)) {
+    if (event.bugKey !== ctx.key || event.attempt !== spec.attempt || (event.data as { role?: unknown }).role !== spec.role) {
+      continue;
+    }
+    if (event.type === "tirion.started") {
+      finishedAfterStart = false;
+    } else if (event.type === "tirion.finished") {
+      finishedAfterStart = true;
+    }
+  }
+  if (!finishedAfterStart) {
+    ctx.events.append("tirion.finished", { role: spec.role, status: info.status, exitCode: info.exitCode, tries: 1, waitedMs: 0, ...(info.costUsd === undefined ? {} : { costUsd: info.costUsd }), recovered: true }, { bugKey: ctx.key, attempt: spec.attempt });
+  }
+}
+
+/**
  * One Tirion role call and the patch it leaves. What Tirion says (exit code, text, claimed files) decides nothing
  * here: the worktree is diffed, whatever the status, and the rules judge the diff. Exceptions: an outage (exit 75
  * after the retry budget) and a run that failed and changed nothing are thrown, never turned into a verdict.
@@ -98,10 +137,34 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
     try {
       const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
       if (patch.files.length > 0) {
-        return { kind: "done", patch, reused: true, tirion: { status: done.status, exitCode: 0, sessionId: done.sessionId, ...(done.costUsd === undefined ? {} : { costUsd: done.costUsd }) } };
+        const info: TirionInfo = { status: done.status, exitCode: 0, sessionId: done.sessionId, ...(done.costUsd === undefined ? {} : { costUsd: done.costUsd }) };
+        await countSpend(ctx, done.sessionId, done.costUsd, done.costUsd === undefined ? 1 : 0);
+        logFinishedLate(ctx, spec, info);
+        return { kind: "done", patch, reused: true, tirion: info };
       }
     } catch {
       // fall through: redo
+    }
+  }
+
+  // A call that ran to its end while this process was killed has left its result file and its changes in the worktree: it
+  // was paid for, so it is kept. Only the call the ledger counted last can be one (its session ids are the ones that start at
+  // `calls * 100 + 1`), and only a success whose worktree still holds a change.
+  const counted = (await ctx.ledger.load(ctx.nightId))?.counters.tirionCalls ?? 0;
+  if (counted > 0 && ctx.tirion.adopt !== undefined) {
+    const found = ctx.tirion.adopt({ role: spec.role, bugKey: ctx.key, attempt: spec.attempt, worktree: spec.worktree, prompt: "", timeoutMs: 0 }, counted * 100 + 1);
+    if (found !== undefined) {
+      try {
+        const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
+        if (patch.files.length > 0) {
+          await writeRecord(ctx, spec.doneFile, doneId, doneHash, { sessionId: found.sessionId, status: found.status, ...(found.costUsd === undefined ? {} : { costUsd: found.costUsd }) });
+          await countSpend(ctx, found.sessionId, found.costUsd, found.unmeasuredTries);
+          logFinishedLate(ctx, spec, infoOf(found));
+          return { kind: "done", patch, reused: true, tirion: infoOf(found) };
+        }
+      } catch {
+        // fall through: the call is made again
+      }
     }
   }
 
@@ -143,18 +206,18 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
     ctx.signal,
   );
   ctx.events.append("tirion.finished", { role: spec.role, status: result.status, exitCode: result.exitCode, tries: result.tries, waitedMs: result.waitedMs, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }) }, { bugKey: ctx.key, attempt: spec.attempt });
-  const unmeasured = result.unmeasuredTries;
-  await ctx.ledger.update((ledger) => ({
-    ...ledger,
-    counters: { ...ledger.counters, spendUsd: { ...ledger.counters.spendUsd, tirion: ledger.counters.spendUsd.tirion + (result.costUsd ?? 0), tirionUnmeasuredCalls: ledger.counters.spendUsd.tirionUnmeasuredCalls + unmeasured } },
-  }));
   if (result.status === "retryable") {
+    await countSpend(ctx, result.sessionId, result.costUsd, result.unmeasuredTries);
     throw new TirionOutageError(result.reason, result.tries, result.waitedMs);
   }
   if (result.status === "cancelled") {
+    await countSpend(ctx, result.sessionId, result.costUsd, result.unmeasuredTries);
     throw new Error(`the ${spec.role} run was cancelled`);
   }
+  // The record of a finished call first, then its cost: a kill between the two is repaired by the next run (`countSpend` is
+  // once for each session), whereas the other way round the call would be made, and paid for, again.
   await writeRecord(ctx, spec.doneFile, doneId, doneHash, { sessionId: result.sessionId, status: result.status, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }) });
+  await countSpend(ctx, result.sessionId, result.costUsd, result.unmeasuredTries);
   const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
   if (patch.files.length === 0 && result.status === "failed") {
     throw new TirionFailedError(spec.role, result.reason);

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { TestBoxError } from "../ports/testbox.js";
 import type { TestBoxPort, TestRun } from "../ports/testbox.js";
@@ -45,6 +45,12 @@ export interface LocalTestBoxOptions {
   readonly testGlobs?: readonly string[];
   /** Time between SIGTERM and SIGKILL when a run times out. Default 2000. */
   readonly killGraceMs?: number;
+  /**
+   * Folder for a pidfile of each run (`pbm-guard` style, SPEC 5.6): a test run has no guard, so if this process is killed the
+   * next start finds the run here and ends its group, once it has proven by the random name of the report file on its command
+   * line, by its group and by its start time that the process is the one that was started.
+   */
+  readonly pidfileDir?: string;
 }
 
 interface SpawnOutcome {
@@ -96,6 +102,24 @@ function privateDir(path: string): string {
     throw new RangeError(`${path} is open to other users (mode ${(stat.mode & 0o777).toString(8)})`);
   }
   return realpathSync(path);
+}
+
+/** Writes the pidfile of a test run, whole or not at all; returns the function that removes it. A folder that cannot be written to is no reason to fail the run. */
+function writePidfile(dir: string | undefined, pid: number, args: readonly string[]): () => void {
+  const marker = args.find((arg) => arg.startsWith("--outputFile="))?.split(/[\\/]/).pop();
+  if (dir === undefined || marker === undefined) {
+    return () => undefined;
+  }
+  const file = join(dir, `testbox-${String(pid)}.json`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const tmp = `${file}.tmp-${String(process.pid)}`;
+    writeFileSync(tmp, `${JSON.stringify({ pid, pgid: pid, startedAt: new Date().toISOString(), command: "testbox", marker })}\n`);
+    renameSync(tmp, file);
+  } catch {
+    return () => undefined;
+  }
+  return () => rmSync(file, { force: true });
 }
 
 function killGroup(pid: number, signal: NodeJS.Signals): void {
@@ -260,6 +284,7 @@ export class LocalTestBox implements TestBoxPort {
     return new Promise((resolve) => {
       const child = spawn(program, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
       const pid = child.pid;
+      const removePidfile = pid === undefined ? (): void => undefined : writePidfile(this.#options.pidfileDir, pid, args);
       let timedOut = false;
       let settled = false;
       let graceTimer: NodeJS.Timeout | undefined;
@@ -284,6 +309,7 @@ export class LocalTestBox implements TestBoxPort {
         if (pid !== undefined) {
           killGroup(pid, "SIGKILL");
         }
+        removePidfile();
         child.stdout.destroy();
         child.stderr.destroy();
         resolve({ ...value, timedOut });

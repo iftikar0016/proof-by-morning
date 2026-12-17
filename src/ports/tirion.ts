@@ -51,4 +51,11 @@ export interface TirionResult {
 
 export interface TirionPort {
   run(req: TirionRequest, signal?: AbortSignal): Promise<TirionResult>;
+  /**
+   * The result of a call of this role and attempt that ran to its end and succeeded while no process was left to record it
+   * (the orchestrator was killed between Tirion's exit and its own bookkeeping), found on disk from the tries that started at
+   * `firstTry`; or undefined. It never starts anything. It lets a restart keep a finished, paid call instead of paying for it
+   * again (SPEC 6.3).
+   */
+  adopt?(req: TirionRequest, firstTry: number): TirionResult | undefined;
 }

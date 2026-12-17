@@ -17,6 +17,7 @@
 //               a string is written as is (to test unparseable files); null writes no file
 //   answer      text written to --output-last-message (default: a short sentence); null writes no file
 //   note        ignored; for people reading the script
+//   from, index the behaviour is the one at `index` (default 0) of the script `from`, a file name in the folder of this script
 //
 // Order: record the call, write files, hang, write result and answer, print, exit. Files are written
 // before the hang so a killed call leaves partial work behind, like a real one.
@@ -130,9 +131,19 @@ appendFileSync(
 );
 
 const script = JSON.parse(readFileSync(scriptPath, "utf8"));
-const behaviour = script[index];
+let behaviour = script[index];
 if (behaviour === undefined) {
   fail(`the script has no behaviour for call ${index}`, 1);
+}
+if (typeof behaviour.from === "string") {
+  // `from` takes the behaviour at `index` (default 0) of another script in the same folder, so that a script can say "the
+  // reproducer of repro-then-fix.json" and not repeat it.
+  const other = JSON.parse(readFileSync(resolve(dirname(scriptPath), behaviour.from), "utf8"));
+  const taken = other[behaviour.index ?? 0];
+  if (taken === undefined) {
+    fail(`${behaviour.from} has no behaviour ${behaviour.index ?? 0}`, 1);
+  }
+  behaviour = taken;
 }
 
 for (const [file, content] of Object.entries(behaviour.writeFiles ?? {})) {

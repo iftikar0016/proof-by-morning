@@ -137,6 +137,11 @@ export interface Ledger {
      */
     readonly agentReserved?: Readonly<Record<string, number>>;
     readonly prsOpened: number;
+    /**
+     * Session ids of Tirion calls whose cost is already in `spendUsd`, so that a call whose cost is added again after a kill
+     * (the record of a finished call is written first, then the ledger) is never counted twice (SPEC 6.3).
+     */
+    readonly tirionPaid?: readonly string[];
     readonly spendUsd: {
       readonly agents: number;
       readonly tirion: number;
@@ -159,6 +164,7 @@ export type EventType =
   | "night.finished"
   | "heartbeat"
   | "orphan.killed"
+  | "orphan.unchecked"
   | "config.changed"
   | "cap.hit"
   | "triage.finished"

@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GitCli } from "../adapters/git-cli.js";
 import { LocalTestBox } from "../adapters/testbox-local.js";
-import { OmegaTirionAdapter } from "../adapters/tirion-omega.js";
+import { guardsDir, OmegaTirionAdapter } from "../adapters/tirion-omega.js";
 import { createAgentModel } from "../agents/models.js";
 import type { PbmConfig } from "../config/schema.js";
 import type { NightPorts, PortsFactory } from "../night/ports.js";
@@ -29,7 +29,7 @@ export const DEFAULT_TIRION_SCRIPT = fileURLToPath(new URL("../../test/fixtures/
 export const DEFAULT_AGENT_SCRIPT = fileURLToPath(new URL("../../test/fixtures/agents/default.json", import.meta.url));
 
 /** The variables a fake run reads. Everything else in the environment is ignored. */
-export const FAKE_VARIABLES = ["FAKE_AGENT_SCRIPT", "FAKE_TIRION_SCRIPT", "FAKE_TIRION_CALLS", "FAKE_HEALTH_SCRIPT", "FAKE_BACKLOG"] as const;
+export const FAKE_VARIABLES = ["FAKE_AGENT_SCRIPT", "FAKE_TIRION_SCRIPT", "FAKE_TIRION_CALLS", "FAKE_HEALTH_SCRIPT", "FAKE_BACKLOG", "FAKE_REAL_CLOCK"] as const;
 
 /**
  * A fake run pushes the proven branch to `origin` of the target clone, and that must stay on this machine. The config file is
@@ -87,7 +87,7 @@ export async function prepareFakePorts(config: PbmConfig, env: NodeJS.ProcessEnv
   const model = createAgentModel(config, "fake", { env: { FAKE_AGENT_SCRIPT: agentScript } });
 
   return (request): NightPorts => {
-    const clock = new VirtualClock();
+    const clock = new VirtualClock(env["FAKE_REAL_CLOCK"] === "1");
     const fakeDir = join(request.stateDir, "fake");
     const calls = pathFrom(env, "FAKE_TIRION_CALLS", join(fakeDir, "tirion-calls.jsonl"));
     const dependencies = join(config.target.repoPath, "node_modules");
@@ -122,6 +122,7 @@ export async function prepareFakePorts(config: PbmConfig, env: NodeJS.ProcessEnv
         scratchDir: join(fakeDir, "scratch"),
         ...(existsSync(dependencies) ? { dependencies: realpathSync(dependencies) } : {}),
         testGlobs: config.target.testGlobs,
+        pidfileDir: guardsDir(request.stateDir, request.nightId),
       }),
       sonar: new FakeSonar({ issues: backlog.sonar }),
       github: new FakeGitHub(join(fakeDir, "github.json"), backlog.github),
@@ -129,6 +130,7 @@ export async function prepareFakePorts(config: PbmConfig, env: NodeJS.ProcessEnv
       health,
       model,
       clock,
+      sweepStaleSessions: async (reason) => (await tirion.sweepStaleSessions(reason)).length,
       dispose: () => tirion.dispose(),
     };
   };

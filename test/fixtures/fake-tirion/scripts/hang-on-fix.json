@@ -1,0 +1,5 @@
+[
+  { "note": "call 1, the reproducer: as in repro-then-fix.json", "from": "repro-then-fix.json", "index": 0 },
+  { "note": "call 2, the fixer: hangs for ever, writing heartbeat.log in the worktree every 200 ms (the call a kill lands in)", "hangMs": -1 },
+  { "note": "call 3, the fixer after the restart: the right fix, as in repro-then-fix.json", "from": "repro-then-fix.json", "index": 1 }
+]

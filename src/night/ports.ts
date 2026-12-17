@@ -24,6 +24,11 @@ export interface NightPorts {
   readonly model: ModelProvider;
   /** Time and waiting. Fake runs wait in virtual time: an outage is lived through at once and never takes real minutes. */
   readonly clock: Clock;
+  /**
+   * Marks the Tirion sessions a dead run left as running as failed, and says how many (SPEC 6.5 step 2). It kills nothing: the
+   * processes are `recoverNightOrphans`'s. Absent when the ports have no sessions.
+   */
+  sweepStaleSessions?(reason: string): Promise<number>;
   /** Stops what the ports started (the Tirion supervisor). */
   dispose(): void;
 }

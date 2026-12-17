@@ -337,6 +337,38 @@ export class OmegaTirionAdapter implements TirionPort {
     return this.supervisor.sweepStaleSessions(reason);
   }
 
+  adopt(req: TirionRequest, firstTry: number): TirionResult | undefined {
+    const options = this.#options;
+    const runDir = join(nightDir(options.stateDir, options.nightId), "tirion-runs");
+    let found: { readonly sessionId: string; readonly answerFile: string; readonly parsed: ParsedTirionResult; readonly exitCode: unknown } | undefined;
+    for (let tryNo = firstTry; tryNo < firstTry + 100; tryNo += 1) {
+      const sessionId = tirionSessionId(options.nightId, req, tryNo);
+      const text = readText(join(runDir, `${sessionId}.result.json`), 1_000_000);
+      const parsed = text === undefined ? undefined : parseTirionResult(text);
+      if (text === undefined || parsed === undefined) {
+        break;
+      }
+      found = { sessionId, answerFile: join(runDir, `${sessionId}.answer.txt`), parsed, exitCode: (JSON.parse(text) as { exit_code?: unknown }).exit_code };
+    }
+    const parsed = found?.parsed;
+    if (found === undefined || parsed === undefined || found.exitCode !== 0 || parsed.outcome === undefined || parsed.outcome === "failed" || parsed.exitClassification === "failure") {
+      return undefined;
+    }
+    return {
+      status: "ok",
+      exitCode: 0,
+      finalText: { text: readText(found.answerFile, ANSWER_MAX_CHARS) ?? "", untrusted: true },
+      outcome: parsed.outcome,
+      sessionId: found.sessionId,
+      ...(parsed.costUsd === undefined ? {} : { costUsd: parsed.costUsd }),
+      unmeasuredTries: parsed.costUsd === undefined ? 1 : 0,
+      tries: 1,
+      durationMs: 0,
+      waitedMs: 0,
+      stderrTail: "",
+    };
+  }
+
   async run(req: TirionRequest, signal?: AbortSignal): Promise<TirionResult> {
     const options = this.#options;
     const redact = options.redact ?? ((text: string) => text);

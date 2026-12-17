@@ -1,7 +1,7 @@
-// The night driver (docs/SPEC.md 6.5): lock, pick the night, check the config, triage, the bugs, the report. Orphan killing,
-// `night.resumed` bookkeeping in `ledger.processes` and signal handling are task 10's; `options.signal` is passed on to the
-// workflows so that task has its seam.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+// The night driver (docs/SPEC.md 6.5): lock, pick the night, check the config, orphans, the events a kill left out, triage, the
+// bugs, the report. `options.signal` (SIGINT, SIGTERM) is passed on to the workflows and looked at wherever a failure could be
+// mistaken for a verdict or an outage: an abort is neither, it ends the run with exit 130 and `night.interrupted`.
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ProviderRegistry } from "@future-agi/omega-core";
 import type { AgentWorkflowRunOutput, ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
@@ -11,6 +11,7 @@ import { reporterAgent, reviewerAgent, triageAgent } from "../agents/specs.js";
 import type { PbmConfig } from "../config/schema.js";
 import { EventLog, readEvents } from "../log/events.js";
 import { redactorFor, secretValues } from "../log/redact.js";
+import { recoveredData, recoverMissingEvents } from "../log/recover.js";
 import type { TestRun } from "../ports/testbox.js";
 import { buildFacts } from "../report/render.js";
 import type { BugDeps } from "../roles/context.js";
@@ -27,6 +28,8 @@ import { finalizeFile, TRIAGE_WORKFLOW_ID, TRIAGE_WORKFLOW_VERSION, triageDir, t
 import type { FinalizeRecord } from "../workflows/triage.js";
 import { nextLocalTime, nightCapReason } from "./caps.js";
 import { classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
+import { NightInterrupted, signalNameOf } from "./interrupt.js";
+import { recoverNightOrphans } from "./orphans.js";
 import type { NightPorts, PortsFactory } from "./ports.js";
 import { isPbmProcess } from "./process.js";
 
@@ -44,12 +47,12 @@ export interface RunOptions {
   readonly mode: "fake" | "real";
   /** Start a new night even if the current one is not finished. */
   readonly newNight: boolean;
-  /** Task 10: aborts the running workflow. Passed on, not yet acted on here. */
+  /** Aborted by SIGINT or SIGTERM (reason: `InterruptSignal`): ends the run with exit 130, the night saved for the next run. */
   readonly signal?: AbortSignal;
 }
 
-/** Exit codes of `pbm run`: 0 done, 3 already running, 4 config or base commit changed, 5 stopped by an unrecoverable failure. */
-export type NightExit = 0 | 3 | 4 | 5;
+/** Exit codes of `pbm run`: 0 done, 3 already running, 4 config or base commit changed, 5 stopped by an unrecoverable failure, 130 interrupted. */
+export type NightExit = 0 | 3 | 4 | 5 | 130;
 
 export interface NightResult {
   readonly exitCode: NightExit;
@@ -201,6 +204,14 @@ class Night {
     return new Date(this.#ports.clock.now());
   }
 
+  /** An abort is not a failure of the step it hit and not an outage: nothing is counted, the night is left as it is. */
+  #throwIfInterrupted(): void {
+    const signal = this.#options.signal;
+    if (signal?.aborted === true) {
+      throw new NightInterrupted(signalNameOf(signal));
+    }
+  }
+
   async #ledgerNow(): Promise<Ledger> {
     const ledger = await this.#ledger.load(this.#nightId);
     if (ledger === undefined) {
@@ -212,12 +223,15 @@ class Night {
   /** The whole of phases triage, bugs and report. Throws `NightStopped` for an unrecoverable failure. */
   async run(): Promise<void> {
     let ledger = await this.#ledgerNow();
+    this.#throwIfInterrupted();
     if (ledger.phase === "triage") {
       await this.#triage();
       ledger = await this.#ledgerNow();
     }
+    this.#throwIfInterrupted();
     if (ledger.phase === "bugs") {
       await this.#bugs();
+      this.#throwIfInterrupted();
       await this.#ledger.update((l) => (l.phase === "bugs" ? { ...l, phase: "report" } : l));
       ledger = await this.#ledgerNow();
     }
@@ -228,6 +242,16 @@ class Night {
 
   // ---- stages: a failure is waited out, or counted, or stops the night ----
 
+  /** Sleeps on the night's clock; an abort ends it, and is the night being interrupted, not a failure of the sleep. */
+  async #sleep(ms: number): Promise<void> {
+    try {
+      await this.#ports.clock.sleep(ms, this.#options.signal);
+    } catch (error) {
+      this.#throwIfInterrupted();
+      throw error;
+    }
+  }
+
   async #pause(reason: string): Promise<"ok" | "deadline"> {
     const ledger = await this.#ledgerNow();
     const deadline = Date.parse(ledger.deadlineAt);
@@ -236,18 +260,21 @@ class Night {
     this.#events.append("night.paused", { reason: this.#redact(reason), since });
     let checks = 0;
     let outcome: "ok" | "deadline" = "ok";
-    for (;;) {
-      if (!(this.#ports.clock.now() < deadline)) {
-        outcome = "deadline";
-        break;
+    try {
+      for (;;) {
+        if (!(this.#ports.clock.now() < deadline)) {
+          outcome = "deadline";
+          break;
+        }
+        await this.#sleep(this.#config.outage.pauseMinutes * 60_000);
+        checks += 1;
+        if ((await this.#ports.health.check()).ok) {
+          break;
+        }
       }
-      await this.#ports.clock.sleep(this.#config.outage.pauseMinutes * 60_000, this.#options.signal);
-      checks += 1;
-      if ((await this.#ports.health.check()).ok) {
-        break;
-      }
+    } finally {
+      this.#events.append("night.unpaused", { pausedMs: this.#ports.clock.now() - startedMs, checks });
     }
-    this.#events.append("night.unpaused", { pausedMs: this.#ports.clock.now() - startedMs, checks });
     return outcome;
   }
 
@@ -267,7 +294,7 @@ class Night {
     const startedMs = clock.now();
     this.#events.append("night.paused", { reason: this.#redact(reason), since: new Date(startedMs).toISOString() });
     try {
-      await clock.sleep(Math.max(0, Math.min(wanted, deadline - startedMs)), this.#options.signal);
+      await this.#sleep(Math.max(0, Math.min(wanted, deadline - startedMs)));
     } finally {
       this.#events.append("night.unpaused", { pausedMs: clock.now() - startedMs, checks: 0 });
     }
@@ -288,6 +315,7 @@ class Night {
         await attempt();
         return "ok";
       } catch (error) {
+        this.#throwIfInterrupted();
         const kind = classifyFailure(error);
         const text = this.#redact(describeError(error));
         if (kind === "auth" || kind === "disk") {
@@ -356,17 +384,22 @@ class Night {
       backlog: record.backlog,
       bugs: Object.fromEntries(record.backlog.map((bug) => [bug.key, { key: bug.key, state: "queued", attempts: 0, vetoes: 0, updatedAt: now }])),
     }));
-    this.#triageEvents(record);
+    this.#triageEvents(record, undefined);
   }
 
-  /** `triage.finished` (or `triage.fallback`) once, whichever process gets here first after the backlog was saved. */
-  #triageEvents(record: FinalizeRecord): void {
+  /**
+   * `triage.finished` (or `triage.fallback`) once, whichever process gets here first after the backlog was saved. Written by a
+   * later process than the one that saved the backlog, it is marked as recovered (`happenedAt` is when the result was saved).
+   */
+  #triageEvents(record: FinalizeRecord, happenedAt: string | undefined): void {
     const seen = new Set(readEvents(this.#events.file).map((event) => event.type));
+    const mark = happenedAt === undefined ? {} : recoveredData(happenedAt);
     if (record.fellBack && !seen.has("triage.fallback")) {
-      this.#events.append("triage.fallback", { reason: record.reason ?? "the agent's answer was not used" });
+      this.#events.append("triage.fallback", { reason: record.reason ?? "the agent's answer was not used", ...mark });
     }
     if (!seen.has("triage.finished")) {
       this.#events.append("triage.finished", {
+        ...mark,
         bugs: record.backlog.map((bug: TriagedBug) => ({
           key: bug.key,
           rank: bug.rank,
@@ -418,6 +451,7 @@ class Night {
     }
     const agent = reviewerAgent(this.#config.agents.model);
     for (const bug of ledger.backlog) {
+      this.#throwIfInterrupted();
       const current = await this.#ledgerNow();
       const entry = current.bugs[bug.key];
       if (entry === undefined || isTerminal(entry.state)) {
@@ -445,7 +479,7 @@ class Night {
       try {
         const record = JSON.parse(readFileSync(file, "utf8")) as FinalizeRecord;
         if (Array.isArray(record.backlog)) {
-          this.#triageEvents(record);
+          this.#triageEvents(record, statSync(file).mtime.toISOString());
         }
       } catch {
         // Unreadable: the ledger has the backlog, and the events stay as they are.
@@ -546,6 +580,7 @@ class Night {
     };
     const workflow = bugWorkflow(this.#config.night.maxFixAttempts, reviewer.spec);
     for (;;) {
+      this.#throwIfInterrupted();
       mkdirSync(dir, { recursive: true });
       this.#tap.take();
       const runner = createRunner({
@@ -566,6 +601,7 @@ class Night {
       let error: Error | undefined;
       let step = failedStep(output);
       if (output.status !== "succeeded") {
+        this.#throwIfInterrupted();
         error = this.#failure(output);
       } else {
         const state = terminalStateOf(output);
@@ -696,10 +732,57 @@ export async function runNight(deps: NightDeps, options: RunOptions): Promise<Ni
     throw error;
   }
   try {
+    if (options.signal?.aborted === true) {
+      // Told to stop before anything was done: nothing is written, nothing is logged, and the lock goes at once.
+      return { exitCode: 130, lines: [], error: `pbm was interrupted by ${signalNameOf(options.signal)} before it started anything; nothing was changed` };
+    }
     return await withLock(deps, options, stateDir);
   } finally {
     lock.release();
   }
+}
+
+/** The ledger's list of the processes that worked on the night: this one is added, and what an earlier one left open is closed. */
+async function registerProcess(store: LedgerStore): Promise<{ readonly previousPid: number | undefined }> {
+  let previousPid: number | undefined;
+  const now = new Date().toISOString();
+  await store.update((ledger) => {
+    previousPid = ledger.processes[ledger.processes.length - 1]?.pid;
+    const closed = ledger.processes.map((entry) =>
+      entry.endedAt === undefined && entry.endReason === undefined
+        ? { ...entry, endReason: `no end was recorded: it was killed or the machine stopped; found by process ${String(process.pid)} at ${now}` }
+        : entry,
+    );
+    return { ...ledger, processes: [...closed, { pid: process.pid, startedAt: now }] };
+  });
+  return { previousPid };
+}
+
+/** Writes how this process ended. A ledger that cannot be written (a full disk) does not change how the run ends. */
+async function endProcess(store: LedgerStore, reason: string): Promise<void> {
+  const now = new Date().toISOString();
+  try {
+    await store.update((ledger) => ({
+      ...ledger,
+      processes: ledger.processes.map((entry) => (entry.pid === process.pid && entry.endedAt === undefined && entry.endReason === undefined ? { ...entry, endedAt: now, endReason: reason } : entry)),
+    }));
+  } catch {
+    // see above
+  }
+}
+
+/** SPEC 6.5 step 2: what a dead run left running is ended, and what the log lacks is said. */
+async function recoverOrphans(stateDir: string, ports: NightPorts, events: EventLog): Promise<void> {
+  const result = await recoverNightOrphans(stateDir, {
+    onKilled: (killed) => {
+      events.append("orphan.killed", { pid: killed.pid, pgid: killed.pgid, signal: killed.signal });
+    },
+  });
+  if (result.unchecked !== undefined) {
+    events.append("orphan.unchecked", { reason: result.unchecked.reason, pidfiles: result.unchecked.pidfiles });
+    return;
+  }
+  await ports.sweepStaleSessions?.("orchestrator restarted");
 }
 
 async function withLock(deps: NightDeps, options: RunOptions, stateDir: string): Promise<NightResult> {
@@ -720,6 +803,8 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
   const nightId = resuming ? existing.nightId : pickNightId(config, new Date());
   const events = EventLog.open(eventsFile(config, nightId), { nightId, redact });
   const ports = deps.makePorts({ nightId, config, stateDir, ledger, events, redact });
+  let announced = false;
+  let ended = "error";
   try {
     let baseSha: string;
     if (resuming) {
@@ -752,8 +837,20 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
     if (loaded === undefined) {
       throw new Error(`night ${nightId} has no ledger`);
     }
-    announce(events, loaded, resuming, options.mode, config);
-    if (resuming && loaded.stop !== undefined) {
+    const { previousPid } = await registerProcess(ledger);
+    const registered = await ledger.load(nightId);
+    if (registered === undefined) {
+      throw new Error(`night ${nightId} has no ledger`);
+    }
+    announce(events, registered, resuming, options.mode, config, previousPid);
+    announced = true;
+    // Orphans of any night of this state folder, then the moves the ledger holds and the log lacks, all after the announcement
+    // (which is what a refused run never gets to) and before any work.
+    await recoverOrphans(stateDir, ports, events);
+    if (resuming) {
+      recoverMissingEvents(registered, events);
+    }
+    if (resuming && registered.stop !== undefined) {
       await ledger.update((l) => {
         const copy: { -readonly [K in keyof Ledger]: Ledger[K] } = { ...l };
         delete copy.stop;
@@ -763,19 +860,32 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
     try {
       await night.run();
     } catch (error) {
-      if (!(error instanceof NightStopped)) {
+      if (error instanceof NightStopped) {
+        await night.stopReport(error.reason);
+        if (error.closes) {
+          await night.closeAfterRedBaseline();
+        }
+        ended = "stopped";
+        const after = await readLedgerOnDisk(stateDir, nightId);
+        return { exitCode: 5, lines: after === undefined ? [] : summaryLines(after, config), error: `pbm stopped: ${redact(error.reason)}`, nightId };
+      }
+      // An abort that surfaces as some other error (a step that threw because it was cut short) is still only an abort.
+      if (!(error instanceof NightInterrupted) && options.signal?.aborted !== true) {
         throw error;
       }
-      await night.stopReport(error.reason);
-      if (error.closes) {
-        await night.closeAfterRedBaseline();
-      }
-      const after = await readLedgerOnDisk(stateDir, nightId);
-      return { exitCode: 5, lines: after === undefined ? [] : summaryLines(after, config), error: `pbm stopped: ${redact(error.reason)}`, nightId };
+      const signalName = error instanceof NightInterrupted ? error.signalName : signalNameOf(options.signal);
+      const at = await readLedgerOnDisk(stateDir, nightId);
+      events.append("night.interrupted", { signal: signalName, ...(at === undefined ? {} : { phase: at.phase }) });
+      ended = "interrupted";
+      return { exitCode: 130, lines: at === undefined ? [] : summaryLines(at, config), error: `pbm was interrupted by ${signalName}; the night is saved, run pbm again to finish it`, nightId };
     }
+    ended = "finished";
     const done = await readLedgerOnDisk(stateDir, nightId);
     return { exitCode: 0, lines: done === undefined ? [] : summaryLines(done, config), nightId };
   } finally {
+    if (announced) {
+      await endProcess(ledger, ended);
+    }
     ports.dispose();
   }
 }
@@ -807,9 +917,10 @@ async function loadCurrent(store: LedgerStore, current: string, newNight: boolea
 }
 
 /** `night.started` (the first event of a night, which says whether it is fake) or `night.resumed`. */
-function announce(events: EventLog, ledger: Ledger, resuming: boolean, mode: "fake" | "real", config: PbmConfig): void {
-  const started = (): void => {
+function announce(events: EventLog, ledger: Ledger, resuming: boolean, mode: "fake" | "real", config: PbmConfig, previousPid: number | undefined): void {
+  const started = (late: boolean): void => {
     events.append("night.started", {
+      ...(late ? recoveredData(ledger.startedAt) : {}),
       mode,
       fake: mode === "fake",
       baseSha: ledger.baseSha,
@@ -819,14 +930,14 @@ function announce(events: EventLog, ledger: Ledger, resuming: boolean, mode: "fa
     });
   };
   if (!resuming) {
-    started();
+    started(false);
     return;
   }
   const seen = readEvents(events.file);
   const last = seen[seen.length - 1];
   if (last === undefined) {
     // A kill between the ledger and its first event: the first event is still the one that says what kind of night this is.
-    started();
+    started(true);
     return;
   }
   const open = ledger.backlog.find((bug) => {
@@ -836,7 +947,8 @@ function announce(events: EventLog, ledger: Ledger, resuming: boolean, mode: "fa
   events.append("night.resumed", {
     lastSeq: last.seq,
     gapMs: Math.max(0, Date.now() - Date.parse(last.ts)),
-    previousPid: last.pid,
+    // The process the ledger lists last is the one that was running, also when it died before it logged anything.
+    previousPid: previousPid ?? last.pid,
     bugsDone: ledger.backlog.filter((bug) => isTerminal(ledger.bugs[bug.key]?.state ?? "queued")).length,
     ...(open === undefined ? {} : { currentBug: open.key }),
   });

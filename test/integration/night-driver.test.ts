@@ -158,13 +158,16 @@ describe("retries of counted infrastructure failures wait between them", () => {
     }
   }, NIGHT_TIMEOUT_MS);
 
-  it("the abort signal ends a wait: the run stops and the pause is logged as ended", async () => {
+  it("the abort signal stops the run: exit 130, night.interrupted, the pause (if any) is logged as ended, and nothing is counted against the bug", async () => {
     const world = createPbmWorld(tempDir());
     const controller = new AbortController();
-    await expect(nightIn(world, sonarFailing(99, unavailable, () => controller.abort(new Error("stop"))), { signal: controller.signal })).rejects.toThrow();
+    const result = await nightIn(world, sonarFailing(99, unavailable, () => controller.abort(new Error("stop"))), { signal: controller.signal });
+    expect(result.exitCode).toBe(130);
     const types = world.types();
     expect(types.filter((t) => t === "night.paused").length).toBe(types.filter((t) => t === "night.unpaused").length);
+    expect(types.filter((t) => t === "night.interrupted")).toHaveLength(1);
     expect(world.ledger().bugs["gh-1"]?.state).not.toBe("errored");
+    expect(world.ledger().bugs["gh-1"]?.failures).toBeUndefined();
   }, NIGHT_TIMEOUT_MS);
 
   it("in the triage stage too", async () => {
