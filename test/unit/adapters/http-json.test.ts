@@ -132,6 +132,15 @@ describe("getJson", () => {
     const error = await getJson(source(origin), "/repos/a/b").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SourceConfigError);
     expect((error as Error).message).toContain("/repos/a/b");
+    expect((error as Error).message).toContain("or the token cannot see it");
+    expect(seen).toHaveLength(1);
+  });
+
+  it("treats a 410 as issues switched off: a config error, with no retry", async () => {
+    const { origin, seen } = await serve((_req, res) => json(res, 410, { message: "Issues are disabled" }));
+    const error = await getJson(source(origin), "/repos/a/b/issues").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SourceConfigError);
+    expect((error as Error).message).toBe("Test /repos/a/b/issues answered 410 (gone): issues are switched off for it");
     expect(seen).toHaveLength(1);
   });
 
@@ -213,7 +222,7 @@ describe("getJson", () => {
     });
     const error = await getJson(source(origin, { service: "GitHub", token }), "/repos/a/b/issues?page=1").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SourceConfigError);
-    expect((error as Error).message).toBe("GitHub /repos/a/b/issues was not found (404): the repository or project does not exist");
+    expect((error as Error).message).toBe("GitHub /repos/a/b/issues was not found (404): the repository or project does not exist, or the token cannot see it");
     expect((error as Error).message).not.toContain(token);
   });
 

@@ -105,7 +105,11 @@ async function answerOf(response: Response, label: string): Promise<Outcome> {
   }
   if (status === 404) {
     await discard(response);
-    throw new SourceConfigError(`${label} was not found (404): the repository or project does not exist`);
+    throw new SourceConfigError(`${label} was not found (404): the repository or project does not exist, or the token cannot see it`);
+  }
+  if (status === 410) {
+    await discard(response);
+    throw new SourceConfigError(`${label} answered 410 (gone): issues are switched off for it`);
   }
   if (rateLimited || status >= 500) {
     await discard(response);

@@ -25,8 +25,9 @@ export class SourceAuthError extends Error {
 }
 
 /**
- * The repository or project does not exist (a 404), or a redirect would take the token to another host. `auth` (stops the
- * night) too: a wrong name will not fix itself. Nothing is renamed or guessed; the config is what the operator must fix.
+ * The repository or project does not exist (a 404), issues are switched off for it (a 410), or a redirect would take the token
+ * to another host. `auth` (stops the night) too: a wrong name will not fix itself. Nothing is renamed or guessed; the config is
+ * what the operator must fix.
  */
 export class SourceConfigError extends Error {
   constructor(message: string, options?: ErrorOptions) {
