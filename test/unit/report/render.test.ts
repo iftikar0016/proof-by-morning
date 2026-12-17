@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildFacts, fencedText, inlineCode, neutral, renderQuestion, renderReport, templateQuestion } from "../../../src/report/render.js";
+import { REPORTER_PROMPT } from "../../../src/agents/prompts.js";
+import { bugWords, buildFacts, factLines, fencedText, inlineCode, neutral, renderQuestion, renderReport, templateQuestion } from "../../../src/report/render.js";
 import type { BugKey, BugLedgerEntry, BugState, Ledger, PbmEvent } from "../../../src/types.js";
 
 const NIGHT = "2026-12-18";
@@ -64,6 +65,61 @@ describe("buildFacts", () => {
 
   it("ends the night at the last event that is not the report's own", () => {
     expect(buildFacts(ledger, events).durationMs).toBe(20 * 60_000);
+  });
+});
+
+describe("the facts and the table in plain words", () => {
+  const proven = (key: string, reason: string): BugLedgerEntry => bugEntry(key, "publish_skipped_cap", { reason });
+  const ledger = ledgerOf([
+    proven("gh-1", "publish.mode is dry-run: the commit was built, nothing was pushed"),
+    proven("gh-2", "the night already opened 5 draft PRs"),
+    proven("gh-3", "branch exists"),
+    proven("gh-4", "something | odd\nnew line"),
+    bugEntry("gh-5", "not_reproduced", { reason: "no failing test", attempts: 0 }),
+  ]);
+  const facts = buildFacts(ledger, [event(1, "night.started", START)]);
+  const lines = factLines(facts);
+
+  it("gives every bug one line saying whether it was reproduced, fixed and proven, and why there is no pull request", () => {
+    expect(lines).toContain("gh-1: reproduced: yes; fixed: yes; proven: yes - fixed and proven; no pull request because this was a dry run");
+    expect(lines).toContain("gh-2: reproduced: yes; fixed: yes; proven: yes - fixed and proven; no pull request because the night's limit of pull requests was reached");
+    expect(lines).toContain("gh-3: reproduced: yes; fixed: yes; proven: yes - fixed and proven; no pull request because the branch already existed");
+    expect(lines).toContain("gh-5: reproduced: no; fixed: no; proven: no - could not be reproduced");
+  });
+
+  it("never hands a raw state name to the Reporter agent", () => {
+    const text = lines.join("\n");
+    for (const state of ["publish_skipped_cap", "not_reproduced", "skipped_cap", "gave_up"]) {
+      expect(text).not.toContain(state);
+    }
+    expect(text).toContain("fixed and proven, no pull request: 4");
+  });
+
+  it.each([
+    ["queued", "waiting, not started"],
+    ["fixing", "being fixed when the night ended"],
+    ["errored", "errored (a fault"],
+    ["skipped_cap", "skipped because of a limit of the night"],
+  ] as const)("has words for %s", (state, words) => {
+    expect(bugWords({ state, attempts: 0 })).toContain(words);
+  });
+
+  it("uses the same words in the table instead of 'cap or branch taken'", () => {
+    const text = renderReport(facts, { questionPaths: {} });
+    expect(text).not.toContain("cap or branch taken");
+    expect(text).toContain("| fixed and proven; no PR because this was a dry run |");
+    expect(text).toContain("| fixed and proven; no PR because the night's limit of pull requests was reached |");
+    expect(text).toContain("| fixed and proven; no PR because the branch already existed |");
+  });
+
+  it("keeps an unknown reason on one line, without a table break", () => {
+    const row = renderReport(facts, { questionPaths: {} }).split("\n").find((line) => line.includes("gh-4") && line.startsWith("|"));
+    expect(row).toContain("for this reason: something ¦ odd new line");
+  });
+
+  it("the reporter's prompt is version 2 and forbids a reason that is not in the facts", () => {
+    expect(REPORTER_PROMPT.version).toBe(2);
+    expect(REPORTER_PROMPT.text).toContain("Do not state a reason that is not in the facts");
   });
 });
 

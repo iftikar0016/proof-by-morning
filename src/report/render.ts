@@ -147,7 +147,6 @@ function duration(ms: number): string {
 
 const LABELS: Readonly<Partial<Record<BugState, string>>> = {
   published: "published (draft PR opened)",
-  publish_skipped_cap: "proven, no PR (cap or branch taken)",
   disputed: "proven, disputed by the reviewer",
   unreviewed: "proven, not reviewed",
   not_reproduced: "not reproduced",
@@ -156,13 +155,87 @@ const LABELS: Readonly<Partial<Record<BugState, string>>> = {
   errored: "errored",
 };
 
+/** The state column of the table: the same words as the facts the Reporter agent gets, never a raw state. */
+function tableState(bug: BugFact): string {
+  return bug.state === "publish_skipped_cap" ? `fixed and proven; no PR ${noPrBecause(bug.reason)}` : (LABELS[bug.state] ?? STATE_WORDS[bug.state]);
+}
+
+/** Plain words for a state in a count: no raw state name ever goes to the Reporter agent or into the table. */
+const STATE_WORDS: Readonly<Record<BugState, string>> = {
+  queued: "waiting, not started",
+  reproducing: "being reproduced when the night ended",
+  reproduced: "reproduced, no fix yet",
+  not_reproduced: "not reproduced",
+  fixing: "being fixed when the night ended",
+  checking: "fix being checked when the night ended",
+  rejected: "fix rejected by the proof rules",
+  accepted: "fixed and proven, not yet published",
+  published: "fixed and proven, draft pull request opened",
+  publish_skipped_cap: "fixed and proven, no pull request",
+  disputed: "fixed and proven by the rules, but the reviewer disputed it",
+  unreviewed: "fixed and proven by the rules, but no usable review",
+  gave_up: "given up",
+  skipped_cap: "skipped because of a limit of the night",
+  errored: "errored (a fault of the machine or the tools, not a verdict on the bug)",
+};
+
+/** Why a proven fix has no pull request, in words, from the reason the publish step recorded. */
+function noPrBecause(reason: string | undefined): string {
+  const text = reason ?? "";
+  if (text.includes("dry-run")) {
+    return "because this was a dry run";
+  }
+  if (text.includes("draft PRs")) {
+    return "because the night's limit of pull requests was reached";
+  }
+  if (text.includes("branch exists")) {
+    return "because the branch already existed";
+  }
+  if (text.includes("secret")) {
+    return "because a patch looked like it held a secret";
+  }
+  if (reason === undefined) {
+    return "for a reason that was not recorded";
+  }
+  const flat = neutral(reason).replace(/\s+/g, " ").trim().replaceAll("|", "¦").replaceAll("`", "'");
+  return `for this reason: ${flat.slice(0, 200)}`;
+}
+
+/** One bug in words: whether it was reproduced, fixed and proven, and what became of it. */
+export function bugWords(bug: Pick<BugFact, "state" | "reason" | "attempts">): string {
+  const flags = (reproduced: boolean, fixed: boolean, proven: boolean): string => `reproduced: ${reproduced ? "yes" : "no"}; fixed: ${fixed ? "yes" : "no"}; proven: ${proven ? "yes" : "no"}`;
+  switch (bug.state) {
+    case "published":
+      return `${flags(true, true, true)} - fixed and proven; a draft pull request was opened`;
+    case "publish_skipped_cap":
+      return `${flags(true, true, true)} - fixed and proven; no pull request ${noPrBecause(bug.reason)}`;
+    case "accepted":
+      return `${flags(true, true, true)} - fixed and proven; not published yet`;
+    case "disputed":
+      return `${flags(true, true, true)} - fixed and passed the proof rules, but the reviewer disputed it; no pull request`;
+    case "unreviewed":
+      return `${flags(true, true, true)} - fixed and passed the proof rules, but no usable review could be had; no pull request`;
+    case "not_reproduced":
+      return `${flags(false, false, false)} - could not be reproduced`;
+    case "reproduced":
+    case "fixing":
+    case "checking":
+      return `${flags(true, false, false)} - ${STATE_WORDS[bug.state]}`;
+    case "rejected":
+    case "gave_up":
+      return `${flags(bug.attempts > 0, false, false)} - ${STATE_WORDS[bug.state]}`;
+    default:
+      return `${flags(false, false, false)} - ${STATE_WORDS[bug.state]}`;
+  }
+}
+
 /** The lines the Reporter agent is given: facts written by this code. */
 export function factLines(facts: ReportFacts): string[] {
   return [
     `night: ${facts.nightId}${facts.fake ? " (a fake run)" : ""}`,
     `bugs looked at: ${facts.bugs.length}`,
-    ...STATES.filter((state) => facts.counts[state] > 0).map((state) => `${state}: ${facts.counts[state]}`),
-    ...facts.bugs.map((bug) => `${bug.key}: ${bug.state}`),
+    ...STATES.filter((state) => facts.counts[state] > 0).map((state) => `${STATE_WORDS[state]}: ${facts.counts[state]}`),
+    ...facts.bugs.map((bug) => `${bug.key}: ${bugWords(bug)}`),
   ];
 }
 
@@ -213,7 +286,7 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
           : "";
     const draft = options.questionPaths[bug.key];
     lines.push(
-      `| ${bug.rank} | ${link(bug.key, bug.url)} | ${inlineCode(bug.title)} | ${LABELS[bug.state] ?? bug.state} | ${bug.attempts} | ${outcome}${draft === undefined ? "" : ` (draft question: ${inlineCode(draft, 120)})`} |`,
+      `| ${bug.rank} | ${link(bug.key, bug.url)} | ${inlineCode(bug.title)} | ${tableState(bug)} | ${bug.attempts} | ${outcome}${draft === undefined ? "" : ` (draft question: ${inlineCode(draft, 120)})`} |`,
     );
   }
   lines.push("");
