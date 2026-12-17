@@ -179,6 +179,15 @@ function toStatus(status: string): TestStatus | undefined {
   }
 }
 
+function rank(status: TestStatus): number {
+  return status === "failed" ? 2 : status === "passed" ? 0 : 1;
+}
+
+/** Is `a` a worse status than `b`: failed, then skipped or todo, then passed. */
+function worse(a: TestStatus, b: TestStatus): boolean {
+  return rank(a) > rank(b);
+}
+
 const FILE_STATUSES = new Set(["passed", "failed", "skipped", "pending"]);
 
 /** Reads one report. `ok` here says only what the report says; the caller also needs exit code 0 and no timeout. */
@@ -207,19 +216,22 @@ export function parseVitestJson(text: string, options: ParseOptions): TestRun {
     return rel.split(sep).join("/");
   };
 
-  const reported = new Map<string, z.infer<typeof fileResultSchema>>();
+  // Vitest lists a file once for its runtime tests and once more for its typecheck tests; the entries of one file are joined below.
+  const reported = new Map<string, z.infer<typeof fileResultSchema>[]>();
   for (const file of report.testResults) {
     const rel = relativeOf(file.name);
     if (rel === undefined) {
       return failedRun(`report names a test file outside the worktree: ${JSON.stringify(file.name.slice(0, 120))}`);
     }
-    if (reported.has(rel)) {
-      return failedRun(`report lists ${rel} twice`);
-    }
     if (!FILE_STATUSES.has(file.status)) {
       return failedRun(`report gives ${rel} the unknown status ${JSON.stringify(file.status.slice(0, 40))}`);
     }
-    reported.set(rel, file);
+    const entries = reported.get(rel);
+    if (entries === undefined) {
+      reported.set(rel, [file]);
+    } else {
+      entries.push(file);
+    }
   }
 
   const isTestFile = (rel: string): boolean => reported.has(rel) || (options.isTestFile?.(rel) ?? false);
@@ -228,33 +240,52 @@ export function parseVitestJson(text: string, options: ParseOptions): TestRun {
   const tests: TestCaseResult[] = [];
   const counts = { passed: 0, failed: 0, skipped: 0, todo: 0 };
 
-  for (const [rel, file] of reported) {
-    let anyFailed = false;
-    for (const result of file.assertionResults) {
-      const status = toStatus(result.status);
-      if (status === undefined) {
-        return failedRun(`report gives a test in ${rel} the unknown status ${JSON.stringify(result.status.slice(0, 40))}`);
+  let listed = 0;
+  for (const [rel, entries] of reported) {
+    let loadError: string | undefined;
+    // Tests of the entries before the current one, by full name: only a test that comes again in a later entry is joined.
+    const earlier = new Map<string, number>();
+    for (const file of entries) {
+      let anyFailed = false;
+      const names = new Map<string, number>();
+      for (const result of file.assertionResults) {
+        const status = toStatus(result.status);
+        if (status === undefined) {
+          return failedRun(`report gives a test in ${rel} the unknown status ${JSON.stringify(result.status.slice(0, 40))}`);
+        }
+        counts[status] += 1;
+        listed += 1;
+        if (status === "failed") {
+          anyFailed = true;
+        }
+        const test: TestCaseResult =
+          status === "failed"
+            ? { file: rel, name: result.fullName, status, failure: classifyFailure(result.failureMessages, ctx) }
+            : { file: rel, name: result.fullName, status };
+        const at = earlier.get(result.fullName);
+        if (at === undefined) {
+          names.set(result.fullName, tests.length);
+          tests.push(test);
+        } else if (worse(test.status, tests[at]?.status ?? "passed")) {
+          tests[at] = test;
+        }
       }
-      counts[status] += 1;
-      if (status === "failed") {
-        anyFailed = true;
-        tests.push({ file: rel, name: result.fullName, status, failure: classifyFailure(result.failureMessages, ctx) });
-      } else {
-        tests.push({ file: rel, name: result.fullName, status });
+      for (const [name, at] of names) {
+        earlier.set(name, at);
+      }
+      const message = cleanText(file.message).trim();
+      if (message !== "") {
+        loadError ??= cap(message);
+      } else if (file.status === "failed" && !anyFailed) {
+        loadError ??= "the file failed without a message";
       }
     }
-    const message = cleanText(file.message).trim();
-    if (message !== "") {
-      files.push({ file: rel, loadError: cap(message) });
-    } else if (file.status === "failed" && !anyFailed) {
-      files.push({ file: rel, loadError: "the file failed without a message" });
-    } else {
-      files.push({ file: rel });
-    }
+    files.push(loadError === undefined ? { file: rel } : { file: rel, loadError });
   }
 
+  // The totals are checked against everything the report lists, before entries are joined, so a join cannot hide or add a test.
   const agrees =
-    report.numTotalTests === tests.length &&
+    report.numTotalTests === listed &&
     report.numPassedTests === counts.passed &&
     report.numFailedTests === counts.failed &&
     report.numPendingTests === counts.skipped &&
@@ -263,7 +294,7 @@ export function parseVitestJson(text: string, options: ParseOptions): TestRun {
     return failedRun("the report's totals do not match the tests it lists");
   }
 
-  const clean = counts.failed === 0 && files.every((f) => f.loadError === undefined);
+  const clean = !tests.some((t) => t.status === "failed") && files.every((f) => f.loadError === undefined);
   // `success` must say the same as the lists: a report that says success while listing a failure is forged or broken.
   if (report.success !== clean) {
     return failedRun("the report's success flag disagrees with the tests it lists");

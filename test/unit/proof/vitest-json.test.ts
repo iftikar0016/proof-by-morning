@@ -148,7 +148,6 @@ describe("parseVitestJson fails closed", () => {
     ["success false although everything passed", "passing-suite", (r) => (r.success = false), /success flag disagrees/],
     ["a file outside the worktree", "passing-suite", (r) => (at(r.testResults, 0).name = "/etc/passwd"), /outside the worktree/],
     ["a file reached through ..", "passing-suite", (r) => (at(r.testResults, 0).name = "/work/../elsewhere/a.test.ts"), /outside the worktree/],
-    ["the same file twice", "passing-suite", (r) => (at(r.testResults, 1).name = at(r.testResults, 0).name), /twice/],
     ["a missing field", "passing-suite", (r) => delete (r as Partial<RawReport>).numTotalTests, /shape/],
     ["a text where a number belongs", "passing-suite", (r) => ((r as unknown as Record<string, unknown>).numFailedTests = "0"), /shape/],
   ];
@@ -192,6 +191,77 @@ describe("parseVitestJson fails closed", () => {
 
   it("works for a root with a trailing slash and ignores nothing about files in other folders of the worktree", () => {
     expect(parseVitestJson(recordedReport("passing-suite"), { root: "/work/" }).ok).toBe(true);
+  });
+});
+
+interface Entry {
+  name: string;
+  status: string;
+  message: string;
+  assertionResults: { fullName: string; status: string; failureMessages: string[] }[];
+}
+
+function joined(entries: Entry[], totals: { total: number; passed: number; failed: number; pending: number; todo: number }, success: boolean): string {
+  return JSON.stringify({
+    numTotalTests: totals.total,
+    numPassedTests: totals.passed,
+    numFailedTests: totals.failed,
+    numPendingTests: totals.pending,
+    numTodoTests: totals.todo,
+    success,
+    testResults: entries,
+  });
+}
+
+const test = (fullName: string, status: string): Entry["assertionResults"][number] => ({ fullName, status, failureMessages: status === "failed" ? ["AssertionError: expected 1 to be 2"] : [] });
+const entry = (assertionResults: Entry["assertionResults"], message = ""): Entry => ({ name: "/work/src/api/extract.spec.ts", status: "passed", message, assertionResults });
+
+describe("parseVitestJson joins the entries of one file (typecheck on)", () => {
+  const opts = { root: "/work" };
+
+  it("keeps the tests of both entries under one file", () => {
+    const text = joined([entry([test("a", "passed")]), entry([test("src/api/extract.spec.ts > a", "passed")])], { total: 2, passed: 2, failed: 0, pending: 0, todo: 0 }, true);
+    const run = parseVitestJson(text, opts);
+    expect(run.problem).toBeUndefined();
+    expect(run.ok).toBe(true);
+    expect(run.files).toEqual([{ file: "src/api/extract.spec.ts" }]);
+    expect(run.tests.map((t) => t.name)).toEqual(["a", "src/api/extract.spec.ts > a"]);
+  });
+
+  it("a test that comes twice counts once with the worse status, and the report's own totals decide", () => {
+    const text = joined([entry([test("a", "passed"), test("b", "skipped")]), entry([test("a", "failed"), test("b", "passed")])], { total: 4, passed: 2, failed: 1, pending: 1, todo: 0 }, false);
+    const run = parseVitestJson(text, opts);
+    expect(run.problem).toBeUndefined();
+    expect(run.ok).toBe(false);
+    expect(run.tests.map((t) => [t.name, t.status])).toEqual([
+      ["a", "failed"],
+      ["b", "skipped"],
+    ]);
+    expect(run.tests[0]?.failure?.kind).toBe("assertion");
+  });
+
+  it("a failure in the first entry is not hidden by a pass in the second", () => {
+    const text = joined([entry([test("a", "failed")]), entry([test("a", "passed")])], { total: 2, passed: 1, failed: 1, pending: 0, todo: 0 }, false);
+    const run = parseVitestJson(text, opts);
+    expect(run.tests.map((t) => t.status)).toEqual(["failed"]);
+    expect(run.ok).toBe(false);
+  });
+
+  it("a report whose totals are those of the joined list, not of what it lists, is refused", () => {
+    const text = joined([entry([test("a", "passed")]), entry([test("a", "failed")])], { total: 1, passed: 0, failed: 1, pending: 0, todo: 0 }, false);
+    expect(parseVitestJson(text, opts).problem).toMatch(/totals do not match/);
+  });
+
+  it("a load error in any entry is a load error of the file", () => {
+    const text = joined([entry([test("a", "passed")]), entry([], "typecheck crashed")], { total: 1, passed: 1, failed: 0, pending: 0, todo: 0 }, false);
+    const run = parseVitestJson(text, opts);
+    expect(run.ok).toBe(false);
+    expect(run.files).toEqual([{ file: "src/api/extract.spec.ts", loadError: "typecheck crashed" }]);
+  });
+
+  it("an unknown status in the second entry is still refused", () => {
+    const text = joined([entry([test("a", "passed")]), entry([test("b", "odd")])], { total: 2, passed: 1, failed: 0, pending: 0, todo: 0 }, true);
+    expect(parseVitestJson(text, opts).problem).toMatch(/unknown status/);
   });
 });
 
