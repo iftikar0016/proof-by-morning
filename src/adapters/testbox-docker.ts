@@ -7,7 +7,7 @@
 // with a `problem`.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { TestBoxError } from "../ports/testbox.js";
@@ -139,11 +139,12 @@ export function testRunArgs(input: RunArgsInput): string[] {
     ...bind(input.nodeModules, `${WORK}/node_modules`, true),
     // A worktree's `.git` is a file that points into the clone; the file is hidden, not just the clone.
     ...bind("/dev/null", `${WORK}/.git`, true),
-    // Vite writes bundled config files and a cache below node_modules, which is read-only.
+    // Vite writes bundled config files and a cache below node_modules, which is read-only. Without a mode the tmpfs takes the one of
+    // the folder it covers, and the user of the container could not write to it.
     "--mount",
-    `type=tmpfs,dst=${WORK}/node_modules/.vite-temp,tmpfs-size=16777216`,
+    `type=tmpfs,dst=${WORK}/node_modules/.vite-temp,tmpfs-size=16777216,tmpfs-mode=1777`,
     "--mount",
-    `type=tmpfs,dst=${WORK}/node_modules/.vite,tmpfs-size=67108864`,
+    `type=tmpfs,dst=${WORK}/node_modules/.vite,tmpfs-size=67108864,tmpfs-mode=1777`,
     ...bind(input.reportDir, REPORT_MOUNT, false),
     "-w",
     WORK,
@@ -588,7 +589,17 @@ export class DockerTestBox implements TestBoxPort {
       });
     } finally {
       rmSync(runDir, { recursive: true, force: true });
+      removeMountPoint(join(root, "node_modules"));
     }
+  }
+}
+
+/** Docker makes an empty folder in the worktree to mount `node_modules` on and leaves it there; the next run would refuse it. */
+function removeMountPoint(path: string): void {
+  try {
+    rmdirSync(path);
+  } catch {
+    // Not there, or not empty: then it is not ours, and the next run says so.
   }
 }
 

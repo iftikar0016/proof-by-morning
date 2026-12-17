@@ -1283,8 +1283,8 @@ docker run --rm --name pbm-<nightId>-<bugKey>-<n> --init --pull never --ipc none
   --mount type=bind,src=<worktree>,dst=/work \
   --mount type=bind,src=<depsCache>/node_modules,dst=/work/node_modules,readonly \
   --mount type=bind,src=/dev/null,dst=/work/.git,readonly \
-  --mount type=tmpfs,dst=/work/node_modules/.vite-temp,tmpfs-size=16777216 \
-  --mount type=tmpfs,dst=/work/node_modules/.vite,tmpfs-size=67108864 \
+  --mount type=tmpfs,dst=/work/node_modules/.vite-temp,tmpfs-size=16777216,tmpfs-mode=1777 \
+  --mount type=tmpfs,dst=/work/node_modules/.vite,tmpfs-size=67108864,tmpfs-mode=1777 \
   --mount type=bind,src=<reportDir>/<run>,dst=/report -w /work \
   -e CI=true -e NO_COLOR=1 -e FORCE_COLOR=0 -e TERM=dumb -e HOME=/tmp -e TMPDIR=/tmp \
   <image> <testCommand> --reporter=json --outputFile=/report/<random>.json [<only>...]

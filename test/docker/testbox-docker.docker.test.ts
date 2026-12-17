@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
@@ -68,6 +68,8 @@ describe.skipIf(!enabled)("DockerTestBox with real Docker", () => {
       const run = await t.box.run(work, { timeoutMs: 120_000 });
       expect(run.problem).toBeUndefined();
       expect(run).toMatchObject({ ok: true, exitCode: 0 });
+      // Docker's mount point is gone, so the same worktree can be used again.
+      expect(await t.box.run(work, { timeoutMs: 120_000 })).toMatchObject({ ok: true, exitCode: 0 });
       expect(run.tests.map((x) => [x.file, x.name, x.status])).toEqual([["test/ok.test.ts", "adds", "passed"]]);
       expect(containers(t.night)).toEqual([]);
     },
@@ -87,7 +89,13 @@ it("cannot write outside /tmp and the worktree", () => {
   expect(() => fs.writeFileSync("/work/node_modules/pbm-probe", "x")).toThrow();
   fs.writeFileSync("/tmp/pbm-probe", "x");
 });
-it("does not see the clone's .git", () => { expect(fs.readFileSync("/work/.git", "utf8")).toBe(""); expect(() => fs.writeFileSync("/work/.git", "x")).toThrow(); });
+it("does not see the clone's .git", () => { 
+  // /dev/null is mounted over it: a write goes nowhere, and it cannot be taken away.
+  fs.writeFileSync("/work/.git", "x");
+  expect(fs.readFileSync("/work/.git", "utf8")).toBe("");
+  expect(() => fs.unlinkSync("/work/.git")).toThrow();
+  expect(() => fs.renameSync("/work/.git", "/work/git2")).toThrow();
+});
 it("does not see the home folder or the docker socket", () => {
   for (const path of ["/Users", "/home/${process.env["USER"] ?? "nobody"}", "/var/run/docker.sock", "/run/docker.sock", "/work/.pbm"]) { expect(fs.existsSync(path), path).toBe(false); }
 });
@@ -103,6 +111,7 @@ it("has none of our variables", () => { expect(Object.keys(process.env).filter((
         ["does not see the home folder or the docker socket", "passed"],
         ["has none of our variables", "passed"],
       ]);
+      expect(readFileSync(join(work, ".git"), "utf8")).toBe("gitdir: /nonexistent/clone/.git/worktrees/x\n");
       expect(run.ok).toBe(true);
     },
     SUITE_TIMEOUT_MS,
