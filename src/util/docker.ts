@@ -16,7 +16,7 @@ export function resolveDocker(): string {
 /** The environment of a docker child holds these and nothing else. */
 export function dockerEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG"]) {
+  for (const name of ["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"]) {
     const value = process.env[name];
     if (value !== undefined) {
       env[name] = value;

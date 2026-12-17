@@ -277,7 +277,7 @@ describe("SonarScratch", () => {
     );
     expect(env["SONAR_TOKEN"]).toBe(TOKEN);
     expect(env["SONAR_HOST_URL"]).toBe(t.server.origin);
-    const allowed = new Set(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "SONAR_TOKEN", "SONAR_HOST_URL", "PWD", "SHLVL", "_", "OLDPWD"]);
+    const allowed = new Set(["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "SONAR_TOKEN", "SONAR_HOST_URL", "PWD", "SHLVL", "_", "OLDPWD"]);
     expect(Object.keys(env).filter((name) => !allowed.has(name))).toEqual([]);
     expect(readFileSync(join(t.stateDir, "nights", "n1", "sonar-baseline.json"), "utf8")).not.toContain(TOKEN);
   });

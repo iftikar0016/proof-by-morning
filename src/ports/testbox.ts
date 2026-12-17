@@ -53,4 +53,9 @@ export interface TestBoxPort {
    * `TestBoxError` when the box itself is broken (see there).
    */
   run(worktree: string, opts: { readonly only?: readonly string[]; readonly timeoutMs: number }): Promise<TestRun>;
+  /**
+   * Once per night, before the first run: gets the dependencies of the target ready (SPEC 12.4). `worktree` is a clean checkout of
+   * `baseSha`. Boxes that need nothing leave it out. Throws `TestBoxError` when it cannot be done.
+   */
+  prepare?(baseSha: string, worktree: string): Promise<void>;
 }

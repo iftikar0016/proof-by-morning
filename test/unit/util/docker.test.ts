@@ -10,6 +10,6 @@ describe("docker helpers", () => {
   });
 
   it("give a child only the variables docker needs", () => {
-    expect(Object.keys(dockerEnv()).filter((name) => !["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG"].includes(name))).toEqual([]);
+    expect(Object.keys(dockerEnv()).filter((name) => !["PATH", "HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT"].includes(name))).toEqual([]);
   });
 });
