@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { agentStep, defineWorkflow, inputStep, outputStep, ToolRegistry, toolStep, workflowEdge } from "@future-agi/omega-core";
 import type { AgentWorkflow, OmegaAgentLike } from "@future-agi/omega-core";
 import { reporterInput } from "../agents/input.js";
@@ -58,7 +59,7 @@ async function loadFacts(deps: ReportDeps): Promise<ReportFacts> {
   if (ledger === undefined) {
     throw new Error(`night ${deps.nightId} has no ledger`);
   }
-  return buildFacts(ledger, readEvents(eventsFile(deps.config, deps.nightId)), deps.config.paths.state, { sonarDisabled: ledger.mode === "real" && !deps.config.sources.sonar.enabled });
+  return buildFacts(ledger, readEvents(eventsFile(deps.config, deps.nightId)), deps.config.paths.state, { sonarDisabled: ledger.mode === "real" && !deps.config.sources.sonar.enabled, testCommand: deps.config.target.testCommand });
 }
 
 /** The reporter's answer as far as it can be used: the summary, and the question bodies by bug key. Anything else is the template. */
@@ -77,6 +78,21 @@ function readAnswer(answer: string | null): { readonly summary?: string; readonl
     }
   }
   return { summary: parsed.value.summary, questions };
+}
+
+/** Shows the folders of this machine by name, so that no absolute path of it is in the report: the state folder, the target repository, the working folder and the home folder. */
+export function withoutLocalPaths(text: string, config: Pick<PbmConfig, "paths" | "target">): string {
+  const roots: [string, string][] = [
+    [resolve(config.paths.state), "<state>"],
+    [resolve(config.target.repoPath), "<repo>"],
+    [process.cwd(), "."],
+    [homedir(), "~"],
+  ];
+  let out = text;
+  for (const [root, label] of roots.filter(([root]) => root.length > 1).sort((a, b) => b[0].length - a[0].length)) {
+    out = out.split(root).join(label);
+  }
+  return out;
 }
 
 async function writeIfChanged(file: string, text: string): Promise<boolean> {
@@ -106,7 +122,7 @@ export async function writeReport(deps: ReportDeps, answer: string | null): Prom
     questionPaths[report.key] = `questions/${report.key}.md`;
   }
   const file = reportFile(deps.config, deps.nightId);
-  await writeIfChanged(file, deps.redact(renderReport(facts, { ...(read.summary === undefined ? {} : { summary: read.summary }), questionPaths })));
+  await writeIfChanged(file, deps.redact(withoutLocalPaths(renderReport(facts, { ...(read.summary === undefined ? {} : { summary: read.summary }), questionPaths }), deps.config)));
   for (const item of drafted) {
     await deps.ledger.update((ledger) => {
       const entry = ledger.bugs[item.key];

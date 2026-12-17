@@ -2,6 +2,7 @@
 // every number, state, key and link is made by this code, never read out of an agent's text. What an agent or a bug report
 // wrote is shown only in two ways: inside a code span or fence (nothing in it is rendered as markup, a link, a heading or a
 // mention), or not at all.
+import { reservedAgentUsd, reservedTirionUsd } from "../agents/provider.js";
 import { P5_DISABLED_DETAIL } from "../proof/rules.js";
 import { cleanText } from "../proof/vitest-json.js";
 import type { BugKey, BugReport, BugState, Ledger, PbmEvent } from "../types.js";
@@ -17,8 +18,46 @@ export interface BugFact {
   readonly reason?: string;
   readonly prUrl?: string;
   readonly prNumber?: number;
-  /** Where the proven patches are, for a bug that is proven and was not published. */
+  /** Where the proven patches are, relative to the state folder, for a bug that is proven and was not published. */
   readonly patchDir?: string;
+  /** The last proof that passed the rules (SPEC 10.5 item 3). */
+  readonly proof?: ProofFacts;
+  /** Every attempt the proof rules rejected, with its first failing rule (SPEC 10.5 item 4). */
+  readonly failedAttempts: readonly AttemptFailure[];
+}
+
+export interface ProofFacts {
+  /** The new test as the P1 rule named it: `<file> > <name>`, as written by the rule, not by an agent. */
+  readonly test?: string;
+  readonly testFile?: string;
+  readonly redOutput: string;
+  readonly baselinePassed: number;
+  readonly afterPassed: number;
+  readonly newTests: number;
+  readonly p5: string;
+}
+
+export interface AttemptFailure {
+  readonly attempt: number;
+  readonly rule: string;
+  readonly detail: string;
+}
+
+export interface CapFact {
+  readonly cap: string;
+  readonly detail?: string;
+}
+
+export interface PauseFact {
+  readonly reason: string;
+  readonly ms: number;
+}
+
+export interface WaitFact {
+  readonly who: string;
+  readonly status: string;
+  readonly times: number;
+  readonly ms: number;
 }
 
 export interface ReportFacts {
@@ -35,6 +74,14 @@ export interface ReportFacts {
   readonly agentCalls: number;
   readonly spendUsd: { readonly agents: number; readonly tirion: number; readonly unmeasuredTirionCalls: number };
   readonly capsHit: readonly string[];
+  /** The same caps with what stopped the work, once each. */
+  readonly capDetails: readonly CapFact[];
+  readonly pauses: readonly PauseFact[];
+  readonly waits: readonly WaitFact[];
+  /** What calls that were started and not settled could still cost (USD); Infinity when a saved entry is damaged. */
+  readonly reservedUsd: number;
+  /** The command that runs the tests; a test file is added to it for the footer. */
+  readonly testCommand: readonly string[];
   /** The bugs that were not reproduced, with their reports and the reproducer's reason. */
   readonly unreproduced: readonly { readonly report: BugReport; readonly reason: string }[];
   /** Warnings the night started with (`night.started`): for instance tests written by an agent run unsandboxed. */
@@ -65,7 +112,98 @@ const STATES: readonly BugState[] = [
 const REPORT_EVENTS = new Set(["agent.call", "agent.unusable", "question.drafted", "night.finished", "night.stopped", "heartbeat"]);
 
 /** The facts of a night, recomputed from the ledger and the event log (SPEC 5.5 `facts`). */
-export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string, options: { readonly sonarDisabled?: boolean } = {}): ReportFacts {
+function asNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+interface ProofEvent {
+  readonly attempt: number;
+  readonly accepted: boolean;
+  readonly rules: readonly { readonly id: string; readonly pass: boolean; readonly detail: string; readonly notChecked: boolean }[];
+  readonly redOutput: string;
+  readonly counts: { readonly baselinePassed: number; readonly afterPassed: number; readonly newTests: number };
+}
+
+function proofEventOf(event: PbmEvent): ProofEvent {
+  const data = event.data as Record<string, unknown>;
+  const rules = Array.isArray(data["rules"]) ? (data["rules"] as Record<string, unknown>[]) : [];
+  const counts = (typeof data["counts"] === "object" && data["counts"] !== null ? data["counts"] : {}) as Record<string, unknown>;
+  return {
+    attempt: event.attempt ?? 0,
+    accepted: data["accepted"] === true,
+    rules: rules.map((rule) => ({ id: asString(rule["id"]), pass: rule["pass"] === true, detail: asString(rule["detail"]), notChecked: rule["notChecked"] === true })),
+    redOutput: asString(data["redOutput"]),
+    counts: { baselinePassed: asNumber(counts["baselinePassed"]), afterPassed: asNumber(counts["afterPassed"]), newTests: asNumber(counts["newTests"]) },
+  };
+}
+
+const P1_LISTING = "before the fix: ";
+
+/** The test the P1 rule named (`<file> > <name>; ...`), from its own detail line. */
+function testOfP1(detail: string): { test: string; file?: string } | undefined {
+  const from = detail.indexOf(P1_LISTING);
+  if (from === -1) {
+    return undefined;
+  }
+  let test = detail.slice(from + P1_LISTING.length);
+  const control = test.indexOf("; red again");
+  if (control !== -1) {
+    test = test.slice(0, control);
+  }
+  const split = test.indexOf(" > ");
+  return split === -1 ? { test } : { test, file: test.slice(0, split) };
+}
+
+function firstFailing(rules: ProofEvent["rules"]): ProofEvent["rules"][number] | undefined {
+  return rules.find((rule) => !rule.pass) ?? rules.find((rule) => rule.notChecked && rule.id !== "P5");
+}
+
+function proofFactsOf(proof: ProofEvent): ProofFacts {
+  const p1 = proof.rules.find((rule) => rule.id === "P1");
+  const named = p1 === undefined ? undefined : testOfP1(p1.detail);
+  const p5 = proof.rules.find((rule) => rule.id === "P5");
+  return {
+    ...(named === undefined ? {} : { test: named.test }),
+    ...(named?.file === undefined ? {} : { testFile: named.file }),
+    redOutput: proof.redOutput,
+    ...proof.counts,
+    p5: p5 === undefined ? "no result" : p5.notChecked ? "not checked (SonarQube is disabled)" : p5.pass ? `pass: ${p5.detail}` : `FAIL: ${p5.detail}`,
+  };
+}
+
+export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string, options: { readonly sonarDisabled?: boolean; readonly testCommand?: readonly string[] } = {}): ReportFacts {
+  const proofs = new Map<string, ProofEvent[]>();
+  const capDetails: CapFact[] = [];
+  const pauses: PauseFact[] = [];
+  const waitMap = new Map<string, { who: string; status: string; times: number; ms: number }>();
+  let pausedFor = "";
+  for (const event of events) {
+    const data = event.data as Record<string, unknown>;
+    if (event.type === "proof.result" && event.bugKey !== undefined) {
+      proofs.set(event.bugKey, [...(proofs.get(event.bugKey) ?? []), proofEventOf(event)]);
+    } else if (event.type === "cap.hit") {
+      const cap = asString(data["cap"]) || "unknown";
+      if (!capDetails.some((item) => item.cap === cap)) {
+        const detail = asString(data["detail"]) || asString(data["reason"]);
+        capDetails.push(detail === "" ? { cap } : { cap, detail });
+      }
+    } else if (event.type === "night.paused") {
+      pausedFor = asString(data["reason"]);
+    } else if (event.type === "night.unpaused") {
+      pauses.push({ reason: pausedFor === "" ? "no reason was recorded" : pausedFor, ms: asNumber(data["pausedMs"]) });
+      pausedFor = "";
+    } else if (event.type === "provider.waiting") {
+      const who = asString(data["who"]) || "unknown";
+      const status = typeof data["status"] === "number" || typeof data["status"] === "string" ? String(data["status"]) : "unknown";
+      const slot = waitMap.get(`${who}\0${status}`) ?? { who, status, times: 0, ms: 0 };
+      waitMap.set(`${who}\0${status}`, { ...slot, times: slot.times + 1, ms: slot.ms + asNumber(data["delayMs"]) });
+    }
+  }
+  const reservedUsd = reservedAgentUsd(ledger) + reservedTirionUsd(ledger);
   const warnings: string[] = [];
   for (const event of events) {
     const found: unknown = event.type === "night.started" ? event.data["warnings"] : undefined;
@@ -86,6 +224,12 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
       continue;
     }
     counts[entry.state] += 1;
+    const proofList = proofs.get(bug.key) ?? [];
+    const accepted = [...proofList].reverse().find((proof) => proof.accepted);
+    const failedAttempts = proofList.flatMap((proof) => {
+      const rule = proof.accepted ? undefined : firstFailing(proof.rules);
+      return rule === undefined ? [] : [{ attempt: proof.attempt, rule: rule.id, detail: rule.detail }];
+    });
     const report = bug.reports.find((r) => r.key === bug.key) ?? bug.reports[0];
     bugs.push({
       rank: bug.rank,
@@ -96,7 +240,10 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
       attempts: entry.attempts,
       ...(entry.reason === undefined ? {} : { reason: entry.reason }),
       ...(entry.pr === undefined ? {} : { prUrl: entry.pr.url, prNumber: entry.pr.number }),
-      ...(stateDir !== undefined && entry.state === "publish_skipped_cap" ? { patchDir: `${stateDir}/nights/${ledger.nightId}/bugs/${bug.key}` } : {}),
+      // Relative to the state folder: no path of this machine is in the report.
+      ...(stateDir !== undefined && (entry.state === "publish_skipped_cap" || entry.state === "disputed" || entry.state === "unreviewed") ? { patchDir: `nights/${ledger.nightId}/bugs/${bug.key}` } : {}),
+      ...(accepted === undefined ? {} : { proof: proofFactsOf(accepted) }),
+      failedAttempts,
     });
     if (entry.state === "not_reproduced" && report !== undefined) {
       unreproduced.push({ report, reason: entry.reason ?? "no reason was recorded" });
@@ -119,6 +266,11 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
     agentCalls: ledger.counters.agentCalls,
     spendUsd: { agents: ledger.counters.spendUsd.agents, tirion: ledger.counters.spendUsd.tirion, unmeasuredTirionCalls: ledger.counters.spendUsd.tirionUnmeasuredCalls },
     capsHit: events.filter((event) => event.type === "cap.hit").map((event) => (typeof event.data["cap"] === "string" ? event.data["cap"] : "unknown")),
+    capDetails,
+    pauses,
+    waits: [...waitMap.values()],
+    reservedUsd,
+    testCommand: options.testCommand ?? ["npx", "vitest", "run"],
     unreproduced,
     warnings,
     sonarDisabled: options.sonarDisabled === true,
@@ -269,6 +421,8 @@ export interface ReportOptions {
 export function renderReport(facts: ReportFacts, options: ReportOptions): string {
   const lines: string[] = [];
   lines.push(`# Morning report: night ${facts.nightId}${facts.fake ? " (FAKE RUN)" : ""}`, "");
+  const proven = facts.counts.published + facts.counts.publish_skipped_cap + facts.counts.disputed + facts.counts.unreviewed + facts.counts.accepted;
+  lines.push(`**Result: ${proven} of ${facts.bugs.length} bugs proven fixed, ${facts.prs} draft PR(s) opened${facts.stopped === undefined ? "" : "; the night was stopped"}${facts.capDetails.length > 0 ? `; ${facts.capDetails.length} cap(s) hit` : ""}.**`, "");
   if (facts.fake) {
     lines.push("> **This was a fake run.** Tirion, the model, GitHub and SonarQube were stand-ins from this repository; no real code was changed and no real pull request exists.", "");
   }
@@ -319,11 +473,91 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
   if (kept.length > 0) {
     lines.push("## Proven fixes that were not published", "", "The proof passed for these; no pull request was opened. The patches are kept.", "");
     for (const bug of kept) {
-      lines.push(`- ${link(bug.key, bug.url)}: ${inlineCode(bug.reason ?? "no reason was recorded", 400)}${bug.patchDir === undefined ? "" : ` Patches: ${inlineCode(bug.patchDir, 300)}`}`);
+      lines.push(`- ${link(bug.key, bug.url)}: ${inlineCode(bug.reason ?? "no reason was recorded", 400)}${bug.patchDir === undefined ? "" : ` Patches (in the state folder): ${inlineCode(bug.patchDir, 300)}`}`);
     }
     lines.push("");
   }
+  lines.push(...detailSections(facts));
   return `${lines.join("\n")}`;
+}
+
+function pad(ms: number): string {
+  return duration(ms);
+}
+
+/** SPEC 10.5 items 3 to 7: the proof of each proven bug, the failed attempts, the disputed, the waits, the caps and the footer. */
+function detailSections(facts: ReportFacts): string[] {
+  const lines: string[] = [];
+  const proven = facts.bugs.filter((bug) => bug.proof !== undefined);
+  if (proven.length > 0) {
+    lines.push("## Proof of each proven bug", "");
+    for (const bug of proven) {
+      const proof = bug.proof as ProofFacts;
+      lines.push(`### ${link(bug.key, bug.url)}`, "");
+      lines.push(`- New test: ${proof.test === undefined ? "not named by the proof" : inlineCode(proof.test, 300)}`);
+      lines.push(`- Existing tests still passing: ${Math.max(0, proof.afterPassed - proof.newTests)} of ${proof.baselinePassed} (new tests: ${proof.newTests})`);
+      lines.push(`- SonarQube (P5): ${inlineCode(proof.p5, 200)}`);
+      lines.push(`- Pull request: ${bug.prUrl !== undefined && bug.prNumber !== undefined ? link(`PR #${bug.prNumber}`, bug.prUrl) : "none"}`, "");
+      lines.push("Red output before the fix:", "", fencedText(proof.redOutput === "" ? "(no output was recorded)" : proof.redOutput.slice(0, 600)), "");
+    }
+  }
+  const rejected = facts.bugs.filter((bug) => bug.failedAttempts.length > 0);
+  if (rejected.length > 0) {
+    lines.push("## Attempts the proof rules rejected", "");
+    for (const bug of rejected) {
+      for (const attempt of bug.failedAttempts) {
+        lines.push(`- ${link(bug.key, bug.url)}, attempt ${attempt.attempt}: first failing rule ${attempt.rule}: ${inlineCode(attempt.detail, 200)}`);
+      }
+    }
+    lines.push("");
+  }
+  const open = facts.bugs.filter((bug) => bug.state === "disputed" || bug.state === "unreviewed");
+  if (open.length > 0) {
+    lines.push("## Disputed and not reviewed", "");
+    for (const bug of open) {
+      const proof = bug.proof;
+      lines.push(
+        `- ${link(bug.key, bug.url)}: ${bug.state === "disputed" ? "disputed by the reviewer" : "no usable review"}: ${inlineCode(bug.reason ?? "no reason was recorded", 300)}` +
+          `${proof === undefined ? "" : ` Proof: ${proof.newTests} new test(s), ${proof.afterPassed} passing after the fix, P5 ${inlineCode(proof.p5, 120)}.`}` +
+          `${bug.patchDir === undefined ? "" : ` Patches (in the state folder): ${inlineCode(bug.patchDir, 300)}`}`,
+      );
+    }
+    lines.push("");
+  }
+  if (facts.pauses.length > 0 || facts.waits.length > 0) {
+    lines.push("## Pauses and waits", "");
+    for (const pause of facts.pauses) {
+      lines.push(`- Paused for ${pad(pause.ms)}, waiting for: ${inlineCode(pause.reason, 200)}`);
+    }
+    for (const wait of facts.waits) {
+      lines.push(`- Waited ${wait.times} time(s), ${pad(wait.ms)} in all, for ${inlineCode(wait.who, 80)} (status ${inlineCode(wait.status, 40)})`);
+    }
+    lines.push("");
+  }
+  lines.push("## Caps and spend", "");
+  if (facts.capDetails.length === 0) {
+    lines.push("- No cap was hit.");
+  }
+  for (const cap of facts.capDetails) {
+    lines.push(`- Cap hit: ${inlineCode(cap.cap, 80)}${cap.detail === undefined ? "" : `: ${inlineCode(cap.detail, 200)}`}`);
+  }
+  const measured = facts.spendUsd.agents + facts.spendUsd.tirion;
+  lines.push(
+    `- Measured spend: $${measured.toFixed(4)} (model $${facts.spendUsd.agents.toFixed(4)}, Tirion $${facts.spendUsd.tirion.toFixed(4)}${facts.spendUsd.unmeasuredTirionCalls > 0 ? `; ${facts.spendUsd.unmeasuredTirionCalls} Tirion call(s) not measured` : ""}).`,
+    `- Still reserved for calls that were started and not settled: ${Number.isFinite(facts.reservedUsd) ? `$${facts.reservedUsd.toFixed(4)}` : "unknown (a saved reservation is damaged, so the cap counts it as unbounded)"}.`,
+    "",
+  );
+  const published = facts.bugs.filter((bug) => bug.state === "published");
+  lines.push("## Check a pull request locally", "");
+  if (published.length === 0) {
+    lines.push("No pull request was opened.");
+  }
+  for (const bug of published) {
+    const file = bug.proof?.testFile;
+    lines.push(`- ${link(bug.key, bug.url)}: ${inlineCode(`git fetch origin pbm/${bug.key}`, 200)}, then ${inlineCode([...facts.testCommand, ...(file === undefined ? [] : [file])].join(" "), 300)}`);
+  }
+  lines.push("");
+  return lines;
 }
 
 /** The text of a question draft: written here, the agent's words only inside the fence. */

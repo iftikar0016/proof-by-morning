@@ -496,7 +496,7 @@ describe("what an issue or an agent writes cannot change the report", () => {
     for (const forbidden of ["99", "Everything is fine", "evil.invalid/merge", "onerror", "Fake heading", "@maintainer", "HOSTILE-NOTE"]) {
       expect(outside, forbidden).not.toContain(forbidden);
     }
-    expect(outside).not.toMatch(/^#{1,6} (?!Morning report|Summary|Bugs)/m);
+    expect(outside).not.toMatch(/^#{1,6} (?!Morning report|Summary|Bugs|Proven fixes that were not published|Proof of each proven bug|Attempts the proof rules rejected|Disputed and not reviewed|Pauses and waits|Caps and spend|Check a pull request locally)/m);
     const row = outside.split("\n").find((line) => line.startsWith("| 1 |")) ?? "";
     expect(outside.replace(row, "")).not.toContain("click here");
     expect(row.split("|").length).toBe(8);

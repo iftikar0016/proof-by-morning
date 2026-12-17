@@ -101,7 +101,7 @@ export async function skepticStep(ctx: StepContext): Promise<SkepticOutput> {
     ...(result.reviewInput === undefined ? {} : { reviewInput: reviewerInput(result.reviewInput) }),
   };
   await writeRecord(ctx, ctx.layout.memo(`check-a${attempt}`), { step: "check", attempt }, hashCanonical(checkInputs(ctx, disk.baseSha, attempt, testSha, fix.record.fixPatch.sha256, hashCanonical(baseline))), record);
-  ctx.events.append("proof.result", { accepted: record.verdict.accepted, reason: record.verdict.reason, rules: record.verdict.rules.map((r) => ({ id: r.id, pass: r.pass })) }, { bugKey: ctx.key, attempt });
+  ctx.events.append("proof.result", { accepted: record.verdict.accepted, reason: record.verdict.reason, rules: record.verdict.rules.map((r) => ({ id: r.id, pass: r.pass, detail: r.detail, ...(r.notChecked === true ? { notChecked: true } : {}) })), redOutput: record.verdict.redOutput.slice(0, 600), counts: record.verdict.counts }, { bugKey: ctx.key, attempt });
   finished({ memo: false, rulesPassed: record.rulesPassed });
   return record;
 }
