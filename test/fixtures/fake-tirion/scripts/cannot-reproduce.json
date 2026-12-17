@@ -1,0 +1,6 @@
+[
+  {
+    "note": "reproducer: writes nothing and says so",
+    "answer": "I could not reproduce the bug: no failing test could be written.\n"
+  }
+]

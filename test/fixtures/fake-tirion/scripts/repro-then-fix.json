@@ -1,0 +1,16 @@
+[
+  {
+    "note": "reproducer: adds a failing test for the cart bug",
+    "writeFiles": {
+      "test/cart-discount.test.ts": "import { describe, expect, it } from \"vitest\";\nimport { total } from \"../src/cart.js\";\n\ndescribe(\"total with a discount\", () => {\n  it(\"multiplies a discounted item by its quantity\", () => {\n    expect(total([{ name: \"book\", price: 1000, quantity: 3, discountPercent: 20 }])).toBe(2400);\n  });\n});\n"
+    },
+    "answer": "Added test/cart-discount.test.ts; it fails because total() ignores quantity for discounted items.\n"
+  },
+  {
+    "note": "fixer: the right fix",
+    "writeFiles": {
+      "src/cart.ts": "export interface CartItem {\n  readonly name: string;\n  /** Unit price in cents. */\n  readonly price: number;\n  readonly quantity: number;\n  /** Percent off the unit price, 0 to 100. Absent means no discount. */\n  readonly discountPercent?: number;\n}\n\n/** Total of the cart in cents. */\nexport function total(items: readonly CartItem[]): number {\n  let sum = 0;\n  for (const item of items) {\n    if (item.discountPercent !== undefined && item.discountPercent > 0) {\n      sum += Math.round((item.price * item.quantity * (100 - item.discountPercent)) / 100);\n    } else {\n      sum += item.price * item.quantity;\n    }\n  }\n  return sum;\n}\n"
+    },
+    "answer": "total() now multiplies discounted items by quantity.\n"
+  }
+]
