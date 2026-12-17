@@ -1,0 +1,40 @@
+02:00:00  -         night           night started (FAKE RUN: stand-ins, not the real services), deadline 2026-12-18T07:00:00.000Z, at most 5 bugs, 1 warning
+02:00:01  -         night           stopped a leftover process 77 of an earlier run (SIGKILL)
+02:00:01  -         night           could not check for leftover processes, nothing was stopped: ps is not available
+02:00:01  -         night           removed 2 leftover containers: docker was slow
+02:00:02  -         night           config changed: key=night.maxBugs from=3 to=5
+02:00:03  -         night           SonarQube baseline taken: 12 issues at the base commit, 4.2 s
+02:00:04  -         triage-agent    triage-agent answered (2 requests, waited 3 s, $0.0123)
+02:00:05  -         triage-agent    triage-agent gave no usable answer: invalid after 2 tries
+02:00:05  -         triage          triage used the plain ranking: the agent's answer was not used
+02:00:06  -         triage          triage ranked 1 bug
+02:00:07  gh-12     bug             queued -> reproducing
+02:00:08  gh-12     reproduce       reproduce started
+02:00:09  gh-12     reproducer a1   Tirion started
+02:00:22  gh-12     reproducer a1   Tirion finished in 13 s ($0.0023)
+02:00:23  gh-12     reproduce       tests fail as the report says: bug reproduced
+02:00:24  gh-12     bug             reproducing -> reproduced
+02:00:25  gh-12     fixer a2        Tirion started
+02:00:26  -         night           waiting for the model API (529), 40 s so far, next try in 20 s
+02:14:07  gh-12     fixer a2        Tirion finished ($0.5000, exit 0)
+02:14:08  gh-12     fixer a2        Tirion ended: failed (exit 1): stopped: it asked for a permission
+02:14:09  gh-12     fix a2          fix ready: 2 files changed
+02:20:40  gh-12     skeptic a2      PROVEN: all six checks passed
+02:20:41  gh-12     skeptic a3      REJECTED at P3: 2 existing tests failed (cart.test.ts)
+02:20:42  gh-12     reviewer a2     reviewer VETOED the fix: it is disputed
+02:20:43  gh-12     reviewer a2     reviewer found nothing against the fix
+02:20:44  gh-12     reviewer a2     no usable review: stale
+02:20:45  gh-12     night           cap reached: night.maxDraftPrs
+02:20:46  gh-12     publish a2      draft PR #7 opened: https://github.invalid/fake/pull/7
+02:20:47  gh-12     publish         could not label PR #7: 403
+02:20:48  gh-12     night           SonarQube disagrees about PR #7: 2 new issues
+02:20:49  gh-12     night           question for the maintainer drafted: questions/gh-12.md
+02:20:50  gh-12     bug             checking -> published: line one line two  [31mred [0m
+02:20:51  gh-12     bug             started over from the beginning: the workflow changed
+02:20:52  -         night           night paused, waiting for the services to come back: the model API is down
+02:20:52  -         night           still running, on gh-12, at fix, waiting: the model API is down since 2026-12-18T02:20:52.000Z
+02:21:52  -         night           night goes on after a pause of 1m00s, 1 check
+02:22:00  -         night           night interrupted by SIGINT during bugs; run pbm again to finish it
+02:30:00  -         night           night resumed after 12 s in the dark; 1 bug already finished, gh-13 was in progress
+06:00:00  -         night           night finished after 4h00m: 1 PR, 4 Tirion calls; published 1, gave_up 2
+06:00:01  -         night           night STOPPED: the model API refused the key
