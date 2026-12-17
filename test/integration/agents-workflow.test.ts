@@ -85,7 +85,7 @@ describe("the veto reason in the Fixer prompt", () => {
       attempt: 1,
       rulesPassed: true,
       capped: false,
-      verdict: { accepted: true, attempt: 1, rules: [{ id: "P0" as const, pass: true, detail: "ok" }], reason: "proven", redOutput: "", counts: { baselinePassed: 1, afterPassed: 1, newTests: 1 } },
+      verdict: { accepted: true, attempt: 1, rules: ("P0 P1 P2 P3 P4 P5".split(" ") as ("P0" | "P1" | "P2" | "P3" | "P4" | "P5")[]).map((id) => ({ id, pass: true, detail: "ok" })), reason: "proven", redOutput: "", counts: { baselinePassed: 1, afterPassed: 1, newTests: 1 } },
     };
     const first = decideVerdict(step, reviewJson(1, { veto: true, reason: "special case" }), { vetoes: 0 }, config);
     const naive = reviewerOpinionBlock(first.reviewerNote as NonNullable<typeof first.reviewerNote>).split("\n").pop() as string;

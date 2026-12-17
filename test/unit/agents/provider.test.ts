@@ -517,13 +517,157 @@ describe("outages", () => {
     expect(rig.clock.sleeps).toEqual([]);
   });
 
-  it("does not retry when the caller aborted", async () => {
+  it("a call whose signal is already aborted sends nothing and costs nothing", async () => {
     const rig = await makeRig(tempDir(), [httpError(529)]);
     const controller = new AbortController();
     controller.abort();
     await expect(rig.provider.generate({ ...triageRequest(), signal: controller.signal })).rejects.toThrow();
-    expect(rig.inner.requests).toHaveLength(1);
+    expect(rig.inner.requests).toHaveLength(0);
     expect(rig.clock.sleeps).toEqual([]);
+    const ledger = await rig.readLedger();
+    expect(ledger.counters.spendUsd.agents).toBe(0);
+    expect(ledger.counters.agentReserved).toEqual({});
+  });
+});
+
+describe("what a request that gets no answer is charged", () => {
+  const WORST_CASE_AT_LEAST = 0.64;
+
+  /** A stub that holds the request until its signal aborts, like a real fetch does. */
+  function hangUntilAborted() {
+    return (request: { signal?: AbortSignal | undefined }) =>
+      new Promise<never>((_resolve, reject) => {
+        const fail = (): void => reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" }));
+        if (request.signal?.aborted === true) {
+          fail();
+        }
+        request.signal?.addEventListener("abort", fail);
+      });
+  }
+
+  it("a call aborted after it was sent is charged at its worst case, and the reservation is gone", async () => {
+    const rig = await makeRig(tempDir(), [hangUntilAborted()]);
+    const controller = new AbortController();
+    const sent = new Promise<void>((resolve) => rig.inner.onRequest.push(() => resolve()));
+    const call = rig.provider.generate({ ...triageRequest(), signal: controller.signal });
+    const outcome = call.catch((e: unknown) => e);
+    await sent;
+    controller.abort();
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(rig.inner.requests).toHaveLength(1);
+    const ledger = await rig.readLedger();
+    expect(ledger.counters.spendUsd.agents).toBeGreaterThan(WORST_CASE_AT_LEAST);
+    expect(ledger.counters.agentReserved).toEqual({});
+    expect(rig.clock.sleeps).toEqual([]);
+    expect(rig.readEvents().find((e) => e.type === "agent.call")?.data).toMatchObject({ endedBy: "error", costUsd: ledger.counters.spendUsd.agents });
+  });
+
+  it("repeated aborts cannot pass the dollar cap: the cap stops the calls", async () => {
+    const dir = tempDir();
+    const config = makeConfig({ spend: { maxUsdPerNight: 2 } });
+    let sentCount = 0;
+    for (let i = 0; i < 6; i += 1) {
+      const rig = await makeRig(dir, [hangUntilAborted()], { config });
+      const controller = new AbortController();
+      const sent = new Promise<boolean>((resolve) => rig.inner.onRequest.push(() => resolve(true)));
+      const outcome = rig.provider.generate({ ...triageRequest(`call ${i}`), signal: controller.signal }).then(
+        (r) => text(r),
+        () => "aborted",
+      );
+      if ((await Promise.race([sent, outcome.then(() => false)])) === true) {
+        sentCount += 1;
+        controller.abort();
+        expect(await outcome).toBe("aborted");
+      } else {
+        expect(await outcome).toBe(unusableMarker("capped"));
+      }
+    }
+    expect(sentCount).toBe(3);
+    expect((await new LedgerStore(dir).load(NIGHT))?.counters.spendUsd.agents).toBeLessThanOrEqual(2);
+  });
+
+  it("an abort while waiting between requests adds nothing for the wait", async () => {
+    const controller = new AbortController();
+    const clock = new FakeClock();
+    clock.sleep = (_ms: number, signal?: AbortSignal): Promise<void> =>
+      new Promise<void>((_resolve, reject) => {
+        controller.abort();
+        signal?.addEventListener("abort", () => reject(new Error("aborted while waiting")));
+        if (signal?.aborted === true) {
+          reject(new Error("aborted while waiting"));
+        }
+      });
+    const rig = await makeRig(tempDir(), [httpError(529)], { clock });
+    await expect(rig.provider.generate({ ...triageRequest(), signal: controller.signal })).rejects.toThrow("aborted while waiting");
+    expect(rig.inner.requests).toHaveLength(1);
+    const ledger = await rig.readLedger();
+    expect(ledger.counters.spendUsd.agents).toBe(0);
+    expect(ledger.counters.agentReserved).toEqual({});
+  });
+
+  const timeouts: [string, () => Error][] = [
+    ["a TimeoutError", () => Object.assign(new Error("timed out"), { name: "TimeoutError" })],
+    ["a TimeoutError behind a wrapper", () => Object.assign(new Error("model call failed"), { cause: Object.assign(new Error("idle"), { name: "TimeoutError" }) })],
+    ["undici's headers time-out", () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Headers Timeout Error"), { code: "UND_ERR_HEADERS_TIMEOUT" }) })],
+    ["undici's body time-out", () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Body Timeout Error"), { code: "UND_ERR_BODY_TIMEOUT" }) })],
+  ];
+  it.each(timeouts)("%s while waiting for the response is charged at the worst case, then retried", async (_name, make) => {
+    const rig = await makeRig(tempDir(), [make(), answer(TRIAGE_JSON)]);
+    expect(text(await rig.provider.generate(triageRequest()))).toBe(TRIAGE_JSON);
+    expect(rig.inner.requests).toHaveLength(2);
+    const ledger = await rig.readLedger();
+    expect(ledger.counters.spendUsd.agents).toBeGreaterThan(WORST_CASE_AT_LEAST + USAGE_COST - 1e-9);
+    expect(ledger.counters.spendUsd.agents).toBeLessThan(WORST_CASE_AT_LEAST + 0.1);
+    expect(ledger.counters.agentReserved).toEqual({});
+    expect(ledger.counters.agentRequests).toBe(2);
+  });
+
+  const free: [string, () => Error][] = [
+    ["a refused connection", () => networkError()],
+    ["a connect time-out", () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("Connect Timeout Error"), { code: "UND_ERR_CONNECT_TIMEOUT" }) })],
+    ["an OS connect time-out", () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }) })],
+    ["a time-out whose cause says the connection was refused", () => Object.assign(new Error("x"), { name: "TimeoutError", cause: Object.assign(new Error("r"), { code: "ECONNREFUSED" }) })],
+    ["a DNS failure", () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }) })],
+    ["HTTP 429", () => httpError(429)],
+    ["HTTP 500", () => httpError(500)],
+    ["HTTP 503", () => httpError(503)],
+    ["HTTP 529", () => httpError(529)],
+  ];
+  it.each(free)("%s is not charged", async (_name, make) => {
+    const rig = await makeRig(tempDir(), [make(), make(), answer(TRIAGE_JSON)]);
+    expect(text(await rig.provider.generate(triageRequest()))).toBe(TRIAGE_JSON);
+    expect(rig.inner.requests).toHaveLength(3);
+    expect((await rig.readLedger()).counters.spendUsd.agents).toBeCloseTo(USAGE_COST, 10);
+  });
+
+  it.each([[400], [401], [403], [404], [422]])("HTTP %s is not charged", async (status) => {
+    const rig = await makeRig(tempDir(), [httpError(status)]);
+    await rig.provider.generate(triageRequest()).catch(() => undefined);
+    expect((await rig.readLedger()).counters.spendUsd.agents).toBe(0);
+  });
+
+  it("after a charged time-out the caps are looked at again before the next request", async () => {
+    // $1 holds one worst case of about $0.64 but not two: the retry after the time-out is not sent.
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const rig = await makeRig(tempDir(), [timeout, answer(TRIAGE_JSON)], { config: makeConfig({ spend: { maxUsdPerNight: 1 } }) });
+    expect(text(await rig.provider.generate(triageRequest()))).toBe(unusableMarker("capped"));
+    expect(rig.inner.requests).toHaveLength(1);
+    const ledger = await rig.readLedger();
+    expect(ledger.counters.spendUsd.agents).toBeGreaterThan(WORST_CASE_AT_LEAST);
+    expect(ledger.counters.agentReserved).toEqual({});
+    const events = rig.readEvents();
+    expect(events.some((e) => e.type === "cap.hit")).toBe(true);
+    expect(events.find((e) => e.type === "agent.call")?.data).toMatchObject({ requests: 1, endedBy: "capped", costUsd: ledger.counters.spendUsd.agents });
+    expect(events.some((e) => e.type === "agent.unusable")).toBe(false);
+  });
+
+  it("a time-out that ends in TransientOutageError keeps its charge", async () => {
+    const timeout = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const rig = await makeRig(tempDir(), [timeout], { config: makeConfig({ outage: { budgetMinutes: 1 } }) });
+    await expect(rig.provider.generate(triageRequest())).rejects.toBeInstanceOf(TransientOutageError);
+    const ledger = await rig.readLedger();
+    expect(ledger.counters.agentReserved).toEqual({});
+    expect(ledger.counters.spendUsd.agents).toBeGreaterThan(WORST_CASE_AT_LEAST);
   });
 });
 

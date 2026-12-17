@@ -91,10 +91,12 @@ export function defaultCheckCaps(config: Pick<PbmConfig, "agents" | "spend">): C
 }
 
 /** The sum of the saved reservations (USD). An entry that is not a plain non-negative number counts as unbounded. */
-export function reservedAgentUsd(ledger: Ledger): number {
+export function reservedAgentUsd(ledger: Ledger, exceptCallId?: string): number {
   let sum = 0;
-  for (const value of Object.values(ledger.counters.agentReserved ?? {})) {
-    sum += typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : Infinity;
+  for (const [id, value] of Object.entries(ledger.counters.agentReserved ?? {})) {
+    if (id !== exceptCallId) {
+      sum += typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : Infinity;
+    }
   }
   return sum;
 }
@@ -305,9 +307,12 @@ export class MeteredMemoProvider implements ModelProvider {
         const attempt = await this.attempt(request, agentId, tally);
         if (attempt.kind === "capped") {
           this.options.events.append("cap.hit", { cap: attempt.cap, detail: attempt.detail, agent: agentId });
+          if (tally.requests > 0) {
+            // Something was sent and billed before the cap stopped the call (the first try, or a request that timed out):
+            // it is reported even though the call did not finish.
+            report({ tries: tries > 1 ? tries - 1 : 1, usable: false, endedBy: "capped" });
+          }
           if (tries > 1) {
-            // The first try was sent and billed: it is reported even though the second one never started.
-            report({ tries: tries - 1, usable: false, endedBy: "capped" });
             this.options.events.append("agent.unusable", { agent: agentId, reason, tries: tries - 1 });
           }
           return { content: unusableMarker("capped") };
@@ -428,6 +433,21 @@ export class MeteredMemoProvider implements ModelProvider {
     });
   }
 
+  /** Adds to the agents' spend without touching the reservation: a request that may have been billed although it failed. */
+  private async addSpend(costUsd: number): Promise<void> {
+    await this.options.ledger.update((ledger) => ({
+      ...ledger,
+      counters: { ...ledger.counters, spendUsd: { ...ledger.counters.spendUsd, agents: ledger.counters.spendUsd.agents + costUsd } },
+    }));
+  }
+
+  /**
+   * What a request is charged when it does not come back with a 2xx answer (SPEC 5.7 step 5):
+   * - sent, then aborted by our side (a step timeout, SIGINT), or sent and timed out waiting for the response: the API
+   *   may have generated, and bills what it generated, so the call's worst case is charged;
+   * - answered with an error status (4xx, 429, 5xx), refused or unreachable (connection refused, DNS, connect time-out),
+   *   aborted before it was sent, or aborted while waiting between requests: nothing is charged.
+   */
   private async send(
     request: ModelRequest,
     agentId: string,
@@ -435,12 +455,21 @@ export class MeteredMemoProvider implements ModelProvider {
     call: { budgetMs: number; deadlineMs: number; worstCaseUsd: number; callId: string; settled: { done: boolean } },
   ): Promise<Attempt> {
     let outageStart: number | undefined;
+    let chargedTimeouts = 0;
+    const aborted = (): boolean => request.signal?.aborted === true;
     for (let retry = 0; ; retry += 1) {
       let response: ModelResponse;
+      if (aborted()) {
+        throw this.sanitized(request.signal?.reason ?? new Error("aborted")); // not sent: nothing to charge
+      }
       try {
         response = await this.options.inner.generate(request);
       } catch (error) {
-        if (request.signal?.aborted === true) {
+        if (aborted() && statusOf(error) === undefined) {
+          // Sent, and then cut off by us: the API may bill it, and nobody can tell what it generated.
+          await this.settle(call.callId, call.worstCaseUsd);
+          call.settled.done = true;
+          tally.costUsd += call.worstCaseUsd;
           throw this.sanitized(error);
         }
         const failure = classify(error);
@@ -455,6 +484,11 @@ export class MeteredMemoProvider implements ModelProvider {
         }
         if (failure === "fatal") {
           throw this.sanitized(error);
+        }
+        if (failure.timedOut) {
+          await this.addSpend(call.worstCaseUsd);
+          tally.costUsd += call.worstCaseUsd;
+          chargedTimeouts += 1;
         }
         const now = this.clock.now();
         outageStart ??= now;
@@ -476,11 +510,22 @@ export class MeteredMemoProvider implements ModelProvider {
           throw this.sanitized(sleepError);
         }
         tally.waitedMs += delay;
+        // A request that timed out was charged, so the money may be gone: look at the caps again before sending another.
+        const stopped: { verdict: CapCheck } = { verdict: { hit: false } };
+        await this.options.ledger.update((ledger) => {
+          if (chargedTimeouts > 0) {
+            const verdict = this.checkCaps(ledger, { worstCaseUsd: call.worstCaseUsd + reservedAgentUsd(ledger, call.callId) });
+            if (verdict.hit) {
+              stopped.verdict = verdict;
+              return ledger;
+            }
+          }
+          return { ...ledger, counters: { ...ledger.counters, agentRequests: ledger.counters.agentRequests + 1 } };
+        });
+        if (stopped.verdict.hit) {
+          return { kind: "capped", cap: stopped.verdict.cap, detail: stopped.verdict.detail };
+        }
         tally.requests += 1;
-        await this.options.ledger.update((ledger) => ({
-          ...ledger,
-          counters: { ...ledger.counters, agentRequests: ledger.counters.agentRequests + 1 },
-        }));
         continue;
       }
 
@@ -496,7 +541,36 @@ export class MeteredMemoProvider implements ModelProvider {
   }
 }
 
-type Failure = "auth" | "rejected" | "fatal" | { readonly status: number | undefined };
+type Failure = "auth" | "rejected" | "fatal" | { readonly status: number | undefined; readonly timedOut: boolean };
+
+/** Codes of errors that happen before a request is sent: nothing was generated, so nothing is billed. */
+const NOT_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ETIMEDOUT", "UND_ERR_CONNECT_TIMEOUT"]);
+const WAITING_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"]);
+
+/** Every error along the `cause` chain (at most 8, no loops). */
+function causeChain(error: unknown): unknown[] {
+  const chain: unknown[] = [];
+  let current: unknown = error;
+  while (current !== undefined && current !== null && chain.length < 8 && !chain.includes(current)) {
+    chain.push(current);
+    current = typeof current === "object" ? (current as { cause?: unknown }).cause : undefined;
+  }
+  return chain;
+}
+
+/**
+ * True when the request was sent and the answer did not come in time: a `TimeoutError` (Omega's call limit, an abort
+ * signal's time-out) or undici's headers/body time-out, with no sign anywhere in the chain that the connection was
+ * never made. A connect time-out or a refused connection is not this.
+ */
+export function timedOutWaitingForResponse(error: unknown): boolean {
+  const chain = causeChain(error).filter((e): e is object => typeof e === "object");
+  const code = (e: object): unknown => (e as { code?: unknown }).code;
+  if (chain.some((e) => typeof code(e) === "string" && NOT_SENT_CODES.has(code(e) as string))) {
+    return false;
+  }
+  return chain.some((e) => (e as { name?: unknown }).name === "TimeoutError" || (typeof code(e) === "string" && WAITING_CODES.has(code(e) as string)));
+}
 
 function statusOf(error: unknown): number | undefined {
   if (error instanceof ProviderAuthError) {
@@ -517,7 +591,8 @@ function classify(error: unknown): Failure {
     return "auth";
   }
   if (status !== undefined) {
-    return status === 408 || status === 429 || status >= 500 ? { status } : "rejected";
+    return status === 408 || status === 429 || status >= 500 ? { status, timedOut: false } : "rejected";
   }
-  return isTransientModelError(error) ? { status: undefined } : "fatal";
+  const timedOut = timedOutWaitingForResponse(error);
+  return timedOut || isTransientModelError(error) ? { status: undefined, timedOut } : "fatal";
 }

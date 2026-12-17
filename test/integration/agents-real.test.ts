@@ -8,6 +8,7 @@ import { unusableMarker } from "../../src/agents/marker.js";
 import { agentSettings, apiKeySecrets, createAgentModel } from "../../src/agents/models.js";
 import { MeteredMemoProvider } from "../../src/agents/provider.js";
 import { reviewerAgent, triageAgent } from "../../src/agents/specs.js";
+import { requestFor } from "../helpers/agent-provider.js";
 import { EventLog, readEvents } from "../../src/log/events.js";
 import { LedgerStore } from "../../src/state/ledger.js";
 import { FakeClock, makeConfig, makeLedger, NIGHT, reviewJson, TEST_KEY, TRIAGE_JSON } from "../helpers/agent-provider.js";
@@ -46,7 +47,15 @@ function message(text: string, extra: Record<string, unknown> = {}, usage = { in
 
 const servers: Server[] = [];
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
+  await Promise.all(
+    servers.splice(0).map(
+      (s) =>
+        new Promise<void>((resolve) => {
+          s.close(() => resolve());
+          s.closeAllConnections();
+        }),
+    ),
+  );
 });
 
 /** A local server that stands in for the API: loopback only, answers from a list (the last repeats), records requests. */
@@ -58,6 +67,9 @@ async function startApi(replies: Reply[]): Promise<{ baseUrl: string; seen: Seen
     req.on("end", () => {
       seen.push({ headers: req.headers, body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>, url: req.url ?? "" });
       const reply = replies[Math.min(seen.length - 1, replies.length - 1)] as Reply;
+      if (reply.status === 0) {
+        return; // accepts the request and never answers
+      }
       res.writeHead(reply.status, { "content-type": "application/json" });
       // A hostile server: errors echo the key it was given.
       res.end(JSON.stringify(reply.body));
@@ -68,9 +80,13 @@ async function startApi(replies: Reply[]): Promise<{ baseUrl: string; seen: Seen
   return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
 }
 
-async function rigFor(baseUrl: string, options: { key?: string | undefined; agents?: Record<string, unknown>; outage?: Record<string, unknown> } = {}) {
+async function rigFor(baseUrl: string, options: { key?: string | undefined; agents?: Record<string, unknown>; outage?: Record<string, unknown>; spend?: Record<string, unknown> } = {}) {
   const dir = tempDir();
-  const config = makeConfig({ ...(options.agents === undefined ? {} : { agents: options.agents }), ...(options.outage === undefined ? {} : { outage: options.outage }) });
+  const config = makeConfig({
+    ...(options.agents === undefined ? {} : { agents: options.agents }),
+    ...(options.outage === undefined ? {} : { outage: options.outage }),
+    ...(options.spend === undefined ? {} : { spend: options.spend }),
+  });
   const env: NodeJS.ProcessEnv = "key" in options ? (options.key === undefined ? {} : { ANTHROPIC_API_KEY: options.key }) : { ANTHROPIC_API_KEY: TEST_KEY };
   const ledger = new LedgerStore(dir);
   await ledger.create(makeLedger());
@@ -215,6 +231,33 @@ describe("real-mode provider against a local server standing in for the API", ()
     expect(api.seen).toHaveLength(0);
     expect(JSON.stringify(out)).toContain("ANTHROPIC_API_KEY is not set");
   });
+
+  it("a request aborted after it was sent is charged at the worst case, through the real provider", async () => {
+    const api = await startApi([{ status: 0, body: null }]);
+    const rig = await rigFor(api.baseUrl);
+    const controller = new AbortController();
+    const call = rig.provider.generate({ ...requestFor(reviewerAgent("claude-opus-5-5"), INPUT), signal: controller.signal }).catch((e: unknown) => e);
+    for (let i = 0; i < 200 && api.seen.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(api.seen).toHaveLength(1);
+    controller.abort();
+    expect(await call).toBeInstanceOf(Error);
+    const ledger = await rig.read();
+    expect(ledger.counters.spendUsd.agents).toBeGreaterThan(0.64);
+    expect(ledger.counters.agentReserved).toEqual({});
+  });
+
+  it("a request that times out waiting for the response is charged each time, and the dollar cap ends the retries", async () => {
+    const api = await startApi([{ status: 0, body: null }]);
+    const rig = await rigFor(api.baseUrl, { agents: { timeoutSeconds: 1 }, spend: { maxUsdPerNight: 1.5 } });
+    const out = await rig.provider.generate(requestFor(reviewerAgent("claude-opus-5-5"), INPUT));
+    expect(out.content).toBe(unusableMarker("capped"));
+    expect(api.seen).toHaveLength(2);
+    const spent = (await rig.read()).counters.spendUsd.agents;
+    expect(spent).toBeGreaterThan(1.28);
+    expect(spent).toBeLessThan(1.5);
+  }, 20_000);
 
   it("the same request twice costs one call: the second is from the memo", async () => {
     const api = await startApi([message(reviewJson(1))]);
