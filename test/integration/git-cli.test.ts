@@ -17,6 +17,9 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { GitCli, GitError, PBM_AUTHOR_EMAIL, PBM_AUTHOR_NAME } from "../../src/adapters/git-cli.js";
 import { UnsafeGitInputError } from "../../src/adapters/git-names.js";
+import { UntrustedWorktreeError } from "../../src/adapters/git-trust.js";
+import { setupGit, worktreeAt } from "../helpers/git-setup.js";
+import type { Setup } from "../helpers/git-setup.js";
 import { addBareRemote, createTempRepo, git, snapshotTree } from "../helpers/temp-repo.js";
 import { useTempDirs } from "../helpers/tmp.js";
 
@@ -45,27 +48,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-interface Setup {
-  readonly parent: string;
-  readonly repo: string;
-  readonly base: string;
-  readonly root: string;
-  readonly cli: GitCli;
-  readonly wt: (name: string) => string;
-}
-
 function setup(options: { remote?: string } = {}): Setup {
-  const parent = realpathSync(tempDir());
-  const repo = createTempRepo(parent);
-  const root = join(parent, "worktrees");
-  const cli = new GitCli({ repoPath: repo.path, worktreeRoot: root, ...options });
-  return { parent, repo: repo.path, base: repo.sha, root, cli, wt: (name) => join(root, name) };
-}
-
-async function worktreeAt(s: Setup, name: string): Promise<string> {
-  const path = s.wt(name);
-  await s.cli.freshWorktree(path, s.base);
-  return path;
+  return setupGit(tempDir(), options);
 }
 
 const SEED_EPOCH = 1577836800; // 2020-01-01T00:00:00Z
@@ -384,7 +368,7 @@ describe("worktree arguments are checked for every operation", () => {
     expect(git(s.repo, ["ls-remote", "origin"])).toBe("");
   });
 
-  it("git never climbs out of a folder that is not a worktree into the repository around it", async () => {
+  it("a folder that is not a worktree of the clone is refused, never read as the repository around it", async () => {
     const parent = realpathSync(tempDir());
     const repo = createTempRepo(parent).path;
     const root = join(repo, ".wt");
@@ -392,8 +376,8 @@ describe("worktree arguments are checked for every operation", () => {
     const plain = join(root, "plain");
     mkdirSync(plain, { recursive: true });
     writeFileSync(join(plain, "stray.txt"), "stray");
-    await expect(cli.commit(plain, "msg", "2020-01-01T00:00:00Z")).rejects.toBeInstanceOf(GitError);
-    await expect(cli.diffToPatch(plain, join(parent, "x.patch"))).rejects.toBeInstanceOf(GitError);
+    await expect(cli.commit(plain, "msg", "2020-01-01T00:00:00Z")).rejects.toBeInstanceOf(UntrustedWorktreeError);
+    await expect(cli.diffToPatch(plain, join(parent, "x.patch"))).rejects.toBeInstanceOf(UntrustedWorktreeError);
     expect(git(repo, ["log", "--format=%H"]).split("\n")).toHaveLength(1);
     expect(git(repo, ["diff", "--cached", "--name-only"])).toBe("");
   });

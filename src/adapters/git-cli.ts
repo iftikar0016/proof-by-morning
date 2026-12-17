@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import type { Stats } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { GitPort, PatchRef } from "../ports/git.js";
 import { atomicWriteFile } from "../state/atomic.js";
 import {
@@ -14,10 +15,18 @@ import {
   resolveInside,
   UnsafeGitInputError,
 } from "./git-names.js";
+import {
+  findUntrustedEntry,
+  firstDisallowedConfigKey,
+  parseConfigList,
+  UntrustedCloneConfigError,
+  UntrustedWorktreeError,
+} from "./git-trust.js";
 
 export const PBM_AUTHOR_NAME = "Proof by Morning";
 export const PBM_AUTHOR_EMAIL = "pbm@users.noreply.github.com";
 
+const NO_HOME = "/nonexistent";
 const MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -27,6 +36,8 @@ const FIXED_CONFIG = [
   "core.autocrlf=false",
   "core.safecrlf=false",
   "core.fsmonitor=false",
+  "core.attributesFile=/dev/null",
+  "core.excludesFile=/dev/null",
   "commit.gpgsign=false",
   "gc.auto=0",
   "protocol.ext.allow=never",
@@ -59,8 +70,6 @@ export class GitError extends Error {
 interface RunOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly input?: string;
-  /** Do not throw on a non-zero exit. */
-  readonly allowFailure?: boolean;
 }
 
 interface RunResult {
@@ -81,7 +90,10 @@ function gitEnv(cwd: string, extra: Readonly<Record<string, string>>): Record<st
   return {
     PATH: process.env.PATH ?? "/usr/bin:/bin",
     ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
-    HOME: tmpdir(),
+    // A home that does not exist: git finds no ~/.config/git/{attributes,ignore} to read, and the
+    // shared temp folder (where a worktree's Tirion may write) is not anyone's home.
+    HOME: NO_HOME,
+    XDG_CONFIG_HOME: NO_HOME,
     LC_ALL: "C",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_SYSTEM: "/dev/null",
@@ -123,7 +135,7 @@ function run(cwd: string, args: readonly string[], options: RunOptions = {}): Pr
     child.once("close", (code) => {
       if (outBytes > MAX_OUTPUT_BYTES) {
         reject(new GitError(args, code ?? undefined, "output too large"));
-      } else if (code !== 0 && options.allowFailure !== true) {
+      } else if (code !== 0) {
         reject(new GitError(args, code ?? undefined, stderr));
       } else {
         resolvePromise({ code: code ?? -1, stdout: Buffer.concat(out) });
@@ -131,6 +143,29 @@ function run(cwd: string, args: readonly string[], options: RunOptions = {}): Pr
     });
     child.stdin.end(options.input);
   });
+}
+
+/** Delete a folder even if it holds read-only or unreadable folders (a tampered worktree may). Links are never followed. */
+function removeTree(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+    return;
+  } catch {
+    // Probably a folder without permission to list or delete in it: open them all up, then try again.
+  }
+  const open = (dir: string): void => {
+    if (!lstatSync(dir).isDirectory()) {
+      return;
+    }
+    chmodSync(dir, 0o700);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        open(join(dir, entry.name));
+      }
+    }
+  };
+  open(path);
+  rmSync(path, { recursive: true, force: true });
 }
 
 function toGitDate(at: string): string {
@@ -171,8 +206,120 @@ export class GitCli implements GitPort {
     return (await run(cwd, args, options)).stdout.toString("utf8").trim();
   }
 
+  /**
+   * Before any call: the clone's `.git` must be a folder and its own config may hold only keys on
+   * the allow-list (SPEC 12.6). Git reads that config for every command, including `worktree add`
+   * (checkout runs smudge filters) and `push`/`ls-remote` (ssh, credential helpers).
+   */
+  async #guardClone(): Promise<string> {
+    const gitDir = join(this.#repoPath, ".git");
+    let stat: Stats;
+    try {
+      stat = lstatSync(gitDir);
+    } catch {
+      throw new UntrustedWorktreeError(this.#repoPath, "the clone has no .git folder");
+    }
+    if (!stat.isDirectory()) {
+      throw new UntrustedWorktreeError(this.#repoPath, "the clone's .git is not a plain folder");
+    }
+    // Run from a neutral folder with an explicit file: no repository is discovered or read for this.
+    const listing = await run(tmpdir(), ["config", "--file", join(gitDir, "config"), "--list", "-z"]);
+    const bad = firstDisallowedConfigKey(parseConfigList(listing.stdout.toString("utf8")));
+    if (bad !== undefined) {
+      throw new UntrustedCloneConfigError(bad);
+    }
+    return realpathSync(gitDir);
+  }
+
+  /**
+   * Check a worktree and return what git needs to work on it without ever reading `.git` inside it:
+   * `GIT_DIR` is the admin folder the clone keeps for it (found from the clone's
+   * `.git/worktrees/*\/gitdir`, so it survives a restart) and `GIT_WORK_TREE` is the folder itself.
+   */
+  async #trusted(path: string): Promise<{ readonly dir: string; readonly env: Readonly<Record<string, string>> }> {
+    const dir = this.#worktree(path);
+    const realGitDir = await this.#guardClone();
+    const refuse = (reason: string): never => {
+      throw new UntrustedWorktreeError(dir, reason);
+    };
+    let folder: Stats;
+    try {
+      folder = lstatSync(dir);
+    } catch {
+      return refuse("the folder does not exist");
+    }
+    if (!folder.isDirectory()) {
+      refuse("it is not a plain folder (it is a symlink or a file)");
+    }
+    const realDir = realpathSync(dir);
+
+    const admin = this.#adminFolderOf(realGitDir, realDir);
+    if (admin === undefined) {
+      return refuse("the clone does not know it as exactly one of its worktrees");
+    }
+    let commonDir: string | undefined;
+    try {
+      commonDir = realpathSync(resolve(admin, readFileSync(join(admin, "commondir"), "utf8").trim()));
+    } catch {
+      commonDir = undefined;
+    }
+    if (commonDir !== realGitDir) {
+      refuse("its admin folder in the clone points at another repository");
+    }
+
+    let gitEntry: Stats;
+    try {
+      gitEntry = lstatSync(join(dir, ".git"));
+    } catch {
+      return refuse(".git is missing");
+    }
+    if (!gitEntry.isFile() || gitEntry.size > 4096) {
+      refuse(".git is not the small regular file git wrote (it is a folder, a symlink or something else)");
+    }
+    const pointer = /^gitdir: (\/[^\n]+)\n$/.exec(readFileSync(join(dir, ".git"), "utf8"));
+    let pointsAt: string | undefined;
+    try {
+      pointsAt = pointer?.[1] === undefined ? undefined : realpathSync(pointer[1]);
+    } catch {
+      pointsAt = undefined;
+    }
+    if (pointsAt !== admin) {
+      refuse(".git does not hold the one line git wrote for this worktree");
+    }
+
+    const found = findUntrustedEntry(dir);
+    if (found !== undefined) {
+      refuse(found);
+    }
+    return { dir, env: { GIT_DIR: admin, GIT_WORK_TREE: realDir } };
+  }
+
+  /** The clone's admin folder whose `gitdir` file says it belongs to `realDir`; exactly one, or undefined. */
+  #adminFolderOf(realGitDir: string, realDir: string): string | undefined {
+    const worktrees = join(realGitDir, "worktrees");
+    let names: string[];
+    try {
+      names = readdirSync(worktrees);
+    } catch {
+      return undefined;
+    }
+    const matches: string[] = [];
+    for (const name of names) {
+      try {
+        const backlink = readFileSync(join(worktrees, name, "gitdir"), "utf8").trim();
+        if (basename(backlink) === ".git" && realpathSync(dirname(backlink)) === realDir) {
+          matches.push(realpathSync(join(worktrees, name)));
+        }
+      } catch {
+        // An entry for a folder that is gone, or one we cannot read, is not ours.
+      }
+    }
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   async resolve(ref: string): Promise<string> {
     assertRefName(ref);
+    await this.#guardClone();
     const sha = await this.#text(this.#repoPath, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
     assertSha(sha);
     return sha;
@@ -181,31 +328,35 @@ export class GitCli implements GitPort {
   async freshWorktree(path: string, baseSha: string): Promise<void> {
     const dir = this.#worktree(path);
     assertSha(baseSha);
+    await this.#guardClone();
     await this.#text(this.#repoPath, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${baseSha}^{commit}`]);
-    // Not a registered worktree is fine here; the directory is deleted either way.
-    await run(this.#repoPath, ["worktree", "remove", "--force", "--force", "--", dir], { allowFailure: true });
-    rmSync(dir, { recursive: true, force: true });
+    // Git is never run inside the old folder: it may be tampered with. Delete it, then let git forget
+    // the registration of a worktree whose folder is gone.
+    removeTree(dir);
     await run(this.#repoPath, ["worktree", "prune"]);
     mkdirSync(dirname(dir), { recursive: true });
     await run(this.#repoPath, ["worktree", "add", "--detach", "--", dir, baseSha]);
   }
 
   async applyPatch(worktree: string, patchFile: string): Promise<void> {
-    const dir = this.#worktree(worktree);
+    this.#worktree(worktree);
     const patch = assertAbsolutePath("patch file", patchFile);
+    const { dir, env } = await this.#trusted(worktree);
     if (statSync(patch).size === 0) {
       return;
     }
-    await run(dir, ["apply", "--whitespace=nowarn", "--", patch]);
+    await run(dir, ["apply", "--whitespace=nowarn", "--", patch], { env });
   }
 
   async diffToPatch(worktree: string, patchFile: string): Promise<PatchRef> {
-    const dir = this.#worktree(worktree);
+    this.#worktree(worktree);
     const patch = assertAbsolutePath("patch file", patchFile);
+    const trusted = await this.#trusted(worktree);
+    const dir = trusted.dir;
     // A throw-away index: the worktree's own index is not touched, and untracked files show up.
     const scratch = mkdtempSync(join(tmpdir(), "pbm-index-"));
     try {
-      const env = { GIT_INDEX_FILE: join(scratch, "index") };
+      const env = { ...trusted.env, GIT_INDEX_FILE: join(scratch, "index") };
       await run(dir, ["read-tree", "HEAD"], { env });
       await run(dir, ["add", "-A"], { env });
       const common = ["--cached", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
@@ -223,12 +374,15 @@ export class GitCli implements GitPort {
   }
 
   async commit(worktree: string, msg: string, at: string): Promise<string> {
-    const dir = this.#worktree(worktree);
+    this.#worktree(worktree);
     if (msg.trim() === "" || msg.includes("\0")) {
       throw new UnsafeGitInputError("commit message", "empty or contains NUL");
     }
     const date = toGitDate(at);
+    const trusted = await this.#trusted(worktree);
+    const dir = trusted.dir;
     const env = {
+      ...trusted.env,
       GIT_AUTHOR_NAME: PBM_AUTHOR_NAME,
       GIT_AUTHOR_EMAIL: PBM_AUTHOR_EMAIL,
       GIT_AUTHOR_DATE: date,
@@ -236,32 +390,34 @@ export class GitCli implements GitPort {
       GIT_COMMITTER_EMAIL: PBM_AUTHOR_EMAIL,
       GIT_COMMITTER_DATE: date,
     };
-    await run(dir, ["add", "-A"]);
+    await run(dir, ["add", "-A"], { env: trusted.env });
     // The message goes in on stdin, never in argv.
     await run(dir, ["commit", "--no-verify", "--no-gpg-sign", "--cleanup=verbatim", "-F", "-"], {
       env,
       input: msg.endsWith("\n") ? msg : `${msg}\n`,
     });
-    const sha = await this.#text(dir, ["rev-parse", "--verify", "HEAD"]);
+    const sha = await this.#text(dir, ["rev-parse", "--verify", "HEAD"], { env: trusted.env });
     assertSha(sha);
     return sha;
   }
 
   async pushBranch(worktree: string, branch: string, sha: string): Promise<"pushed" | "already"> {
-    const dir = this.#worktree(worktree);
+    this.#worktree(worktree);
     assertBranchName(branch);
     assertSha(sha);
+    const { dir, env } = await this.#trusted(worktree);
     if ((await this.remoteBranchSha(branch)) === sha) {
       return "already";
     }
     // A plain push: a branch that moved on the remote is refused, never overwritten here.
-    await run(dir, ["push", "--no-verify", "--", this.#remote, `${sha}:refs/heads/${branch}`]);
+    await run(dir, ["push", "--no-verify", "--", this.#remote, `${sha}:refs/heads/${branch}`], { env });
     return "pushed";
   }
 
   async remoteBranchSha(branch: string): Promise<string | undefined> {
     assertBranchName(branch);
     const ref = `refs/heads/${branch}`;
+    await this.#guardClone();
     const listing = await this.#text(this.#repoPath, ["ls-remote", "--refs", "--", this.#remote, ref]);
     for (const line of listing.split("\n")) {
       const [sha, name] = line.split("\t");
