@@ -666,7 +666,7 @@ const done = await supervisor.wait(session.id);
 
 **Settings (`pbm setup`).** `pbm setup [--force]` makes `<tirion.home>/config/user-settings.toml` (0600) and `<tirion.home>/home` (0700) and prints what it did. It never reads or copies `~/.tirion`. A file that differs is not overwritten without `--force`. The model and effort come from `tirion.model` (default `claude-haiku-5-5`) and `tirion.effort` (default `high`), both plain words (letters, digits, `.`, `_`, `-`). A real run whose settings file is missing or differs from the config says: run `pbm setup`.
 
-**Real ports (`src/night/real.ts`).** `pbm run` without `--fake` builds `GitCli`, `GitHubRest`, `SonarCloud` (or `SonarDisabled` when `sources.sonar` is off), the Tirion adapter with the real command, `RealHealth`, the real model and the system clock, and the local test box. `sandbox.tests: "docker"` is refused (there is no Docker box yet); `"local"` is accepted only with `--allow-local-tests`, with one warning line on stderr, in the first event (`night.started`, `warnings`) and in the report; `publish.mode: "draft-pr"` is refused (a dry run only, for now). Before anything is written it checks, and names all problems in one message of one line each: the keys (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `PBM_TIRION_PROVIDER_KEY`, and `SONAR_TOKEN` when SonarQube is on; names only), the target clone and its origin (the configured GitHub repository, no credentials in the url), the settings file, and the Tirion command. With SonarQube off, rule P5 reads "not checked: SonarQube is disabled in the config" in the proof, the PR body and the report, never "pass"; it does not block the proof, and only P5 may be `notChecked`.
+**Real ports (`src/night/real.ts`).** `pbm run` without `--fake` builds `GitCli`, `GitHubRest`, `SonarCloud` (or `SonarDisabled` when `sources.sonar` is off), the Tirion adapter with the real command, `RealHealth`, the real model and the system clock, and the test box of `sandbox.tests`: `DockerTestBox` for `"docker"` (12.4; its `prepare` runs at the night's start and Tirion's `dependencies` come from the same cache), `LocalTestBox` for `"local"`, which is accepted only with `--allow-local-tests`, with one warning line on stderr, in the first event (`night.started`, `warnings`) and in the report; `publish.mode: "draft-pr"` is refused (a dry run only, for now). Before anything is written it checks, and names all problems in one message of one line each: the keys (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `PBM_TIRION_PROVIDER_KEY`, and `SONAR_TOKEN` when SonarQube is on; names only), the target clone and its origin (the configured GitHub repository, no credentials in the url), the settings file, and the Tirion command. With SonarQube off, rule P5 reads "not checked: SonarQube is disabled in the config" in the proof, the PR body and the report, never "pass"; it does not block the proof, and only P5 may be `notChecked`.
 
 `tirionArgs(...)` builds the argv and `tirionEnv(...)` the environment; both are pure and exported. When hosts are given, `--allow-network=<hosts>` goes in after `--prompt-permission-mode` (3.11). Omega allows one live supervisor per `supervisorId` in a process, so the adapter has `dispose()`; a restarted process builds a new one with the same id and calls `sweepStaleSessions()`.
 
@@ -1133,7 +1133,7 @@ export interface PbmEvent<T extends EventType = EventType> {
 }
 export type EventType =
   | "night.started" | "night.resumed" | "night.interrupted" | "night.finished" | "heartbeat"
-  | "orphan.killed" | "orphan.unchecked" | "config.changed" | "cap.hit"
+  | "orphan.killed" | "orphan.unchecked" | "orphan.containers" | "config.changed" | "cap.hit"
   | "triage.finished"
   | "bug.state" | "bug.restarted"
   | "step.started" | "step.finished"
@@ -1154,6 +1154,7 @@ export type EventType =
 | `heartbeat` | `{ intervalMs: 15000, currentBug?: BugKey, step?: string, waiting?: { reason, since } }` (written every 15 s, also during waits and pauses) |
 | `orphan.killed` | `{ pid, pgid, signal: "SIGTERM" \| "SIGKILL" }` |
 | `orphan.unchecked` | `{ reason, pidfiles }` (`ps` could not be used: nothing was signalled and the pidfiles were kept, 6.5) |
+| `orphan.containers` | `{ removed, note? }` (leftover Docker containers of this night removed, or Docker did not answer, 12.4) |
 | `cap.hit` | `{ cap: string, detail: string }` |
 | `triage.finished` | `{ bugs: { key, rank, title, members, source }[] }` (titles redacted and cut to 120 chars) |
 | `bug.state` | `{ from: BugState, to: BugState, reason?: string }` |
@@ -1274,20 +1275,30 @@ GitHub issue text (and, to a lesser degree, SonarQube messages and the target re
 The tests the Reproducer and Fixer write are code from a model influenced by strangers. `TestBoxPort` in real mode runs them in Docker:
 
 ```
-docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m \
-  --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges \
-  --memory <memory> --cpus <cpus> --pids-limit 512 \
-  -v <worktree>:/work:rw -v <depsCache>/node_modules:/work/node_modules:ro \
-  -v <reportDir>:/report:rw -w /work -e CI=true \
-  <image> <testCommand> --reporter=json --outputFile=/report/<random>.json
+docker run --rm --name pbm-<nightId>-<bugKey>-<n> --init --pull never --ipc none --log-driver none \
+  --ulimit core=0 --network none --read-only --tmpfs /tmp:rw,size=256m \
+  --user <uid>:<gid> --cap-drop ALL --security-opt no-new-privileges \
+  --memory <memory> --memory-swap <memory> --cpus <cpus> --pids-limit 512 \
+  --mount type=bind,src=<worktree>,dst=/work \
+  --mount type=bind,src=<depsCache>/node_modules,dst=/work/node_modules,readonly \
+  --mount type=bind,src=/dev/null,dst=/work/.git,readonly \
+  --mount type=tmpfs,dst=/work/node_modules/.vite-temp,tmpfs-size=16777216 \
+  --mount type=tmpfs,dst=/work/node_modules/.vite,tmpfs-size=67108864 \
+  --mount type=bind,src=<reportDir>/<run>,dst=/report -w /work \
+  -e CI=true -e NO_COLOR=1 -e FORCE_COLOR=0 -e TERM=dumb -e HOME=/tmp -e TMPDIR=/tmp \
+  <image> <testCommand> --reporter=json --outputFile=/report/<random>.json [<only>...]
 ```
 
-- **The report is not in the worktree.** `<random>` is 32 hex characters from `crypto.randomBytes`, new for every run; `<reportDir>` is a private folder (mode 0700) outside every worktree, which also holds no other run's file because each report is deleted after it is read. The code under test cannot guess the path from where it runs. It is not secret from a process that reads the command line (12.5 and 7.2a).
-- **The environment is ours, not ours-plus-secrets.** The test process gets `PATH` (the Node folder and system folders), `HOME` and `TMPDIR` in a scratch folder that is not `<reportDir>`, `CI=true` (so Vitest does not write new snapshots), `NO_COLOR`, `FORCE_COLOR=0` and `TERM=dumb`. Nothing else: no `process.env` of the orchestrator, so no `GITHUB_TOKEN`, `SONAR_TOKEN`, `ANTHROPIC_API_KEY` or `NODE_OPTIONS`. In Docker the container starts empty anyway.
-- **Only the report file counts.** Stdout and stderr are never read as a report. The report is accepted only if it is a regular file we own, of a sane size, parses as Vitest's JSON, agrees with itself, and agrees with the exit code (7.1). A missing file, a timeout, a signal or a bad file gives a `TestRun` with `ok: false` and a `problem`, and every rule fails it.
-- **The process group dies with the run.** The test command runs in its own process group; on exit or timeout the group is killed (SIGTERM then SIGKILL on timeout, SIGKILL on normal exit) before the report is read, so nothing it started can rewrite the report afterwards.
+The argument list is built by `testRunArgs` (`src/adapters/testbox-docker.ts`), a pure function. `<uid>:<gid>` are the caller's. `<n>` counts the containers of the box, so two never share a name; `<bugKey>` is the folder of the worktree under `worktrees/` (`baseline` for the baseline's). The worktree is mounted read-write because every proof run starts from a fresh one (`freshWorktree`, 7.1); nothing a run writes there reaches another. The docker socket, the home folder, `.pbm` and the clone's `.git` are never mounted: a worktree's `.git` is a file that points into the clone, so `/dev/null` is mounted read-only over it. A host path with `,`, `:`, `=` or a line break is refused (`--mount`, never `-v`). Vite writes bundled config files to `node_modules/.vite-temp` and a cache to `node_modules/.vite`; the dependency cache holds both as empty folders and each run mounts a small tmpfs over each. Docker itself runs with only `PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG` and `DOCKER_CONTEXT` in its environment.
 
-- Dependencies are installed once per night at `baseSha` into a cache with `npm ci --ignore-scripts` (network allowed for that one container only) and mounted read-only. Since a fix may not change `package.json` or lockfiles (7.2), the cache stays valid.
+- **The report is not in the worktree.** `<random>` is 32 hex characters from `crypto.randomBytes`, new for every run; `<reportDir>` is a private folder (mode 0700) outside every worktree, and each run gets a folder of its own in it, the only one mounted, deleted after the report is read. The code under test cannot guess the path from where it runs. It is not secret from a process that reads the command line (12.5 and 7.2a).
+- **The environment is ours, not ours-plus-secrets.** In `testbox-local` the test process gets `PATH` (the Node folder and system folders), `HOME` and `TMPDIR` in a scratch folder that is not `<reportDir>`; in Docker `HOME` and `TMPDIR` are the container's `/tmp`. Both get `CI=true` (so Vitest does not write new snapshots), `NO_COLOR`, `FORCE_COLOR=0` and `TERM=dumb`. Nothing else: no `process.env` of the orchestrator, so no `GITHUB_TOKEN`, `SONAR_TOKEN`, `ANTHROPIC_API_KEY` or `NODE_OPTIONS`. In Docker the container starts empty anyway.
+- **Only the report file counts.** Stdout and stderr are never read as a report. The report is accepted only if it is a regular file we own, of a sane size, parses as Vitest's JSON, agrees with itself, and agrees with the exit code (7.1). A missing file, a timeout, a signal or a bad file gives a `TestRun` with `ok: false` and a `problem`, and every rule fails it.
+- **The process group dies with the run.** In `testbox-local` the test command runs in its own process group; on exit or timeout the group is killed (SIGTERM then SIGKILL on timeout, SIGKILL on normal exit) before the report is read, so nothing it started can rewrite the report afterwards. In Docker, on a timeout or when the night is aborted, `docker kill <name>` is run and the box waits until `docker ps -a` no longer lists the container (removing it by force if it lingers) before the run ends; the report of a timed-out run is not read.
+- **Which side a fault is on.** Docker missing, the daemon not answering, the image not on the machine (`--pull never`: nothing is pulled during a night), docker's own exit 125, 126 or 127 without a report, a report folder inside the worktree and a container that cannot be killed are a `TestBoxError`, with our own words. A timeout, running out of memory (exit 137), a fork bomb, any exit code, no report, a bad, linked or oversized report, a worktree that has a `node_modules` or no `.git` file are an ordinary run with a `problem`. A test command that ends with 125 to 127 by itself and wrote no report cannot be told from docker's own failure, and is a `TestBoxError`: the step fails, and no rule can accept on it.
+
+- Dependencies: `prepare(baseSha, worktree)` runs once per night, at the start (6.5), memoised. It copies only `package.json` and `package-lock.json` from the clean worktree at `baseSha` (no `.npmrc`) into a temporary folder and runs `npm ci --ignore-scripts --no-audit --no-fund` there in a container with a network (the only one), with only that folder mounted and no environment of ours. The result is `<stateDir>/nights/<night>/deps/<sha256 of the lock file and the image>/node_modules`, with the two empty Vite folders added; it is built in a temporary folder next to it and renamed when whole, so a half-written cache is never used, and it is reused when it is there (a resumed night, a second box). A package.json without a lock file is a `TestBoxError` that says so. Since a fix may not change `package.json` or lockfiles (7.2), the cache stays valid. Tirion's own copy of `node_modules` (5.6) comes from the same cache.
+- **Leftovers.** Containers are named `pbm-<nightId>-<bugKey|deps|baseline|sonar>-<n>`. At the start of a run (6.5 step 2) the containers of this night only are listed (`docker ps -a --filter name=^pbm-<nightId>-`), each name is checked against the exact pattern, and only then removed with `docker rm -f`; Docker not answering is logged (`orphan.containers`, `note`) and does not stop the start.
 - `--fake` mode and the unit tests use `testbox-local` (`src/adapters/testbox-local.ts`): a plain child process with the same rules as above. The program must be an absolute path or a bare name found in the system folders (never through the user's PATH). `node_modules` is linked into the worktree for the run only (as the Docker mount does) and removed after; a worktree that already has one is refused. The report folder must be a real folder owned by us with no group or other access, and neither it nor the scratch folder may be inside the worktree or inside each other. It is not a sandbox: the test process can read what the user can read.
 
 ### 12.5 What is not contained (residual risk)
@@ -1369,7 +1380,7 @@ Decided: v1 has three model-backed Omega agents using the Anthropic API (5.7), s
 
 ### 15.5 Other risks
 
-- **Not built, and refused rather than faked (task 09):** a run without `--fake` (GitHub client, SonarQube client, Docker test box, health check of the real services), `--accept-config-change`, the heartbeat, `run.log`, the caps of task 14, orphan killing, `ledger.processes` and signal handling (task 10).
+- **Not built, and refused rather than faked (task 09):** a run without `--fake` (GitHub client, SonarQube client, health check of the real services), `--accept-config-change`, the heartbeat, `run.log`, the caps of task 14, orphan killing, `ledger.processes` and signal handling (task 10).
 
 - The six-hour run needs enough real bugs. A target repo with a seeded backlog (issues written by us) must be clearly labelled as such in the README and the demo.
 - The guard polls every 250 ms; Tirion can write files for up to about 1.75 s after the orchestrator dies. The in-flight step always rebuilds its worktree from scratch (6.3), so those writes are discarded.

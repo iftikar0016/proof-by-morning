@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../../src/cli/commands.js";
 import type { Io } from "../../src/cli/commands.js";
 import { loadConfig } from "../../src/config/load.js";
-import { githubOrigin, LOCAL_TESTS_WARNING } from "../../src/night/real.js";
+import { githubOrigin, LOCAL_TESTS_WARNING, realProblems } from "../../src/night/real.js";
 import { runSetup } from "../../src/night/tirion-settings.js";
 import { readEvents } from "../../src/log/events.js";
 import { FAKE_SCRIPTS, FAKE_TIRION, readCalls } from "../helpers/fake-tirion.js";
@@ -51,7 +51,7 @@ function setup(world: PbmWorld): void {
 
 describe("pbm run without --fake: what is checked before anything is written", () => {
   it("names every problem at once, one line each, with the names of the keys and no values, and writes nothing", async () => {
-    const world = worldWith({ sandbox: { tests: "docker" }, publish: { mode: "draft-pr" }, sources: { sonar: { enabled: true, organization: "o", projectKey: "k" } }, tirion: { command: "/nonexistent/tirion", home: "tirion-home" } }, "https://x:secret-pass@github.com/other/thing.git");
+    const world = worldWith({ sandbox: { tests: "local" }, publish: { mode: "draft-pr" }, sources: { sonar: { enabled: true, organization: "o", projectKey: "k" } }, tirion: { command: "/nonexistent/tirion", home: "tirion-home" } }, "https://x:secret-pass@github.com/other/thing.git");
     const { io, err } = capture();
     const code = await main(["run", "--config", world.configPath], { PATH: process.env.PATH ?? "/usr/bin" }, io);
     expect(code).toBe(1);
@@ -59,7 +59,7 @@ describe("pbm run without --fake: what is checked before anything is written", (
     expect(err[0]).toContain("a real run cannot start (6 problem(s))");
     expect(err).toHaveLength(7);
     expect(err.every((line) => !line.includes("\n"))).toBe(true);
-    expect(text).toContain('sandbox.tests is "docker"');
+    expect(text).toContain('sandbox.tests is "local"');
     expect(text).toContain('publish.mode is "draft-pr"');
     expect(text).toContain("GITHUB_TOKEN, ANTHROPIC_API_KEY, PBM_TIRION_PROVIDER_KEY, SONAR_TOKEN");
     expect(text).toContain("credentials in its url");
@@ -71,7 +71,7 @@ describe("pbm run without --fake: what is checked before anything is written", (
     expect(existsSync(join(world.root, "tirion-home"))).toBe(false);
   });
 
-  it("local tests need --allow-local-tests; docker is refused even with it", async () => {
+  it("local tests need --allow-local-tests; docker does not", async () => {
     const local = worldWith(READY);
     setup(local);
     const first = capture();
@@ -82,10 +82,7 @@ describe("pbm run without --fake: what is checked before anything is written", (
 
     const docker = worldWith({ ...READY, sandbox: { tests: "docker" } });
     setup(docker);
-    const second = capture();
-    expect(await main(["run", "--config", docker.configPath, "--allow-local-tests"], envOf(docker), second.io)).toBe(1);
-    expect(second.err.join("\n")).toContain("Docker test box does not exist yet");
-    expect(existsSync(docker.stateDir)).toBe(false);
+    expect(await realProblems(loadConfig(docker.configPath).config, envOf(docker), { allowLocalTests: false })).toEqual([]);
   });
 
   it("a clone whose origin is another repository, or that has none, is refused", async () => {

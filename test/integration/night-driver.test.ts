@@ -59,6 +59,37 @@ describe("main, in this process", () => {
   }, NIGHT_TIMEOUT_MS);
 });
 
+describe("the test box's dependencies", () => {
+  it("are prepared once, from a clean base worktree, before the first test run; a box without prepare is left alone", async () => {
+    const world = createPbmWorld(tempDir());
+    const events: string[] = [];
+    const result = await nightIn(world, (ports) => ({
+      ...ports,
+      testbox: {
+        prepare: (baseSha, worktree) => {
+          events.push(`prepare ${baseSha.length > 0 ? "sha" : "?"} ${worktree.endsWith(join("worktrees", "baseline")) ? "baseline" : worktree}`);
+          return Promise.resolve();
+        },
+        run: (worktree, opts) => {
+          events.push("run");
+          return ports.testbox.run(worktree, opts);
+        },
+      },
+    }));
+    expect(result.exitCode).toBe(0);
+    expect(events.filter((event) => event.startsWith("prepare"))).toEqual(["prepare sha baseline"]);
+    expect(events[0]).toBe("prepare sha baseline");
+    expect(events).toContain("run");
+  }, NIGHT_TIMEOUT_MS);
+
+  it("a prepare that fails with TestBoxError stops the night as an infrastructure failure", async () => {
+    const world = createPbmWorld(tempDir());
+    const result = await nightIn(world, (ports) => ({ ...ports, testbox: { prepare: () => Promise.reject(new TestBoxError("no lock file")), run: ports.testbox.run.bind(ports.testbox) } }));
+    expect(result.exitCode).toBe(5);
+    expect(result.error).toContain("no lock file");
+  }, NIGHT_TIMEOUT_MS);
+});
+
 describe("failures of a bug's steps", () => {
   it("are counted in the ledger: the count survives a restart, and the third failure in a row ends the bug", async () => {
     const world = createPbmWorld(tempDir());

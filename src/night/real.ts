@@ -8,6 +8,7 @@ import { SonarCloud } from "../adapters/sonar-cloud.js";
 import { SonarDisabled } from "../adapters/sonar-disabled.js";
 import { SonarRest } from "../adapters/sonar-rest.js";
 import { scratchKey, SonarScratch } from "../adapters/sonar-scratch.js";
+import { DockerTestBox } from "../adapters/testbox-docker.js";
 import { LocalTestBox } from "../adapters/testbox-local.js";
 import { guardsDir, OmegaTirionAdapter, tirionPath } from "../adapters/tirion-omega.js";
 import { createAgentModel } from "../agents/models.js";
@@ -153,9 +154,7 @@ function tirionCommandProblem(config: Pick<PbmConfig, "tirion">): string | undef
 /** Everything wrong with a real run of this config, one line each; empty when it can start. Writes nothing. */
 export async function realProblems(config: PbmConfig, env: NodeJS.ProcessEnv, options: RealOptions): Promise<string[]> {
   const problems: string[] = [];
-  if (config.sandbox.tests === "docker") {
-    problems.push('sandbox.tests is "docker", and the Docker test box does not exist yet: use "local" together with --allow-local-tests');
-  } else if (!options.allowLocalTests) {
+  if (config.sandbox.tests === "local" && !options.allowLocalTests) {
     problems.push('sandbox.tests is "local": tests written by an agent would run unsandboxed on this machine; add --allow-local-tests to accept that');
   }
   if (config.publish.mode === "draft-pr") {
@@ -200,6 +199,20 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
   return (request): NightPorts => {
     const stateRoot = join(request.stateDir, "real");
     const dependencies = join(config.target.repoPath, "node_modules");
+    const docker =
+      config.sandbox.tests === "docker"
+        ? new DockerTestBox({
+            command: config.target.testCommand,
+            image: config.sandbox.image,
+            memory: config.sandbox.memory,
+            cpus: config.sandbox.cpus,
+            nightId: request.nightId,
+            stateDir: request.stateDir,
+            reportDir: join(stateRoot, "reports"),
+            testGlobs: config.target.testGlobs,
+            ...(request.signal === undefined ? {} : { signal: request.signal }),
+          })
+        : undefined;
     const tirion = new OmegaTirionAdapter({
       nightId: request.nightId,
       stateDir: request.stateDir,
@@ -207,7 +220,8 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
       processEnv: env,
       remainingUsd: () => remainingUsd(request.ledger.latest(), config),
       redact: request.redact,
-      ...(existsSync(dependencies) ? { dependencies: realpathSync(dependencies) } : {}),
+      // The Docker box's cache is made at the start of the night, after this adapter; without Docker it is the clone's own.
+      ...(docker !== undefined ? { dependencies: () => docker.dependencies } : existsSync(dependencies) ? { dependencies: realpathSync(dependencies) } : {}),
       ...(options.tirionEnv === undefined ? {} : { extraEnv: options.tirionEnv }),
       onWaiting: (info) => request.events.append("provider.waiting", { who: "tirion", status: info.status, attempt: info.attempt, delayMs: info.delayMs, waitedMs: info.waitedMs }),
     });
@@ -236,15 +250,17 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
     return {
       mode: "real",
       git: new GitCli({ repoPath: config.target.repoPath, worktreeRoot: join(request.stateDir, "worktrees") }),
-      // `sandbox.tests: "docker"` was refused above; "local" is here only with --allow-local-tests.
-      testbox: new LocalTestBox({
-        command: config.target.testCommand,
-        reportDir: join(stateRoot, "reports"),
-        scratchDir: join(stateRoot, "scratch"),
-        ...(existsSync(dependencies) ? { dependencies: realpathSync(dependencies) } : {}),
-        testGlobs: config.target.testGlobs,
-        pidfileDir: guardsDir(request.stateDir, request.nightId),
-      }),
+      // "local" is here only with --allow-local-tests.
+      testbox:
+        docker ??
+        new LocalTestBox({
+          command: config.target.testCommand,
+          reportDir: join(stateRoot, "reports"),
+          scratchDir: join(stateRoot, "scratch"),
+          ...(existsSync(dependencies) ? { dependencies: realpathSync(dependencies) } : {}),
+          testGlobs: config.target.testGlobs,
+          pidfileDir: guardsDir(request.stateDir, request.nightId),
+        }),
       sonar,
       github: new GitHubRest({
         owner: config.target.github.owner,

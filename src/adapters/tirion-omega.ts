@@ -299,9 +299,10 @@ export interface OmegaTirionOptions {
   readonly trace?: TraceSink;
   /**
    * The dependency folder of the target (`node_modules`). Each call gets its own copy of it inside the worktree, removed after the
-   * call (SPEC 5.6). Never a link. None: nothing is copied.
+   * call (SPEC 5.6). Never a link. None: nothing is copied. A function is asked at each call, for a cache that is made after the
+   * adapter (the Docker box makes it at the start of the night).
    */
-  readonly dependencies?: string;
+  readonly dependencies?: string | (() => string | undefined);
 }
 
 const DEPENDENCIES_NAME = "node_modules";
@@ -345,9 +346,14 @@ export class OmegaTirionAdapter implements TirionPort {
     this.supervisor.dispose();
   }
 
+  #dependencies(): string | undefined {
+    const wanted = this.#options.dependencies;
+    return typeof wanted === "function" ? wanted() : wanted;
+  }
+
   /** Removes the copy of the dependency folder from a worktree: before any diff, and after a crash. */
   release(worktree: string): void {
-    if (this.#options.dependencies === undefined) {
+    if (this.#dependencies() === undefined) {
       return;
     }
     const target = join(worktree, DEPENDENCIES_NAME);
@@ -361,7 +367,7 @@ export class OmegaTirionAdapter implements TirionPort {
   }
 
   async #copyDependencies(worktree: string): Promise<void> {
-    const source = this.#options.dependencies;
+    const source = this.#dependencies();
     if (source === undefined) {
       return;
     }

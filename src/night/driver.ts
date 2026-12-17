@@ -30,7 +30,7 @@ import type { FinalizeRecord } from "../workflows/triage.js";
 import { nextLocalTime, nightCapReason } from "./caps.js";
 import { classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
 import { NightInterrupted, signalNameOf } from "./interrupt.js";
-import { recoverNightOrphans } from "./orphans.js";
+import { recoverNightOrphans, removeNightContainers } from "./orphans.js";
 import type { NightPorts, PortsFactory } from "./ports.js";
 import { isPbmProcess } from "./process.js";
 
@@ -180,6 +180,7 @@ class Night {
   #baseline: TestRun | undefined;
   /** The baseline worktree was made by this process, so it is clean at the base commit. */
   #baselineFresh = false;
+  #testBoxPrepared = false;
   #sonarPrepared = false;
   #deadlineReached = false;
 
@@ -483,12 +484,30 @@ class Night {
     this.#sonarPrepared = true;
   }
 
+  /** The test box's dependencies (SPEC 12.4), made once per night from a clean checkout of the base commit; a box that needs none has no `prepare`. */
+  async #prepareTestBox(ledger: Ledger): Promise<void> {
+    if (this.#ports.testbox.prepare === undefined || this.#testBoxPrepared) {
+      return;
+    }
+    const path = join(this.#stateDir, "worktrees", "baseline");
+    const result = await this.#stage("test box dependencies", async () => {
+      await this.#ports.git.freshWorktree(path, ledger.baseSha);
+      this.#baselineFresh = true;
+      await this.#ports.testbox.prepare?.(ledger.baseSha, path);
+    });
+    if (result === "deadline") {
+      throw new NightStopped("the night deadline passed while the test box dependencies were waiting for an outage to end");
+    }
+    this.#testBoxPrepared = true;
+  }
+
   async #bugs(): Promise<void> {
     const ledger = await this.#ledgerNow();
     this.#triageEventsFromDisk();
     if (!ledger.backlog.some((bug) => !isTerminal(ledger.bugs[bug.key]?.state ?? "queued"))) {
       return;
     }
+    await this.#prepareTestBox(ledger);
     const baseline = await this.#baselineRun(ledger);
     if (!baseline.ok) {
       await this.#redBaseline(baseline);
@@ -818,7 +837,14 @@ async function endProcess(store: LedgerStore, reason: string): Promise<void> {
 }
 
 /** SPEC 6.5 step 2: what a dead run left running is ended, and what the log lacks is said. */
-async function recoverOrphans(stateDir: string, ports: NightPorts, events: EventLog): Promise<void> {
+async function recoverOrphans(stateDir: string, ports: NightPorts, events: EventLog, config: PbmConfig, nightId: NightId): Promise<void> {
+  // Containers of this night only; fake runs never touch Docker.
+  if (ports.mode === "real" && config.sandbox.tests === "docker") {
+    const containers = await removeNightContainers(nightId);
+    if (containers.removed.length > 0 || containers.note !== undefined) {
+      events.append("orphan.containers", { removed: containers.removed, ...(containers.note === undefined ? {} : { note: containers.note }) });
+    }
+  }
   const result = await recoverNightOrphans(stateDir, {
     onKilled: (killed) => {
       events.append("orphan.killed", { pid: killed.pid, pgid: killed.pgid, signal: killed.signal });
@@ -848,7 +874,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
   const resuming = existing !== undefined && existing.phase !== "done" && !options.newNight;
   const nightId = resuming ? existing.nightId : pickNightId(config, new Date());
   const events = EventLog.open(eventsFile(config, nightId), { nightId, redact });
-  const ports = deps.makePorts({ nightId, config, stateDir, ledger, events, redact });
+  const ports = deps.makePorts({ nightId, config, stateDir, ledger, events, redact, ...(options.signal === undefined ? {} : { signal: options.signal }) });
   let announced = false;
   let ended = "error";
   try {
@@ -892,7 +918,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
     announced = true;
     // Orphans of any night of this state folder, then the moves the ledger holds and the log lacks, all after the announcement
     // (which is what a refused run never gets to) and before any work.
-    await recoverOrphans(stateDir, ports, events);
+    await recoverOrphans(stateDir, ports, events, config, nightId);
     if (resuming) {
       recoverMissingEvents(registered, events);
     }

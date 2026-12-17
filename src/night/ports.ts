@@ -43,6 +43,8 @@ export interface PortsRequest {
   readonly events: EventLog;
   /** Removes secrets from text that is written anywhere. */
   readonly redact: (text: string) => string;
+  /** The abort signal of the night, for ports that start containers. */
+  readonly signal?: AbortSignal;
 }
 
 export type PortsFactory = (request: PortsRequest) => NightPorts;
