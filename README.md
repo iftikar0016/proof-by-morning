@@ -30,7 +30,7 @@ The agents will run on [Omega](https://github.com/future-agi/omega). The Triage,
 
 ### Other AI tools used
 
-- **Claude Code (Anthropic)** is used for planning, the Omega feasibility spike, writing the specification and task prompts in `docs/`, code review and attacking the result. It also made a few small corrections to tests and scripts found in review; Tirion writes the product code.
+- **Claude Code (Anthropic)** is used for planning, the Omega feasibility spike, writing the specification and task prompts in `docs/`, code review and attacking the result. It also made small corrections found in review, in tests, scripts and product code (for example in the Docker test box and the redaction of secrets); Tirion writes the product code.
 
 ## How to run
 
