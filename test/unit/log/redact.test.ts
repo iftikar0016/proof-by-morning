@@ -38,4 +38,48 @@ describe("redact", () => {
     expect(secretValues(env).sort()).toEqual(["key-value-123", "tokenvalue-456"]);
     expect(redactorFor(env)("x key-value-123 y tokenvalue-456 z plain-value-789")).toBe("x [redacted] y [redacted] z plain-value-789");
   });
+
+  it.each([
+    ["a path", { SSH_KEY_PATH: "/Users/me/.ssh/id" }],
+    ["a path under a secret word", { DEPLOY_KEY: "~/.ssh/deploy_key" }],
+    ["a date", { KEY_ROTATION: "2026-12-17" }],
+    ["a state", { KEYBOARD_LAYOUT: "published" }],
+    ["one lower-case word under a secret name", { MY_SECRET: "disabled-for-now".replace(/-.*/u, "") }],
+    ["a plain number", { RETRY_TOKEN: "123456789" }],
+    ["a boolean", { USE_PASSWORD: "true" }],
+    ["a name that only holds the word", { TOKENIZER_MODE: "Zx9-Qw8-Er7-Ty6", PASSWORDLESS: "Zx9-Qw8-Er7-Ty6" }],
+  ])("leaves %s alone", (_name, env) => {
+    expect(secretValues(env)).toEqual([]);
+    const [value] = Object.values(env);
+    expect(redactorFor(env)(`log ${value ?? ""} end`)).toBe(`log ${value ?? ""} end`);
+  });
+
+  it("still removes real-looking values under unlisted secret names, and under the bare word", () => {
+    const env = { DEPLOY_TOKEN: "Zx9Qw8Er7Ty6Ui5", KEY: "a1b2c3d4e5f6", DB_PASSWORD: "correct-horse-9", X_CREDENTIALS: "user:pass@host", API_SECRET: "abcDEF123456", MY_PASSWD: "not a path 12" };
+    expect(secretValues(env).sort()).toEqual(Object.values(env).sort());
+    expect(redactorFor(env)("t Zx9Qw8Er7Ty6Ui5 a1b2c3d4e5f6 correct-horse-9 user:pass@host abcDEF123456")).toBe("t [redacted] [redacted] [redacted] [redacted] [redacted]");
+  });
+
+  it("always takes the four listed variables, whatever the value looks like", () => {
+    const env = { ANTHROPIC_API_KEY: "/looks/like/a/path", GITHUB_TOKEN: "2026-12-17-x", SONAR_TOKEN: "published", PBM_TIRION_PROVIDER_KEY: "true-or-not" };
+    expect(secretValues(env).sort()).toEqual(["/looks/like/a/path", "2026-12-17-x", "published", "true-or-not"].sort());
+  });
+
+  it("never changes the fixed parts our own code writes, whatever the environment holds", () => {
+    const env = { ANTHROPIC_API_KEY: "skipped_cap", GITHUB_TOKEN: "night.finished" };
+    const marker = "<!-- pbm:key=gh-1 night=2026-12-17-abcdef -->";
+    const text = `${marker}\nbug.state skipped_cap -> published, cap.hit`;
+    expect(redactorFor(env)(text)).toBe(text);
+    // Inside free text the listed variable wins.
+    expect(redactorFor(env)("free text skipped_cap_extra")).toBe("free text [redacted]_extra");
+    const marked = { ANTHROPIC_API_KEY: "pbm:key=gh-1 night=2026-12-17-abcdef" };
+    expect(redactorFor(marked)(text)).toBe(text);
+  });
+
+  it("scans long odd input without backtracking", () => {
+    const text = `${"<!-- pbm:".repeat(5000)}${"a.".repeat(20000)}`;
+    const started = Date.now();
+    redact(text, ["abcdefghij"]);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
 });

@@ -65,6 +65,27 @@ export type BugState =
   | "skipped_cap"
   | "errored";
 
+const STATE_NAMES: Record<BugState, true> = {
+  queued: true,
+  reproducing: true,
+  reproduced: true,
+  not_reproduced: true,
+  fixing: true,
+  checking: true,
+  rejected: true,
+  accepted: true,
+  published: true,
+  publish_skipped_cap: true,
+  disputed: true,
+  unreviewed: true,
+  gave_up: true,
+  skipped_cap: true,
+  errored: true,
+};
+
+/** Every state a bug can be in. */
+export const BUG_STATES: readonly BugState[] = Object.keys(STATE_NAMES) as BugState[];
+
 export const TERMINAL_STATES: readonly BugState[] = [
   "not_reproduced",
   "published",
@@ -196,6 +217,44 @@ export type EventType =
   | "pr.label_failed"
   | "question.drafted"
   | "sonar.disagreed";
+
+const EVENT_NAMES: Record<EventType, true> = {
+  "night.started": true,
+  "night.resumed": true,
+  "night.interrupted": true,
+  "night.finished": true,
+  heartbeat: true,
+  "orphan.killed": true,
+  "orphan.unchecked": true,
+  "orphan.containers": true,
+  "config.changed": true,
+  "cap.hit": true,
+  "triage.finished": true,
+  "bug.state": true,
+  "bug.restarted": true,
+  "step.started": true,
+  "step.finished": true,
+  "tirion.started": true,
+  "tirion.finished": true,
+  "agent.call": true,
+  "agent.unusable": true,
+  "provider.waiting": true,
+  "night.paused": true,
+  "sonar.baseline": true,
+  "night.unpaused": true,
+  "night.stopped": true,
+  "triage.fallback": true,
+  "review.result": true,
+  "review.unusable": true,
+  "proof.result": true,
+  "pr.opened": true,
+  "pr.label_failed": true,
+  "question.drafted": true,
+  "sonar.disagreed": true,
+};
+
+/** Every event type. */
+export const EVENT_TYPES: readonly EventType[] = Object.keys(EVENT_NAMES) as EventType[];
 
 /** Typed loosely for now; later tasks narrow each entry to the shape in SPEC 10.2. */
 export type EventData = { readonly [K in EventType]: Readonly<Record<string, unknown>> };

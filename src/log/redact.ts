@@ -1,5 +1,7 @@
 // Redaction of everything that is written to `runs/`, to a report or to the terminal (docs/SPEC.md 10.4).
 
+import { BUG_STATES, EVENT_TYPES } from "../types.js";
+
 const REDACTED = "[redacted]";
 
 const PATTERNS: readonly RegExp[] = [
@@ -17,13 +19,76 @@ export const SECRET_VARIABLES: readonly string[] = ["ANTHROPIC_API_KEY", "GITHUB
 
 /** A value shorter than this is never redacted as a literal: "1" or "on" would cut every text to pieces. */
 const MIN_LITERAL_CHARS = 8;
-const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
+const SECRET_WORDS: readonly string[] = ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS"];
 
-/** The secret values in `env`: the listed variables, and any other variable whose name says it holds a secret. */
+/** The name ends in a word that says it holds a secret, as a whole part of the name (`API_KEY`, `KEY`; not `KEYBOARD_LAYOUT`, not `KEY_ROTATION`). */
+function nameSaysSecret(name: string): boolean {
+  const upper = name.toUpperCase();
+  const cut = upper.lastIndexOf("_");
+  return SECRET_WORDS.includes(upper.slice(cut + 1));
+}
+
+function isDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= "0" && ch <= "9";
+}
+
+/** `2026-12-17`, optionally followed by a time (`T...` or a space). */
+function looksLikeDate(value: string): boolean {
+  if (value.length < 10 || value[4] !== "-" || value[7] !== "-") {
+    return false;
+  }
+  for (const at of [0, 1, 2, 3, 5, 6, 8, 9]) {
+    if (!isDigit(value[at])) {
+      return false;
+    }
+  }
+  return value.length === 10 || value[10] === "T" || value[10] === " ";
+}
+
+function looksLikeNumber(value: string): boolean {
+  let digits = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value.charAt(i);
+    if (isDigit(ch)) {
+      digits += 1;
+    } else if (!((ch === "-" || ch === "+") && i === 0) && ch !== ".") {
+      return false;
+    }
+  }
+  return digits > 0;
+}
+
+function looksLikeLowerWord(value: string): boolean {
+  for (const ch of value) {
+    if (ch < "a" || ch > "z") {
+      return false;
+    }
+  }
+  return value !== "";
+}
+
+const BOOLEANS: readonly string[] = ["true", "false", "yes", "no", "on", "off"];
+
+/**
+ * A value under an unlisted name that is plainly not a secret: a path (`/`, `./`, `../`, `~` first), a date, one word of
+ * lower-case letters, a plain number or a boolean. Anything else, and anything in doubt, is a secret.
+ */
+function plainlyNotSecret(value: string): boolean {
+  const first = value.charAt(0);
+  if (first === "/" || first === "~" || value.startsWith("./") || value.startsWith("../") || value.startsWith(".\\") || (value.charAt(1) === ":" && value.charAt(2) === "\\")) {
+    return true;
+  }
+  return looksLikeDate(value) || looksLikeLowerWord(value) || looksLikeNumber(value) || BOOLEANS.includes(value.toLowerCase());
+}
+
+/** The secret values in `env`: the listed variables, and any other variable whose name ends in a secret word and whose value looks like one. */
 export function secretValues(env: NodeJS.ProcessEnv): string[] {
   const values = new Set<string>();
   for (const [name, value] of Object.entries(env)) {
-    if (value !== undefined && value.length >= MIN_LITERAL_CHARS && (SECRET_VARIABLES.includes(name) || SECRET_NAME.test(name))) {
+    if (value === undefined || value.length < MIN_LITERAL_CHARS) {
+      continue;
+    }
+    if (SECRET_VARIABLES.includes(name) || (nameSaysSecret(name) && !plainlyNotSecret(value))) {
       values.add(value);
     }
   }
@@ -75,8 +140,67 @@ function removeFragments(text: string, secret: string): string {
   return out;
 }
 
-/** Replaces what matches a secret pattern, every literal in `secrets` and every fragment of one, with `[redacted]`. */
+const FIXED_WORDS: ReadonlySet<string> = new Set<string>([...BUG_STATES, ...EVENT_TYPES]);
+const MARKER_START = "<!-- pbm:";
+const MARKER_END = " -->";
+const WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.";
+
+/**
+ * The stretches of `text` that our own code writes and that redaction never changes, whatever the environment holds: the PR
+ * marker, and a whole word that is a bug state or an event type. One linear scan; a part of a longer word does not count.
+ */
+function fixedRanges(text: string): [number, number][] {
+  const ranges: [number, number][] = [];
+  let at = 0;
+  while (at < text.length) {
+    if (text.startsWith(MARKER_START, at)) {
+      const close = text.indexOf(MARKER_END, at);
+      if (close !== -1) {
+        ranges.push([at, close + MARKER_END.length]);
+        at = close + MARKER_END.length;
+        continue;
+      }
+    }
+    if (WORD_CHARS.includes(text.charAt(at))) {
+      let end = at;
+      while (end < text.length && WORD_CHARS.includes(text.charAt(end))) {
+        end += 1;
+      }
+      let from = at;
+      let to = end;
+      while (to > from && text.charAt(to - 1) === ".") {
+        to -= 1;
+      }
+      while (from < to && text.charAt(from) === ".") {
+        from += 1;
+      }
+      if (FIXED_WORDS.has(text.slice(from, to))) {
+        ranges.push([from, to]);
+      }
+      at = end;
+    } else {
+      at += 1;
+    }
+  }
+  return ranges;
+}
+
+/** Replaces what matches a secret pattern, every literal in `secrets` and every fragment of one, with `[redacted]`; the fixed parts of our own text stay. */
 export function redact(text: string, secrets: readonly string[] = []): string {
+  const ranges = fixedRanges(text);
+  if (ranges.length === 0) {
+    return redactFree(text, secrets);
+  }
+  let out = "";
+  let from = 0;
+  for (const [start, end] of ranges) {
+    out += redactFree(text.slice(from, start), secrets) + text.slice(start, end);
+    from = end;
+  }
+  return out + redactFree(text.slice(from), secrets);
+}
+
+function redactFree(text: string, secrets: readonly string[]): string {
   let out = text;
   for (const secret of secrets) {
     if (secret.length >= MIN_LITERAL_CHARS) {
