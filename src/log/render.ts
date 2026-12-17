@@ -42,6 +42,77 @@ export function watchLine(nextCheckAt: unknown, timeZone?: string): string {
   return `On watch. Next look for new bugs at ${clockOf(nextCheckAt, timeZone).slice(0, 5)}`;
 }
 
+function isDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= "0" && ch <= "9";
+}
+
+const ISO_SHAPE = "dddd-dd-ddTdd:dd:dd";
+
+/** How many characters of an ISO time stamp start at `at` (0 when none does); one linear look, no backtracking. */
+function isoLength(text: string, at: number): number {
+  if (!isDigit(text[at])) {
+    return 0;
+  }
+  for (let k = 0; k < ISO_SHAPE.length; k += 1) {
+    const want = ISO_SHAPE.charAt(k);
+    const have = text[at + k];
+    if (want === "d" ? !isDigit(have) : have !== want) {
+      return 0;
+    }
+  }
+  let end = at + ISO_SHAPE.length;
+  if (text[end] === ".") {
+    let j = end + 1;
+    while (isDigit(text[j])) {
+      j += 1;
+    }
+    end = j > end + 1 ? j : end;
+  }
+  const sign = text[end];
+  if (sign === "Z") {
+    end += 1;
+  } else if ((sign === "+" || sign === "-") && isDigit(text[end + 1]) && isDigit(text[end + 2]) && text[end + 3] === ":" && isDigit(text[end + 4]) && isDigit(text[end + 5])) {
+    end += 6;
+  }
+  return end - at;
+}
+
+/** An ISO time inside a text becomes the time of day, HH:MM:SS. */
+function isoToClock(text: string, timeZone: string | undefined): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const length = isoLength(text, i);
+    const ms = length === 0 ? Number.NaN : Date.parse(text.slice(i, i + length));
+    if (Number.isNaN(ms)) {
+      out += text.charAt(i);
+      i += 1;
+    } else {
+      out += clockOf(ms, timeZone);
+      i += length;
+    }
+  }
+  return out;
+}
+
+/** "03:40" of a time stamp ("--:--" when it is none). */
+export function clockHm(ts: unknown, timeZone?: string): string {
+  return clockOf(ts, timeZone).slice(0, 5);
+}
+
+/** The words of one event without the time, bug and role columns. Never throws. */
+export function eventText(event: unknown, options: RenderOptions = {}): string {
+  try {
+    const e = dataOf(event);
+    const d = dataOf(e.data);
+    const type = oneLine(typeof e.type === "string" ? e.type : "unknown event");
+    const recovered = d.recovered === true && type !== "tirion.finished" ? " (recovered from the ledger)" : "";
+    return cut(oneLine(isoToClock(textOf(type, d, options.timeZone) + recovered, options.timeZone)), MAX_TEXT);
+  } catch {
+    return "an event that could not be shown";
+  }
+}
+
 /** Control characters (line breaks and escape codes included) become spaces, so one event is one line. */
 function oneLine(text: string): string {
   let out = "";
@@ -349,8 +420,7 @@ export function renderEvent(event: unknown, options: RenderOptions = {}): string
     const attempt = num(e.attempt);
     const bug = oneLine(str(e.bugKey) ?? "-");
     const role = oneLine(`${roleOf(type, d)}${attempt === undefined || attempt === 0 ? "" : ` a${attempt}`}`);
-    const recovered = d.recovered === true && type !== "tirion.finished" ? " (recovered from the ledger)" : "";
-    const text = cut(oneLine(textOf(oneLine(type), d, options.timeZone) + recovered), MAX_TEXT);
+    const text = eventText(event, options);
     return `${clockOf(e.ts, options.timeZone)}  ${bug.padEnd(BUG_WIDTH)}  ${role.padEnd(ROLE_WIDTH)}  ${text}`.trimEnd();
   } catch {
     return "--:--:--  -         night         an event that could not be shown";

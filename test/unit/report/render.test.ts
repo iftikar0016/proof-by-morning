@@ -1,7 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { REPORTER_PROMPT } from "../../../src/agents/prompts.js";
-import { bugWords, buildFacts, factLines, fencedText, inlineCode, neutral, renderQuestion, renderReport, templateQuestion } from "../../../src/report/render.js";
+import { bugWords, buildFacts, factLines, fencedText, inlineCode, neutral, redExcerpt, renderQuestion, renderReport, templateQuestion } from "../../../src/report/render.js";
 import type { BugKey, BugLedgerEntry, BugState, Ledger, PbmEvent } from "../../../src/types.js";
+
+describe("redExcerpt", () => {
+  it("drops library and node stack lines, strips /work/ and keeps the message", () => {
+    const out = [
+      "AssertionError: expected 1 to be 2",
+      "    at Object.<anonymous> (/work/test/a.test.ts:3:5)",
+      "    at /work/node_modules/vitest/dist/x.js:1:1",
+      "    at node:internal/process/task_queues:95:5",
+      "    at check (/work/src/a.ts:4:9)",
+    ].join("\n");
+    expect(redExcerpt(out)).toBe("AssertionError: expected 1 to be 2\n    at check (src/a.ts:4:9)");
+  });
+
+  it("never cuts in the middle of a line", () => {
+    const lines = Array.from({ length: 50 }, (_, i) => `line number ${i} of the output`);
+    const cut = redExcerpt(lines.join("\n"));
+    expect(cut.length).toBeLessThanOrEqual(610);
+    const shown = cut.split("\n");
+    expect(shown.at(-1)).toBe("...");
+    for (const line of shown.slice(0, -1)) {
+      expect(lines).toContain(line);
+    }
+    expect(redExcerpt("x".repeat(700))).toBe("...");
+    expect(redExcerpt("")).toBe("");
+  });
+});
 
 const NIGHT = "2026-12-18";
 const START = "2026-12-18T22:00:00.000Z";

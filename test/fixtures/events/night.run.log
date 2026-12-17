@@ -1,4 +1,4 @@
-02:00:00  -         night           night started (FAKE RUN: stand-ins, not the real services), deadline 2026-12-18T07:00:00.000Z, at most 5 bugs, 1 warning
+02:00:00  -         night           night started (FAKE RUN: stand-ins, not the real services), deadline 07:00:00, at most 5 bugs, 1 warning
 02:00:01  -         night           stopped a leftover process 77 of an earlier run (SIGKILL)
 02:00:01  -         night           could not check for leftover processes, nothing was stopped: ps is not available
 02:00:01  -         night           removed 2 leftover containers: docker was slow
@@ -32,7 +32,7 @@
 02:20:50  gh-12     bug             fix being checked -> proven and published: line one line two  [31mred [0m
 02:20:51  gh-12     bug             started over from the beginning: the workflow changed
 02:20:52  -         night           night paused, waiting for the services to come back: the model API is down
-02:20:52  -         night           still running, on gh-12, at fix, waiting: the model API is down since 2026-12-18T02:20:52.000Z
+02:20:52  -         night           still running, on gh-12, at fix, waiting: the model API is down since 02:20:52
 02:21:52  -         night           night goes on after a pause of 1m00s, 1 check
 02:22:00  -         night           night interrupted by SIGINT during bugs; run pbm again to finish it
 02:30:00  -         night           night resumed after 12 s in the dark; 1 bug already finished, gh-13 was in progress

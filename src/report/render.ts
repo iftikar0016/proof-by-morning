@@ -509,6 +509,39 @@ function pad(ms: number): string {
 }
 
 /** SPEC 10.5 items 3 to 7: the proof of each proven bug, the failed attempts, the disputed, the waits, the caps and the footer. */
+const EXCERPT_MAX = 600;
+
+function isOwnNoise(line: string): boolean {
+  return line.trimStart().startsWith("at ") && (line.includes("node_modules") || line.includes("node:") || line.includes("<anonymous>"));
+}
+
+/** The red output for the report: no stack lines of libraries or node, no `/work/` in paths, and only whole lines. */
+export function redExcerpt(output: string, max = EXCERPT_MAX): string {
+  const kept: string[] = [];
+  let size = 0;
+  let cut = false;
+  for (const raw of output.split("\n")) {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (isOwnNoise(line)) {
+      continue;
+    }
+    const shown = line.split("/work/").join("");
+    if (size + shown.length + 1 > max) {
+      cut = true;
+      break;
+    }
+    kept.push(shown);
+    size += shown.length + 1;
+  }
+  while (kept.length > 0 && kept[kept.length - 1] === "") {
+    kept.pop();
+  }
+  if (cut) {
+    kept.push("...");
+  }
+  return kept.join("\n");
+}
+
 function detailSections(facts: ReportFacts): string[] {
   const lines: string[] = [];
   const proven = facts.bugs.filter((bug) => bug.proof !== undefined);
@@ -521,7 +554,7 @@ function detailSections(facts: ReportFacts): string[] {
       lines.push(`- Existing tests still passing: ${Math.max(0, proof.afterPassed - proof.newTests)} of ${proof.baselinePassed} (new tests: ${proof.newTests})`);
       lines.push(`- SonarQube (P5): ${inlineCode(proof.p5, 200)}`);
       lines.push(`- Pull request: ${bug.prUrl !== undefined && bug.prNumber !== undefined ? link(`PR #${bug.prNumber}`, bug.prUrl) : "none"}`, "");
-      lines.push("Red output before the fix:", "", fencedText(proof.redOutput === "" ? "(no output was recorded)" : proof.redOutput.slice(0, 600)), "");
+      lines.push("Red output before the fix:", "", fencedText(redExcerpt(proof.redOutput) || "(no output was recorded)"), "");
     }
   }
   const rejected = facts.bugs.filter((bug) => bug.failedAttempts.length > 0);

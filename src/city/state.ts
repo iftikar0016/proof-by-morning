@@ -1,12 +1,12 @@
 // The city screen's rules (SPEC 10.3), pure: a reducer over the events and a view at a given moment. The browser loads this same file
 // from the build, so nothing here may touch node. Titles and reasons come from outside: they stay plain strings and are never markup.
-import { renderEvent, stateWords, watchLine } from "../log/render.js";
+import { clockHm, eventText, stateWords, watchLine } from "../log/render.js";
 import type { PbmEvent } from "../types.js";
 import { EVENT_TYPES, TERMINAL_STATES } from "../types.js";
 
 /** Two heartbeats (15 s each) without any event, SPEC 10.3. */
 export const BLACKOUT_AFTER_MS = 30_000;
-export const LOG_LINES = 8;
+export const LOG_LINES = 5;
 
 export type Colour = "dark" | "red" | "green" | "amber" | "grey";
 export type Ended = "finished" | "stopped" | "interrupted";
@@ -87,20 +87,73 @@ const TERMINAL = new Set<string>(TERMINAL_STATES);
 const LOOKS: Readonly<Record<string, { readonly colour: Colour; readonly marker: string }>> = {
   queued: { colour: "dark", marker: "" },
   reproducing: { colour: "dark", marker: "" },
-  skipped_cap: { colour: "dark", marker: "cap" },
+  skipped_cap: { colour: "dark", marker: "zz" },
   reproduced: { colour: "red", marker: "" },
   fixing: { colour: "red", marker: "" },
   checking: { colour: "red", marker: "" },
   rejected: { colour: "red", marker: "x" },
-  accepted: { colour: "green", marker: "" },
+  accepted: { colour: "green", marker: "✓" },
   published: { colour: "green", marker: "PR" },
-  publish_skipped_cap: { colour: "green", marker: "cap" },
+  publish_skipped_cap: { colour: "green", marker: "✓" },
   disputed: { colour: "amber", marker: "!" },
   unreviewed: { colour: "amber", marker: "?" },
-  not_reproduced: { colour: "grey", marker: "no repro" },
-  gave_up: { colour: "grey", marker: "gave up" },
-  errored: { colour: "grey", marker: "error" },
+  not_reproduced: { colour: "grey", marker: "–" },
+  gave_up: { colour: "grey", marker: "–" },
+  errored: { colour: "grey", marker: "–" },
 };
+
+/** Events that tell a person something; the rest (heartbeats, steps, state changes) are only in run.log. */
+const TELLING = new Set<string>([
+  "night.started", "night.resumed", "night.interrupted", "night.finished", "night.stopped", "night.paused", "night.unpaused",
+  "proof.result", "review.result", "review.unusable", "pr.opened", "pr.label_failed", "question.drafted", "cap.hit", "watch.waiting",
+  "triage.finished", "triage.added", "bug.restarted", "sonar.disagreed",
+]);
+
+/** "03:40  gh-12  PROVEN: all six checks passed", or nothing when the event tells a person nothing. */
+export function cityLine(event: PbmEvent): string | undefined {
+  const d = dataOf(event.data);
+  const told = TELLING.has(event.type) || (event.type === "step.finished" && (d.failed === true || (d.step === "reproduce" && typeof d.reproduced === "boolean")));
+  if (!told) {
+    return undefined;
+  }
+  const bug = event.bugKey === undefined ? "" : plain(event.bugKey, 40);
+  return `${clockHm(event.ts)}  ${bug === "" ? "" : `${bug}  `}${eventText(event)}`;
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The mark on the page for a night: stand-ins and replays are said for as long as they are shown ("" for a real night, live). */
+export function modeLabel(fake: boolean, startedMs: number | undefined, replaySpeed: number | null): string {
+  if (replaySpeed === null) {
+    return fake ? "Stand-ins, not the real services" : "";
+  }
+  if (fake) {
+    return "REPLAY of a made-up night";
+  }
+  const speed = replaySpeed === 1 ? "at the speed it happened" : `${String(replaySpeed)} times as fast`;
+  if (startedMs === undefined) {
+    return `REPLAY of a recorded night, ${speed}`;
+  }
+  const day = new Date(startedMs);
+  return `REPLAY of the night of ${day.getDate()} ${MONTHS[day.getMonth()] ?? ""} ${day.getFullYear()}, ${speed}`;
+}
+
+/** "03:40": the local time of day. */
+export function timeOfDay(ms: number): string {
+  const date = new Date(ms);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+/** "3 proven · 1 in doubt · 2 open": zero counts are left out, except proven. */
+export function countsLine(counts: { readonly proven: number; readonly inDoubt: number; readonly open: number; readonly notFixed: number }): string {
+  const parts = [`${counts.proven} proven`];
+  for (const [n, words] of [[counts.inDoubt, "in doubt"], [counts.open, "open"], [counts.notFixed, "not fixed"]] as const) {
+    if (n > 0) {
+      parts.push(`${n} ${words}`);
+    }
+  }
+  return parts.join(" · ");
+}
 
 const STEP_WORDS: Readonly<Record<string, string>> = {
   reproduce: "writing a test that shows the bug",
@@ -216,7 +269,7 @@ function apply(state: CityState, event: PbmEvent, eventMs: number | undefined): 
   let next = state;
   switch (event.type) {
     case "night.started":
-      next = { ...initialCityState, nightId: plain(event.nightId, 40), fake: d.fake === true, startedMs: eventMs, deadlineMs: timeOf(d.deadlineAt), log: state.log };
+      next = { ...initialCityState, nightId: plain(event.nightId, 40), fake: d.fake === true || d.mode === "fake", startedMs: eventMs, deadlineMs: timeOf(d.deadlineAt), log: state.log };
       break;
     case "night.resumed": {
       const current = text(d.currentBug);
@@ -338,11 +391,12 @@ export function reduce(state: CityState, event: PbmEvent): CityState {
   }
   const eventMs = timeOf(event.ts);
   const next = apply(state, event, eventMs);
+  const line = cityLine(event);
   return {
     ...next,
     lastEventMs: eventMs ?? state.lastEventMs,
     lastPid: num(event.pid) ?? state.lastPid,
-    log: [...state.log, renderEvent(event)].slice(-LOG_LINES),
+    log: line === undefined ? state.log : [...state.log, line].slice(-LOG_LINES),
   };
 }
 
@@ -391,7 +445,8 @@ export interface CityView {
   readonly waitingText: string | undefined;
   /** The calm line of a finished night; empty while it runs. */
   readonly resultLine: string;
-  readonly counts: { readonly proven: number; readonly open: number; readonly notFixed: number };
+  readonly counts: { readonly proven: number; readonly inDoubt: number; readonly open: number; readonly notFixed: number };
+  readonly countsText: string;
 }
 
 export function durationWords(ms: number): string {
@@ -455,6 +510,7 @@ export function view(state: CityState, nowMs: number, pidAlive: boolean | undefi
     headline = state.currentBug === undefined ? "the night is running" : `working on ${state.currentBug}${state.worker === undefined ? "" : `: ${state.worker}`}`;
   }
   const proven = totals.green;
+  const counts = { proven, inDoubt: totals.amber, open: totals.dark + totals.red, notFixed: totals.grey };
   let resultLine = "";
   if (status === "over") {
     const of = `${proven} of ${totals.bugs} ${totals.bugs === 1 ? "bug" : "bugs"} proven`;
@@ -494,6 +550,7 @@ export function view(state: CityState, nowMs: number, pidAlive: boolean | undefi
     doing,
     waitingText: waiting === undefined ? undefined : `Waiting for ${state.paused === undefined ? whoWords(waiting.who) : waiting.who}, ${durationWords(waiting.waitedMs)}`,
     resultLine,
-    counts: { proven, open: totals.dark + totals.red, notFixed: totals.grey + totals.amber },
+    counts,
+    countsText: countsLine(counts),
   };
 }

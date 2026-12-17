@@ -1,7 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { dawnLevel, farLayer, floorPath, layoutBugs, moonPosition, nightProgress, starField, viewSize } from "../../../src/city/public/skyline.js";
+import { dawnLevel, farLayer, floorPath, GROUND_STRIP, layoutBugs, moonPosition, nightProgress, starField, viewSize } from "../../../src/city/public/skyline.js";
 
 const keys = (n: number): string[] => Array.from({ length: n }, (_, i) => `gh-${i + 1}`);
+
+describe("skyline ground strip", () => {
+  for (const n of [1, 12, 60]) {
+    it(`keeps buildings above the ground and signs of at least 14 px below them (${n} bugs)`, () => {
+      const layout = layoutBugs(keys(n), 1600, 900);
+      expect(layout.ground).toBe(900 - GROUND_STRIP);
+      for (const b of layout.buildings) {
+        expect(b.base).toBeLessThanOrEqual(layout.ground);
+        expect(b.showSign).toBe(true);
+        // the picture is 1.2 times larger at 1080p
+        expect(b.signSize * 1.2).toBeGreaterThanOrEqual(14);
+        expect(b.markSize * 1.2).toBeGreaterThanOrEqual(14);
+        if (b.row === 0) {
+          expect(b.signY).toBeGreaterThan(layout.ground);
+          expect(b.signY).toBeLessThan(900 - 120);
+        }
+      }
+    });
+  }
+});
 
 describe("skyline layout", () => {
   for (const [width, height] of [[1600, 900], [450, 900], [2000, 900], [1280, 720]] as const) {

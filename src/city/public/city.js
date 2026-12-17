@@ -1,12 +1,11 @@
 // The city screen's page. The rules are the ones in state.js (the build's own copy), the layout is skyline.js. Text goes in with textContent
 // only. The scene is built once per set of bugs and size; after that only attributes and classes change, so nothing piles up in a long night.
-import { durationWords, initialCityState, reduce, replayNow, view } from "/state.js";
+import { durationWords, initialCityState, modeLabel, reduce, replayNow, timeOfDay, view } from "/state.js";
 import { dawnLevel, farLayer, floorPath, layoutBugs, moonPosition, nightProgress, starField, viewSize } from "/skyline.js";
 
 const BANNER_MS = 12_000;
 const RELIGHT_MS = 1800;
 const SETTLE_MS = 1500;
-const GLYPHS = { dark: "·", red: "▲", green: "✓", amber: "!", grey: "–", black: "" };
 
 let state = initialCityState;
 let replay = null;
@@ -147,7 +146,7 @@ function buildScene(keys, width, height) {
   fly.append(make("circle", { r: 9 }, "plane-glow"), make("path", { d: "M-7 2L8 -5L2 7L0 3Z" }, "plane-body"));
   plane.append(fly);
   fly.addEventListener("animationend", () => fly.setAttribute("class", "plane"));
-  root.append(make("rect", { width, height }, "void"), make("rect", { width, height, fill: "url(#skyGrad)" }, "sky"), dawn, stars, moon, far, fog, front, street, plane);
+  root.append(make("rect", { width, height }, "void"), make("rect", { width, height, fill: "url(#skyGrad)" }, "sky"), dawn, stars, moon, far, fog, street, front, plane);
   scene = { signature: `${keys.join("|")}@${width}`, width, height, made, dawn, moon, fly, plane, moonAt: "", dawnAt: "" };
 }
 
@@ -172,11 +171,10 @@ function updateScene(v) {
     }
     built.look = look;
     built.g.setAttribute("class", `b ${w.colour}${w.working ? " working" : ""}`);
-    const glyph = GLYPHS[w.colour] ?? "";
     built.g.setAttribute("aria-label", `${w.key}${w.title === "" ? "" : `, ${w.title}`}: ${w.stateText}`);
-    built.g.dataset.tip = `${w.key}${w.title === "" ? "" : `: ${w.title}`} (${w.stateText})`;
-    setText(built.sign, `${glyph} ${built.b.label}`);
-    setText(built.mark, w.working ? "…" : w.marker.length <= 3 ? w.marker : glyph);
+    built.g.dataset.tip = `${w.key}${w.title === "" ? "" : `: ${w.title}`}: ${w.stateText}`;
+    setText(built.sign, built.b.label);
+    setText(built.mark, w.working ? "…" : w.marker);
   }
   const p = nightProgress(v.clockMs, v.startedMs, v.deadlineMs);
   const moon = moonPosition(p, scene.width, scene.height);
@@ -201,12 +199,6 @@ function launchPlane(bugKey) {
   scene.fly.setAttribute("class", "plane");
   scene.fly.getBoundingClientRect();
   scene.fly.setAttribute("class", "plane fly");
-}
-
-function clockText(ms) {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const two = (n) => String(n).padStart(2, "0");
-  return `${two(Math.floor(total / 3600))}:${two(Math.floor((total % 3600) / 60))}:${two(total % 60)}`;
 }
 
 function renderPrs(v) {
@@ -263,14 +255,15 @@ function render() {
 
   setText($("night"), v.nightId === undefined ? "" : `night ${v.nightId}`);
   const replayLine = $("replay");
-  replayLine.hidden = replay === null;
-  setText(replayLine, replay === null ? "" : `REPLAY: this is a replay of a recorded night, at ${replay} times the speed`);
-  setText($("clock"), v.startedMs === undefined ? "--:--:--" : clockText(v.clockMs - v.startedMs));
+  const label = modeLabel(v.fake, v.startedMs, replay);
+  replayLine.hidden = label === "";
+  setText(replayLine, label);
+  setText($("clock"), v.startedMs === undefined ? "--:--" : timeOfDay(v.clockMs));
   let left = "";
   if (v.status === "over") {
     left = "night over";
   } else if (v.deadlineMs !== undefined) {
-    left = `${durationWords(Math.max(0, v.deadlineMs - v.clockMs))} left`;
+    left = `${durationWords(Math.max(0, v.deadlineMs - v.clockMs))} to morning`;
   }
   setText($("left"), left);
 
@@ -281,6 +274,7 @@ function render() {
     small = durationWords(v.blackoutMs);
   } else if (v.status === "over") {
     big = v.resultLine;
+    small = v.prs.length === 0 ? "" : `${v.prs.length} draft ${v.prs.length === 1 ? "PR" : "PRs"} waiting for you`;
   } else if (v.waitingText !== undefined) {
     big = v.waitingText;
   } else if (v.status === "idle") {
@@ -296,11 +290,10 @@ function render() {
   setText(banner, showBanner ? bannerText : "");
 
   setText($("doing"), v.doing);
-  const c = v.counts;
-  setText($("counts"), `${c.proven} proven · ${c.open} open · ${c.notFixed} not fixed`);
+  setText($("counts"), v.countsText);
   setText($("spend"), `$${v.spendUsd.toFixed(2)} spent · ${v.killsSurvived} ${v.killsSurvived === 1 ? "kill" : "kills"} survived`);
   renderPrs(v);
-  setText($("log"), v.log.slice(-5).join("\n"));
+  setText($("log"), v.log.join("\n"));
 
   for (const pr of v.prs) {
     if (!seenPrs.has(pr.number)) {

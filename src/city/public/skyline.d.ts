@@ -1,5 +1,8 @@
 export const VIEW_HEIGHT: number;
 export const DAWN_MS: number;
+export const GROUND_STRIP: number;
+export const SIGN_SIZE: number;
+export const MARK_SIZE: number;
 export interface Building {
   readonly key: string;
   readonly index: number;

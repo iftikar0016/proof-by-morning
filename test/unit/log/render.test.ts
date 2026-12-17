@@ -19,6 +19,17 @@ const ALL_TYPES = [
 
 const event = (type: string, data: unknown, extra: Record<string, unknown> = {}): unknown => ({ v: 1, seq: 1, ts: "2026-12-18T02:14:07.000Z", nightId: "n", pid: 1, type, data, ...extra });
 
+describe("renderEvent: times inside the text", () => {
+  it("turns an ISO time into HH:MM:SS and leaves other text alone", () => {
+    const line = renderEvent(event("heartbeat", { currentBug: "gh-1", waiting: { reason: "the model API is down", since: "2026-12-18T03:37:25.123Z" } }), UTC);
+    expect(line).toContain("waiting: the model API is down since 03:37:25");
+    expect(line).not.toContain("2026-12-18T");
+    const odd = renderEvent(event("cap.hit", { cap: "2026-13-45T99:99:99Z and 2026-12-18T03:37 and 12345" }), UTC);
+    expect(odd).toContain("2026-12-18T03:37 and 12345");
+    expect(renderEvent(event("cap.hit", { cap: "x 2026-12-18T05:00:00+02:00 y" }), UTC)).toContain("x 03:00:00 y");
+  });
+});
+
 describe("renderEvent", () => {
   const events = readEvents(join(fixtures, "night.jsonl"));
 

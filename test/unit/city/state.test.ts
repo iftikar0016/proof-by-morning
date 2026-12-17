@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLACKOUT_AFTER_MS, initialCityState, looksOf, plain, reduce, replayNow, view } from "../../../src/city/state.js";
+import { BLACKOUT_AFTER_MS, cityLine, countsLine, initialCityState, looksOf, modeLabel, plain, reduce, replayNow, timeOfDay, view } from "../../../src/city/state.js";
 import type { CityState } from "../../../src/city/state.js";
 import type { BugKey, EventType, PbmEvent } from "../../../src/types.js";
 
@@ -76,7 +76,7 @@ describe("city reducer: windows", () => {
     expect(v.spendUsd).toBeCloseTo(0.25);
   });
 
-  it("counts PRs with links (http(s) only), spend and the last 8 log lines", () => {
+  it("counts PRs with links (http(s) only), spend and the last 5 log lines", () => {
     const events = [
       start,
       triage,
@@ -84,6 +84,7 @@ describe("city reducer: windows", () => {
       ev("pr.opened", 3, { number: 8, url: "javascript:alert(1)" }, { bugKey: "gh-2" }),
       ev("agent.call", 4, { agent: "triage-agent", costUsd: 0.5 }),
       ...Array.from({ length: 12 }, (_, i) => ev("heartbeat", 5 + i, {})),
+      ...Array.from({ length: 7 }, (_, i) => ev("cap.hit", 20 + i, { cap: `c${i}` })),
     ];
     const v = view(run(events), at(20), true);
     expect(v.prs).toEqual([
@@ -91,7 +92,56 @@ describe("city reducer: windows", () => {
       { bugKey: "gh-2", number: "8", url: "" },
     ]);
     expect(v.spendUsd).toBeCloseTo(0.5);
-    expect(v.log).toHaveLength(8);
+    expect(v.log).toHaveLength(5);
+    expect(v.log.at(-1)).toContain("cap reached: c6");
+  });
+
+  it("puts only events that tell a person something in the log, as time, bug and words", () => {
+    const proof = ev("proof.result", 5, { accepted: true, rules: Array.from({ length: 6 }, (_, i) => ({ id: `P${i}`, pass: true })) }, { bugKey: "gh-12" });
+    const line = cityLine(proof);
+    expect(line).toMatch(/^\d\d:\d\d {2}gh-12 {2}PROVEN: all six checks passed$/);
+    expect(line).not.toMatch(/\d\d:\d\d:\d\d|T\d\d:/);
+    for (const quiet of [ev("heartbeat", 1), ev("bug.state", 2, { from: "queued", to: "fixing" }, { bugKey: "gh-1" }), ev("step.started", 3, { step: "fix" }), ev("tirion.finished", 4, {}), ev("agent.call", 4, {})]) {
+      expect(cityLine(quiet), quiet.type).toBeUndefined();
+    }
+    expect(cityLine(ev("step.finished", 6, { step: "fix", failed: true, error: "boom" }, { bugKey: "gh-1" }))).toContain("FAILED");
+    const state = run([start, triage, ev("heartbeat", 3), ev("bug.state", 4, { from: "queued", to: "fixing" }, { bugKey: "gh-1" }), proof]);
+    expect(state.log).toHaveLength(3);
+  });
+
+  it("marks a fake night by `fake: true` or `mode: fake`, and says so in a live page and a replay", () => {
+    expect(view(run([ev("night.started", 0, { mode: "fake" })]), at(1), true).fake).toBe(true);
+    expect(view(run([ev("night.started", 0, { mode: "real" })]), at(1), true).fake).toBe(false);
+    expect(modeLabel(true, T0, null)).toBe("Stand-ins, not the real services");
+    expect(modeLabel(true, T0, 10)).toBe("REPLAY of a made-up night");
+    expect(modeLabel(false, T0, null)).toBe("");
+    const real = modeLabel(false, Date.parse("2026-12-18T12:00:00"), 10);
+    expect(real).toBe("REPLAY of the night of 18 December 2026, 10 times as fast");
+  });
+
+  it("shows the time of day and counts in words, leaving out zero counts except proven", () => {
+    expect(timeOfDay(Date.parse("2026-12-18T03:40:30"))).toBe("03:40");
+    expect(countsLine({ proven: 0, inDoubt: 0, open: 0, notFixed: 0 })).toBe("0 proven");
+    expect(countsLine({ proven: 2, inDoubt: 1, open: 3, notFixed: 4 })).toBe("2 proven · 1 in doubt · 3 open · 4 not fixed");
+    const state = run([start, triage, ev("bug.state", 2, { from: "queued", to: "disputed" }, { bugKey: "gh-1" }), ev("bug.state", 3, { from: "queued", to: "accepted" }, { bugKey: "gh-2" })]);
+    const v = view(state, at(4), true);
+    expect(v.counts).toEqual({ proven: 1, inDoubt: 1, open: 1, notFixed: 0 });
+    expect(v.countsText).toBe("1 proven · 1 in doubt · 1 open");
+  });
+
+  it("uses words a stranger understands for the markers", () => {
+    const markers = Object.fromEntries(["accepted", "published", "publish_skipped_cap", "disputed", "unreviewed", "not_reproduced", "gave_up", "skipped_cap"].map((s) => [s, looksOf(s).marker]));
+    expect(markers).toEqual({ accepted: "✓", published: "PR", publish_skipped_cap: "✓", disputed: "!", unreviewed: "?", not_reproduced: "–", gave_up: "–", skipped_cap: "zz" });
+  });
+
+  it("keeps the result of a finished night however late it is looked at", () => {
+    const state = run([start, triage, ev("bug.state", 2, { from: "queued", to: "published" }, { bugKey: "gh-1" }), ev("night.finished", 9, {})]);
+    for (const later of [10, 3600, 86_400 * 3]) {
+      const v = view(state, at(later), undefined);
+      expect(v.status).toBe("over");
+      expect(v.resultLine).toBe("1 of 3 bugs proven by morning");
+      expect(v.clockMs).toBe(at(9));
+    }
   });
 
   it("changes nothing for an event it does not know, and survives broken input", () => {

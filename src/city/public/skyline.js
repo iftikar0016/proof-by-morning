@@ -8,6 +8,14 @@ const IDEAL_SLOT = 38;
 const MIN_SLOT = 14;
 const MAX_SLOT = 130;
 
+/** The ground strip at the foot of the picture: signs under the buildings, then room for the log lines and the status strip. It stays with the log hidden. */
+export const GROUND_STRIP = 190;
+/** Sign and marker sizes in picture units: at 1080p the picture is 1.2 times larger, so 12 is 14.4 px. */
+export const SIGN_SIZE = 12;
+export const MARK_SIZE = 13;
+const SIGN_LINES = 3;
+const SIGN_STEP = 15;
+
 /** FNV-1a: a small stable number from a text. */
 export function hashString(text) {
   let h = 2166136261;
@@ -50,7 +58,7 @@ export function layoutBugs(keys, width, height) {
   const count = keys.length;
   const margin = Math.max(10, width * MARGIN);
   const usable = width - 2 * margin;
-  const ground = round(height * 0.9);
+  const ground = round(height - GROUND_STRIP);
   let rows = 1;
   if (count > 0 && usable / count < IDEAL_SLOT) {
     rows = 2;
@@ -74,8 +82,10 @@ export function layoutBugs(keys, width, height) {
     const cols = Math.min(5, Math.max(1, Math.floor((w * 0.72) / 8)));
     const floors = Math.min(12, Math.max(2, Math.floor((h - 10) / 14)));
     const label = labelOf(key);
-    // A glyph and a space come before the key on the sign, so two more characters than the label.
-    const signSize = round(Math.min(13, slot / (0.62 * (label.length + 2))));
+    const signSize = SIGN_SIZE;
+    // A sign wider than its slot goes on a lower line, so neighbours never overlap.
+    const signLines = Math.min(SIGN_LINES, Math.max(1, Math.ceil((0.62 * signSize * label.length) / slot)));
+    const signLine = col % signLines;
     const roofGap = 18;
     return {
       key,
@@ -90,11 +100,11 @@ export function layoutBugs(keys, width, height) {
       floors,
       label,
       signSize,
-      showSign: signSize >= 5,
-      markSize: round(Math.max(6, Math.min(12, slot / 2.4))),
+      showSign: true,
+      markSize: MARK_SIZE,
       // The sign stands at the foot of a front building and on the roof of a back one (the front ones hide its foot).
-      signY: row === 0 ? round(ground + height * 0.04) : round(base - h - roofGap),
-      markY: row === 0 ? round(base - h - roofGap) : round(base - h - roofGap - signSize - 2),
+      signY: row === 0 ? round(ground + 6 + signSize + signLine * SIGN_STEP) : round(base - h - roofGap),
+      markY: round(base - h - roofGap - (row === 0 ? 0 : signSize + 2)),
       roof: rand() < 0.5 ? "lamp" : "crane",
     };
   });
@@ -121,7 +131,7 @@ export function floorPath(building, floor) {
 /** A far layer: dark silhouettes side by side over the whole width, with a few dim windows. Layer 0 is the farthest. */
 export function farLayer(layer, width, height) {
   const rand = seeded(0x9e3779b9 + layer * 7919);
-  const ground = height * 0.9;
+  const ground = height - GROUND_STRIP;
   const minH = height * (layer === 0 ? 0.3 : 0.2);
   const maxH = height * (layer === 0 ? 0.5 : 0.4);
   const buildings = [];

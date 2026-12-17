@@ -46,6 +46,13 @@ describe("city page files", () => {
 
   it("respects reduced motion and shows a replay clearly", () => {
     expect(read("city.css")).toContain("prefers-reduced-motion: reduce");
-    expect(read("city.js")).toContain("replay of a recorded night");
+    expect(read("city.js")).toContain("modeLabel");
+  });
+
+  it("draws the ground before the buildings so the signs show, and keeps the log text at 14 px or more", () => {
+    const js = read("city.js");
+    expect(js.indexOf("street, front")).toBeGreaterThan(0);
+    expect(read("city.css")).toContain("clamp(14px, 1.3vmin");
+    expect(read("city.css")).not.toMatch(/clamp\((?:[0-9]|1[0-3]|15)px/);
   });
 });

@@ -49,7 +49,7 @@ describe("the recorded demo night", () => {
     expect(final.prs).toHaveLength(3);
     expect(v.status).toBe("over");
     expect(v.resultLine).toBe("4 of 12 bugs proven by morning");
-    expect(v.counts).toEqual({ proven: 4, open: 3, notFixed: 5 });
+    expect(v.counts).toEqual({ proven: 4, inDoubt: 2, open: 3, notFixed: 3 });
   });
 
   it("goes dark only in the kill gap, and tells how long", () => {
