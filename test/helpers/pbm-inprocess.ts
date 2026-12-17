@@ -24,6 +24,6 @@ export async function mainIn(world: PbmWorld, args: readonly string[], extra: Re
 export async function nightIn(world: PbmWorld, wrap: (ports: NightPorts) => NightPorts = (ports) => ports, options: { readonly newNight?: boolean } = {}): Promise<NightResult> {
   const loaded = loadConfig(world.configPath);
   const env = world.envFor();
-  const factory = prepareFakePorts(loaded.config, env);
+  const factory = await prepareFakePorts(loaded.config, env);
   return runNight({ config: loaded.config, configHash: loaded.hash, makePorts: (request) => wrap(factory(request)), env }, { mode: "fake", newNight: options.newNight ?? false });
 }

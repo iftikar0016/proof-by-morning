@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadFakeBacklog, DEFAULT_BACKLOG } from "../../../src/fakes/backlog.js";
@@ -65,39 +65,68 @@ describe("loadFakeBacklog", () => {
 });
 
 describe("assertLocalOrigin", () => {
-  it("accepts a clone whose origin is a folder on this machine", () => {
+  it("accepts a clone whose origin is a folder on this machine", async () => {
     const dir = tempDir();
     const repo = createTempRepo(dir);
     addBareRemote(repo.path, dir);
-    expect(() => assertLocalOrigin(repo.path)).not.toThrow();
+    await expect(assertLocalOrigin(repo.path)).resolves.toBeUndefined();
   });
 
-  it("refuses no remote, a remote with a host, a relative path and a folder that does not exist", () => {
+  it("refuses no remote, a remote with a host, a relative path and a folder that does not exist", async () => {
     const dir = tempDir();
     const repo = createTempRepo(dir);
-    expect(() => assertLocalOrigin(repo.path)).toThrow(/one remote named origin/);
+    await expect(assertLocalOrigin(repo.path)).rejects.toThrow(/^--fake refuses to start: git could not say where origin/);
     git(repo.path, ["remote", "add", "origin", "https://github.com/someone/demo.git"]);
     for (const url of ["https://github.com/someone/demo.git", "git@github.com:someone/demo.git", "ssh://host/path.git", "../remote.git", "/nonexistent/remote.git", "ext::sh -c evil"]) {
       git(repo.path, ["remote", "set-url", "origin", url]);
-      expect(() => assertLocalOrigin(repo.path), url).toThrow(/--fake/);
+      await expect(assertLocalOrigin(repo.path), url).rejects.toThrow(/^--fake refuses to start: /);
     }
   });
 
-  it("refuses a clone with no config at all", () => {
-    expect(() => assertLocalOrigin(tempDir())).toThrow(/one remote named origin/);
+  it("refuses a clone with no config at all, and a folder that is not there", async () => {
+    await expect(assertLocalOrigin(tempDir())).rejects.toThrow(/^--fake refuses to start: /);
+    await expect(assertLocalOrigin(join(tempDir(), "nowhere"))).rejects.toThrow(/^--fake refuses to start: /);
+  });
+
+  // A second place that is on this machine too: the point is how many places git would push to, not where they are.
+  const spellings: [string, (other: string) => string][] = [
+    ["a url on the section's own line", (other) => `\n[remote "origin"] url = ${other}\n`],
+    ["a section name in capitals", (other) => `\n[REMOTE "origin"]\n\turl = ${other}\n`],
+    ["two url lines in one section", (other) => `\n[remote "origin"]\n\turl = ${other}\n`],
+    ["a section name in mixed case with a comment", (other) => `\n[Remote "origin"] ; more\n\turl=${other}\n`],
+  ];
+  for (const [name, text] of spellings) {
+    it(`refuses an origin that has a second url: ${name}`, async () => {
+      const dir = tempDir();
+      const repo = createTempRepo(dir);
+      addBareRemote(repo.path, dir);
+      const other = join(dir, "other.git");
+      mkdirSync(other);
+      git(other, ["init", "-q", "--bare"]);
+      appendFileSync(join(repo.path, ".git", "config"), text(other));
+      await expect(assertLocalOrigin(repo.path)).rejects.toThrow(/^--fake refuses to start: /);
+    });
+  }
+
+  it("refuses a push url that is not the fetch url, even when both are folders", async () => {
+    const dir = tempDir();
+    const repo = createTempRepo(dir);
+    addBareRemote(repo.path, dir);
+    appendFileSync(join(repo.path, ".git", "config"), `\n[remote "origin"]\n\tpushurl = ${join(dir, "remote.git")}\n`);
+    await expect(assertLocalOrigin(repo.path)).rejects.toThrow(/^--fake refuses to start: /);
   });
 });
 
 describe("prepareFakePorts", () => {
   const config = (repoPath: string) => configSchema.parse({ target: { repoPath, github: { owner: "o", repo: "r" } } });
 
-  it("refuses at once, before anything is written, a script that is missing or a clone that could push away", () => {
+  it("refuses at once, before anything is written, a script that is missing or a clone that could push away", async () => {
     const dir = tempDir();
     const repo = createTempRepo(dir);
     addBareRemote(repo.path, dir);
-    expect(() => prepareFakePorts(config(repo.path), { FAKE_TIRION_SCRIPT: join(dir, "missing.json") })).toThrow(/FAKE_TIRION_SCRIPT/);
-    expect(() => prepareFakePorts(config(repo.path), { FAKE_AGENT_SCRIPT: join(dir, "missing.json") })).toThrow(/FAKE_AGENT_SCRIPT/);
-    expect(() => prepareFakePorts(config(repo.path), { FAKE_HEALTH_SCRIPT: join(dir, "missing.json") })).toThrow(/FAKE_HEALTH_SCRIPT/);
-    expect(() => prepareFakePorts(config(join(dir, "nowhere")), {})).toThrow(/origin/);
+    await expect(prepareFakePorts(config(repo.path), { FAKE_TIRION_SCRIPT: join(dir, "missing.json") })).rejects.toThrow(/FAKE_TIRION_SCRIPT/);
+    await expect(prepareFakePorts(config(repo.path), { FAKE_AGENT_SCRIPT: join(dir, "missing.json") })).rejects.toThrow(/FAKE_AGENT_SCRIPT/);
+    await expect(prepareFakePorts(config(repo.path), { FAKE_HEALTH_SCRIPT: join(dir, "missing.json") })).rejects.toThrow(/FAKE_HEALTH_SCRIPT/);
+    await expect(prepareFakePorts(config(join(dir, "nowhere")), {})).rejects.toThrow(/origin/);
   });
 });

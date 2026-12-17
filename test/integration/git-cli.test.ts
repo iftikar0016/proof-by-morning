@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -523,6 +524,14 @@ describe("commit", () => {
 
 const BRANCH = "pbm/gh-1";
 
+/** A bare repository in a folder of its own that no remote of the clone names. */
+function bareFolder(parent: string, name: string): string {
+  const path = join(parent, name);
+  mkdirSync(path, { recursive: true });
+  git(path, ["init", "-q", "--bare"]);
+  return path;
+}
+
 function remoteRef(bare: string, branch: string): string | undefined {
   try {
     return git(bare, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
@@ -591,6 +600,43 @@ describe("pushBranch and remoteBranchSha", () => {
     expect(remoteRef(upstream, BRANCH)).toBe(sha);
     expect(remoteRef(origin, BRANCH)).toBeUndefined();
     expect(await s.cli.remoteBranchSha(BRANCH)).toBe(sha);
+  });
+
+  it("refuses to push when the remote has two push urls; nothing is pushed", async () => {
+    const s = setup();
+    const first = addBareRemote(s.repo, s.parent);
+    const second = bareFolder(s.parent, "second.git");
+    const a = await edited(s, "a");
+    const sha = await s.cli.commit(a, MSG, AT);
+    appendFileSync(join(s.repo, ".git", "config"), `\n[remote "origin"] url = ${second}\n`);
+    await expect(s.cli.pushBranch(a, BRANCH, sha)).rejects.toThrow(/2 push urls/);
+    expect(remoteRef(first, BRANCH)).toBeUndefined();
+    expect(remoteRef(second, BRANCH)).toBeUndefined();
+  });
+
+  it("looks again before each push: a second url added after a first push is refused", async () => {
+    const s = setup();
+    const first = addBareRemote(s.repo, s.parent);
+    const second = bareFolder(s.parent, "second.git");
+    const a = await edited(s, "a");
+    const sha = await s.cli.commit(a, MSG, AT);
+    expect(await s.cli.pushBranch(a, BRANCH, sha)).toBe("pushed");
+    writeFileSync(join(a, "more.txt"), "more\n");
+    const child = await s.cli.commit(a, "More\n", AT);
+    appendFileSync(join(s.repo, ".git", "config"), `\n[REMOTE "origin"]\n\turl = ${second}\n`);
+    await expect(s.cli.pushBranch(a, BRANCH, child)).rejects.toThrow(/push urls/);
+    expect(remoteRef(first, BRANCH)).toBe(sha);
+    expect(remoteRef(second, BRANCH)).toBeUndefined();
+  });
+
+  it("in local-only mode asks and pushes only when fetch and push are each one existing folder", async () => {
+    const s = setup();
+    const bare = addBareRemote(s.repo, s.parent);
+    const cli = new GitCli({ repoPath: s.repo, worktreeRoot: join(s.parent, "wt"), localRemoteOnly: true });
+    expect(await cli.remoteBranchSha(BRANCH)).toBeUndefined();
+    expect(await cli.remoteUrls()).toEqual({ fetch: [bare], push: [bare] });
+    git(s.repo, ["remote", "set-url", "origin", "https://example.invalid/x.git"]);
+    await expect(cli.remoteBranchSha(BRANCH)).rejects.toBeInstanceOf(UnsafeGitInputError);
   });
 
   it("fails with a git error when the remote does not exist", async () => {

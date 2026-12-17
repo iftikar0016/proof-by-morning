@@ -57,6 +57,24 @@ export interface GitCliOptions {
    * (`/usr/bin`, `/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, ...), never one found through PATH.
    */
   readonly gitPath?: string;
+  /**
+   * Refuse to ask or push unless the remote's fetch url and push url (as git resolves them, `git remote get-url`) are each
+   * exactly one absolute path of an existing folder on this machine. `--fake` sets it: a fake run must not be able to reach
+   * another machine whatever the clone's config says.
+   */
+  readonly localRemoteOnly?: boolean;
+}
+
+/** An absolute path of a folder that exists, and nothing git could read as a host, a scheme or a remote helper. */
+function isLocalFolder(url: string): boolean {
+  if (!url.startsWith("/") || url.includes("::") || url.includes("\0")) {
+    return false;
+  }
+  try {
+    return statSync(url).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 export { GitError, PatchDoesNotApplyError };
@@ -223,6 +241,7 @@ export class GitCli implements GitPort {
   readonly #repoPath: string;
   readonly #worktreeRoot: string;
   readonly #remote: string;
+  readonly #localOnly: boolean;
   readonly #git: string;
   /** `<clone>/.git/pbm-tmp`, set by the first `#guardClone`. */
   #tmp: string | undefined;
@@ -241,6 +260,7 @@ export class GitCli implements GitPort {
     this.#repoPath = repoPath;
     this.#worktreeRoot = root;
     this.#remote = remote;
+    this.#localOnly = options.localRemoteOnly === true;
     this.#git = options.gitPath === undefined ? resolveSystemExecutable("git") : checkExecutableOverride("gitPath", options.gitPath);
   }
 
@@ -490,14 +510,54 @@ export class GitCli implements GitPort {
     return sha;
   }
 
+  /**
+   * The urls git would fetch from and push to for the remote, after its own rewriting, one per line of
+   * `git remote get-url [--push] --all`. The clone's config is checked first, as for every call.
+   */
+  async remoteUrls(): Promise<{ readonly fetch: readonly string[]; readonly push: readonly string[] }> {
+    await this.#guardClone();
+    const lines = async (args: readonly string[]): Promise<string[]> =>
+      (await this.#text(this.#repoPath, ["remote", "get-url", ...args, "--", this.#remote])).split("\n").filter((line) => line !== "");
+    return { fetch: await lines(["--all"]), push: await lines(["--push", "--all"]) };
+  }
+
+  /**
+   * A push goes to every push url of the remote, so a real run must push to one known place: more than one is refused, in fake
+   * and real mode alike. In local-only mode every url must also be an existing folder on this machine. Asked again before each
+   * push (and each listing), never trusted from an earlier look: the config can change between two calls.
+   */
+  async #assertRemote(forPush: boolean): Promise<void> {
+    let urls: { readonly fetch: readonly string[]; readonly push: readonly string[] };
+    try {
+      urls = await this.remoteUrls();
+    } catch (error) {
+      if (this.#localOnly || forPush) {
+        throw new UnsafeGitInputError("remote", `git cannot tell where ${this.#remote} goes (${error instanceof GitError ? "no such remote" : "unreadable"})`);
+      }
+      throw error;
+    }
+    if (forPush && urls.push.length !== 1) {
+      throw new UnsafeGitInputError("remote", `${this.#remote} has ${urls.push.length} push urls; a push goes to every one of them, so exactly one is required`);
+    }
+    if (this.#localOnly) {
+      const bad = urls.fetch.length !== 1 || urls.push.length !== 1 || ![...urls.fetch, ...urls.push].every(isLocalFolder);
+      if (bad) {
+        throw new UnsafeGitInputError("remote", `${this.#remote} is not exactly one absolute path of a folder on this machine, so a fake run could reach another place`);
+      }
+    }
+  }
+
   async pushBranch(worktree: string, branch: string, sha: string): Promise<"pushed" | "already"> {
     this.#worktree(worktree);
     assertBranchName(branch);
     assertSha(sha);
     const { dir, env } = await this.#trusted(worktree);
+    await this.#assertRemote(true);
     if ((await this.remoteBranchSha(branch)) === sha) {
       return "already";
     }
+    // The last look before the bytes leave: nothing between the first check and here is trusted.
+    await this.#assertRemote(true);
     // A plain push: a branch that moved on the remote is refused, never overwritten here.
     await this.#run(dir, ["push", "--no-verify", "--", this.#remote, `${sha}:refs/heads/${branch}`], { env });
     return "pushed";
@@ -507,6 +567,9 @@ export class GitCli implements GitPort {
     assertBranchName(branch);
     const ref = `refs/heads/${branch}`;
     await this.#guardClone();
+    if (this.#localOnly) {
+      await this.#assertRemote(false);
+    }
     const listing = await this.#text(this.#repoPath, ["ls-remote", "--refs", "--", this.#remote, ref]);
     for (const line of listing.split("\n")) {
       const [sha, name] = line.split("\t");

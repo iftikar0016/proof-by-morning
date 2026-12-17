@@ -57,7 +57,7 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
       io.err(`pbm: running without --fake is not possible yet: ${NOT_BUILT.join(", ")} are not built. Nothing was started and nothing was written; a fake run needs --fake.`);
       return 1;
     }
-    const makePorts = prepareFakePorts(loaded.config, env);
+    const makePorts = await prepareFakePorts(loaded.config, env);
     const result = await runNight({ config: loaded.config, configHash: loaded.hash, makePorts, env }, { mode: "fake", newNight: command.newNight });
     for (const line of result.lines) {
       io.out(redact(oneLine(line)));
