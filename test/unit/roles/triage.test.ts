@@ -97,6 +97,123 @@ describe("rankCandidates", () => {
   });
 });
 
+describe("rankCandidates limits and terms", () => {
+  const body = (text: string): BugReport["body"] => ({ text, untrusted: true });
+  const TERMS: readonly (readonly [string, Partial<BugReport>, Partial<RankOptions>, number])[] = [
+    ["sonar BLOCKER", { sonar: { rule: "R1", severity: "BLOCKER", file: "src/a.ts" } }, {}, 50],
+    ["sonar CRITICAL", { sonar: { rule: "R1", severity: "CRITICAL", file: "src/a.ts" } }, {}, 40],
+    ["sonar MAJOR", { sonar: { rule: "R1", severity: "MAJOR", file: "src/a.ts" } }, {}, 25],
+    ["sonar MINOR", { sonar: { rule: "R1", severity: "MINOR", file: "src/a.ts" } }, {}, 10],
+    ["sonar INFO", { sonar: { rule: "R1", severity: "INFO", file: "src/a.ts" } }, {}, 0],
+    ["label weight", { labels: ["Priority:High"] }, { labelWeights: { "priority:high": 30 } }, 30],
+    ["penalty label", { labels: ["WontFix"] }, { penaltyLabels: ["wontfix"] }, -20],
+    ["code block", { body: body("```\nboom\n```") }, {}, 15],
+    ["stack frame", { body: body("  at run (src/x.ts:12)") }, {}, 15],
+    ["repo file in title", { title: { text: "crash in src/app.ts", untrusted: true } }, { repoFiles: new Set(["src/app.ts"]) }, 10],
+    ["repo file in body", { body: body("see src/app.ts:7") }, { repoFiles: new Set(["src/app.ts"]) }, 10],
+    ["no term", {}, {}, 0],
+  ];
+  it.each(TERMS)("scores %s alone", (_name, overrides, options, expected) => {
+    const key: BugKey = overrides.sonar === undefined ? "gh-1" : "sq-1";
+    expect(rank([report(key, overrides)], options).map((b) => b.score)).toEqual([expected]);
+  });
+
+  const SONAR_CASES: readonly (readonly [string, string, string, string, string, number])[] = [
+    ["same rule, same file", "R1", "src/a.ts", "R1", "src/a.ts", 1],
+    ["same rule, other file", "R1", "src/a.ts", "R1", "src/b.ts", 2],
+    ["other rule, same file", "R1", "src/a.ts", "R2", "src/a.ts", 2],
+  ];
+  it.each(SONAR_CASES)("merges Sonar reports only for one rule in one file (%s)", (_name, ruleA, fileA, ruleB, fileB, count) => {
+    const bugs = rank([
+      report("sq-1", { title: { text: "alpha one", untrusted: true }, sonar: { rule: ruleA, severity: "MAJOR", file: fileA } }),
+      report("sq-2", { title: { text: "beta two", untrusted: true }, sonar: { rule: ruleB, severity: "MAJOR", file: fileB } }),
+    ]);
+    expect(bugs).toHaveLength(count);
+  });
+
+  // Title similarity is a Jaccard index of at least 0.6: 3 of 5 words is exactly 0.6, 5 of 9 is just under it.
+  const SIMILARITY_CASES: readonly (readonly [string, string, string, number])[] = [
+    ["at 0.6", "aa bb cc", "aa bb cc dd ee", 1],
+    ["just under 0.6", "aa bb cc dd ee ff", "aa bb cc dd ee gg hh ii", 2],
+  ];
+  it.each(SIMILARITY_CASES)("merges similar titles sharing a file only when similar enough (%s)", (_name, titleA, titleB, count) => {
+    const shared = body("`src/x.ts`");
+    const bugs = rank([report("gh-1", { title: { text: titleA, untrusted: true }, body: shared }), report("gh-2", { title: { text: titleB, untrusted: true }, body: shared })]);
+    expect(bugs).toHaveLength(count);
+  });
+
+  it("does not merge similar titles that share no file or identifier", () => {
+    const bugs = rank([report("gh-1", { title: { text: "aa bb cc", untrusted: true }, body: body("`src/x.ts`") }), report("gh-2", { title: { text: "aa bb cc", untrusted: true }, body: body("`src/y.ts`") })]);
+    expect(bugs).toHaveLength(2);
+  });
+
+  // A body names another report by key, `#<number>` or URL-like text; only the exact token counts.
+  const REFERENCE_CASES: readonly (readonly [string, BugKey, boolean])[] = [
+    ["see gh-123", "gh-123", true],
+    ["see gh-12", "gh-123", false],
+    ["see gh-12.", "gh-12", true],
+    ["see #12", "gh-12", true],
+    ["see #123", "gh-12", false],
+    ["see abc#12", "gh-12", false],
+  ];
+  it.each(REFERENCE_CASES)("a body that says %j merges with %s: %s", (text, target, merges) => {
+    const bugs = rank([report("gh-1", { body: body(text) }), report(target)]);
+    expect(bugs.find((b) => b.members.includes("gh-1"))?.members.includes(target)).toBe(merges);
+  });
+
+  it("does not merge a report that names two others without the duplicate label", () => {
+    const bugs = rank([report("gh-1", { body: body("gh-2 and gh-3") }), report("gh-2"), report("gh-3")]);
+    expect(bugs).toHaveLength(3);
+  });
+
+  it("does not merge a report that names itself", () => {
+    const bugs = rank([report("gh-5", { body: body("see gh-5") }), report("gh-6")]);
+    expect(bugs.map((b) => b.members)).toEqual([["gh-5"], ["gh-6"]]);
+  });
+
+  it("gives the same bugs for the same reports in reverse order", () => {
+    const sonar = { rule: "R1", severity: "MAJOR" as const, file: "src/a.ts" };
+    const reports = [report("gh-4", { body: body("see gh-5") }), report("gh-5"), report("sq-1", { sonar }), report("sq-2", { sonar }), report("gh-9", { labels: ["priority:high"] })];
+    const view = (list: readonly BugReport[]): unknown => rank(list, { labelWeights: { "priority:high": 30 } }).map((b) => [b.key, b.members, b.score, b.rank]);
+    expect(view([...reports].reverse())).toEqual(view(reports));
+  });
+
+  it("puts no text of a report into a reason", () => {
+    const bugs = rank([report("gh-1", { title: { text: "SECRET TITLE", untrusted: true }, body: body("SECRET BODY\n```\nx\n```"), labels: ["SECRET-LABEL"] })], {
+      labelWeights: { "secret-label": 5 },
+    });
+    expect(bugs[0]?.reasons.length).toBeGreaterThan(0);
+    expect(JSON.stringify(bugs[0]?.reasons)).not.toContain("SECRET");
+  });
+
+  it("ranks 100 reports with 20,000-character bodies of backticks, hashes or spaces in under two seconds", () => {
+    const bodies = ["`".repeat(20000), "#".repeat(20000), " ".repeat(20000)];
+    const reports = Array.from({ length: 100 }, (_, index) => report(`gh-${index + 1}` as BugKey, { title: { text: "shared title words", untrusted: true }, body: body(bodies[index % 3] ?? "") }));
+    const started = Date.now();
+    const bugs = rank(reports, { limit: 100 });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(bugs.length).toBeGreaterThan(0);
+  });
+});
+
+describe("finalizeTriage duplicate bonus", () => {
+  const MERGED_SIZES: readonly (readonly [number, number])[] = [
+    [2, 30],
+    [3, 35],
+    [6, 40],
+  ];
+  it.each(MERGED_SIZES)("gives the agent's merge of %i reports a bonus of the whole, capped at 15 (score %i)", (count, expected) => {
+    const keys = Array.from({ length: count }, (_, index) => `sq-${String.fromCharCode(97 + index)}` as BugKey);
+    const candidates = rank(
+      keys.map((key, index) => report(key, { title: { text: `alpha${index}`, untrusted: true }, sonar: { rule: `R${index}`, severity: "MAJOR", file: `src/f${index}.ts` } })),
+      { limit: 20 },
+    );
+    const result = finalizeTriage(candidates, answer({ duplicates: [keys], severity: {} }), 5);
+    expect(result.backlog).toHaveLength(1);
+    expect(result.backlog[0]?.score).toBe(expected);
+  });
+});
+
 describe("finalizeTriage", () => {
   it("falls back, with a fixed reason, when there is no answer, an unusable one or an invalid one", () => {
     const missing = finalizeTriage(candidates, null, 2);
