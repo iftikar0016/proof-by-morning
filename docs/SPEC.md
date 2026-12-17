@@ -501,6 +501,8 @@ queued ─▶ skipped_cap             (a night cap was hit before the bug starte
 
 `BugState` in the ledger is written by the tools during a bug and by the driver when the bug's workflow ends (5.3); it is what the run log, the report and the city show. The Omega graph decides control flow; the ledger records where each bug is.
 
+**Cap edges.** A cap that hits while a bug is running (9.1) ends it as `gave_up` from `reproducing`, `reproduced`, `fixing`, `checking` or `rejected`; the diagram shows only the `checking` edge. A transition to the state a bug is already in is refused, so a step that re-runs after a crash must check the state before writing it.
+
 **Disputed.** The proof passed but the reviewer vetoed. A veto sends the bug back to the Fixer with the veto reason (as `Untrusted` text). After `config.agents.reviewer.maxVetoes` vetoes on one bug (default 2), the bug stops as `disputed`: no PR; the report lists it with the proof evidence and the reviewer's reasons, for a person to decide. Each veto uses a fix attempt, so `maxFixAttempts` still bounds the loop.
 
 **Unreviewed.** The review fails closed. Issue text reaches the reviewer, so a hostile report could aim for a refusal or broken JSON; that must never become a way past the review. If the rules passed and, after one fresh retry (5.7), there is still no usable review, or the agent cap is hit, the bug stops as `unreviewed`: no PR, patches kept, listed in the report as "proven, not reviewed" with the reason (`refusal`, `cut_off`, `invalid`, `stale`, `rejected`, `capped`).
