@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FakeSonar } from "../../src/fakes/sonar.js";
+import { SonarUnavailableError } from "../../src/ports/sonar.js";
 import type { SonarPort } from "../../src/ports/sonar.js";
 import type { TestBoxPort, TestRun } from "../../src/ports/testbox.js";
 import type { TamperConfig } from "../../src/proof/tamper.js";
@@ -347,16 +348,16 @@ describe("runSkeptic fails closed when what it is given is not usable", () => {
     await expect(skeptic({ ...GOOD, testbox })).rejects.toThrow("docker is not running");
   });
 
-  it("P5: SonarQube reporting new issues, or failing to answer, rejects after P1 to P4 passed", async () => {
+  it("P5: SonarQube reporting new issues rejects after P1 to P4 passed; SonarQube failing to answer is thrown", async () => {
     const dirty = await skeptic({ ...GOOD, sonar: new FakeSonar({ newIssues: ["typescript:S1234 src/cart.ts:3 something"] }) });
     expect(dirty.rulesPassed).toBe(false);
     expect(dirty.verdict.reason).toMatch(/^P5: SonarQube reports 1 new issue\(s\) \(fake\)/);
     expect(rule(dirty, "P5")?.evidence).toContain("typescript:S1234");
     expect(dirty.verdict.rules.slice(0, 5).every((r) => r.pass)).toBe(true);
     const broken: SonarPort = { listOpenIssues: () => Promise.resolve([]), checkChange: () => Promise.reject(new Error("503 from the server")) };
-    const result = await skeptic({ ...GOOD, sonar: broken });
-    expect(result.rulesPassed).toBe(false);
-    expect(result.verdict.reason).toMatch(/^P5: SonarQube could not be checked: 503 from the server/);
+    // SonarQube that cannot be asked is an infrastructure failure, not a failed P5 and not a passed one (SPEC 7.3, 9.3).
+    await expect(skeptic({ ...GOOD, sonar: broken })).rejects.toBeInstanceOf(SonarUnavailableError);
+    await expect(skeptic({ ...GOOD, sonar: broken })).rejects.toThrow(/503 from the server/);
     const lying: SonarPort = { listOpenIssues: () => Promise.resolve([]), checkChange: () => Promise.resolve({ clean: true, newIssues: ["x"], source: "odd" }) };
     expect((await skeptic({ ...GOOD, sonar: lying })).rulesPassed).toBe(false);
   });

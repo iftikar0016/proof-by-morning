@@ -1,6 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { reviewerInput } from "../agents/input.js";
+import { p0 } from "../proof/rules.js";
 import { hashCanonical } from "../state/hash.js";
+import { BaselineNotGreenError } from "./errors.js";
 import { bugOf, entryOf, logStep, settle } from "./context.js";
 import type { StepContext } from "./context.js";
 import { cappedCheckOf, checkInputs, currentAttempt, loadBugDisk, readCapReason, tamperOf, vetoesBefore, verdictInputs, writeRecord } from "./records.js";
@@ -71,6 +73,11 @@ export async function skepticStep(ctx: StepContext): Promise<SkepticOutput> {
   const scratch = ctx.layout.scratch(attempt);
   mkdirSync(scratch, { recursive: true });
   const baseline = await ctx.baseline();
+  // A baseline that is not green is not this attempt's fault: it ends the step, it is not a rejection of the fix.
+  const zero = p0(baseline);
+  if (!zero.pass) {
+    throw new BaselineNotGreenError(zero.detail);
+  }
   const result = await runSkeptic({
     git: ctx.git,
     testbox: ctx.testbox,

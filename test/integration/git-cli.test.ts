@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { GitCli, GitError, PBM_AUTHOR_EMAIL, PBM_AUTHOR_NAME } from "../../src/adapters/git-cli.js";
+import { GitCli, GitError, PatchDoesNotApplyError, PBM_AUTHOR_EMAIL, PBM_AUTHOR_NAME } from "../../src/adapters/git-cli.js";
 import { UnsafeGitInputError } from "../../src/adapters/git-names.js";
 import { UntrustedWorktreeError } from "../../src/adapters/git-trust.js";
 import { setupGit, worktreeAt } from "../helpers/git-setup.js";
@@ -301,6 +301,8 @@ describe("diffToPatch and applyPatch", () => {
     const b = await worktreeAt(s, "b");
     await s.cli.applyPatch(b, ref.path);
     const before = snapshotTree(b);
+    // git's own word that it does not fit: the one failure a proof rule may judge.
+    await expect(s.cli.applyPatch(b, ref.path)).rejects.toBeInstanceOf(PatchDoesNotApplyError);
     await expect(s.cli.applyPatch(b, ref.path)).rejects.toBeInstanceOf(GitError);
     expect(snapshotTree(b)).toEqual(before);
     await expect(s.cli.applyPatch(b, join(s.parent, "missing.patch"))).rejects.toThrow();
@@ -315,6 +317,8 @@ describe("diffToPatch and applyPatch", () => {
     const patch = join(s.parent, "hostile.patch");
     writeFileSync(patch, `diff --git a/${target} b/${target}\nnew file mode 100755\n--- /dev/null\n+++ b/${target}\n@@ -0,0 +1 @@\n+pwned\n`);
     await expect(s.cli.applyPatch(b, patch)).rejects.toBeInstanceOf(GitError);
+    // A path git refuses for safety is not a patch that "does not apply": it is thrown as a plain GitError.
+    await expect(s.cli.applyPatch(b, patch)).rejects.not.toBeInstanceOf(PatchDoesNotApplyError);
     expect(existsSync(join(s.root, "escape.txt"))).toBe(false);
     expect(existsSync(join(b, "..", "escape.txt"))).toBe(false);
     expect(git(b, ["status", "--porcelain"])).toBe("");

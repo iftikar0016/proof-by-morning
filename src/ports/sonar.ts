@@ -8,12 +8,26 @@ export interface SonarCheck {
   readonly source: string;
 }
 
+/**
+ * SonarQube could not be asked or did not answer (HTTP 5xx, no network, a scanner that could not run). Not an answer: it is
+ * never a failed P5 and never a passed one, and it ends the step (SPEC 7.3, 9.3).
+ */
+export class SonarUnavailableError extends Error {
+  constructor(detail: string, options?: ErrorOptions) {
+    super(`SonarQube could not be checked: ${detail}`, options);
+    this.name = "SonarUnavailableError";
+  }
+}
+
 export interface SonarPort {
   listOpenIssues(q: {
     readonly types: readonly string[];
     readonly severities: readonly SonarSeverity[];
     readonly max: number;
   }): Promise<readonly BugReport[]>;
-  /** P5 of the proof (SPEC 7.1): no new issue on the files the fix changed. */
+  /**
+   * P5 of the proof (SPEC 7.1): no new issue on the files the fix changed. A result that says issues were found is a
+   * failed P5. When SonarQube cannot be asked, this throws; `runSkeptic` turns any throw into `SonarUnavailableError`.
+   */
   checkChange(worktree: string, changedFiles: readonly string[]): Promise<SonarCheck>;
 }

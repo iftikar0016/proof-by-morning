@@ -4,7 +4,9 @@ import { readUnusableMarker } from "../agents/marker.js";
 import type { UnusableReason } from "../agents/marker.js";
 import { parseStrictAgentJson, reviewerOutputSchema } from "../agents/schemas.js";
 import type { PbmConfig } from "../config/schema.js";
+import { PatchDoesNotApplyError } from "../ports/git.js";
 import type { GitPort } from "../ports/git.js";
+import { SonarUnavailableError } from "../ports/sonar.js";
 import type { SonarPort } from "../ports/sonar.js";
 import type { TestBoxPort, TestCaseResult, TestRun } from "../ports/testbox.js";
 import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, REQUIRED, verdict } from "../proof/rules.js";
@@ -273,7 +275,11 @@ export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {
   try {
     await git.applyPatch(paths.worktree, paths.testPatch);
   } catch (error) {
-    return rejectWith(fail("P1", `not red before the fix: the test patch does not apply to ${input.baseSha.slice(0, 12)}: ${error instanceof Error ? error.message.slice(0, 160) : "unknown error"}`));
+    // Only git's own word that the patch does not fit is a verdict; a full disk or a broken git is thrown (SPEC 9.3).
+    if (!(error instanceof PatchDoesNotApplyError)) {
+      throw error;
+    }
+    return rejectWith(fail("P1", `not red before the fix: the test patch does not apply to ${input.baseSha.slice(0, 12)}: ${error.message.slice(0, 160)}`));
   }
   const seenT = await git.diffToPatch(paths.worktree, join(paths.scratch, "seen-test.patch"));
   if (!sameSet(seenT.files, testFiles)) {
@@ -298,7 +304,10 @@ export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {
     await git.applyPatch(paths.worktree, paths.testPatch);
     await git.applyPatch(paths.worktree, paths.fixPatch);
   } catch (error) {
-    return rejectWith(fail("P2", `not green after the fix: the fix does not apply on top of the test patch: ${error instanceof Error ? error.message.slice(0, 160) : "unknown error"}`));
+    if (!(error instanceof PatchDoesNotApplyError)) {
+      throw error;
+    }
+    return rejectWith(fail("P2", `not green after the fix: the fix does not apply on top of the test patch: ${error.message.slice(0, 160)}`));
   }
   const seenAll = await git.diffToPatch(paths.worktree, join(paths.scratch, "seen-all.patch"));
   if (!sameSet(seenAll.files, [...testFiles, ...fixFiles])) {
@@ -325,10 +334,10 @@ export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {
     const controlRun = await testbox.run(paths.worktree, { timeoutMs: input.testTimeoutMs });
     again = p1Control(baseline, controlRun, red);
   } catch (error) {
-    if (error instanceof Error && error.name !== "GitError") {
+    if (!(error instanceof PatchDoesNotApplyError)) {
       throw error;
     }
-    again = fail("P1", `red once, but it could not be confirmed that the test is reliable: the control run could not be set up: ${error instanceof Error ? error.message.slice(0, 160) : "unknown error"}`);
+    again = fail("P1", `red once, but it could not be confirmed that the test is reliable: the control run could not be set up: ${error.message.slice(0, 160)}`);
   }
   results[p1Index] = mergeP1(one, again);
   if (!again.pass) {
@@ -336,16 +345,17 @@ export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {
   }
 
   // P5: last, because it is the slow one.
-  let five: RuleResult;
+  // A SonarQube that cannot be asked is neither a failed P5 nor a passed one: it is thrown. Only an answer that names issues fails.
+  let checked;
   try {
-    const checked = await sonar.checkChange(paths.worktree, fixFiles);
-    five =
-      checked.clean && checked.newIssues.length === 0
-        ? { id: "P5", pass: true, detail: `SonarQube is clean on ${fixFiles.length} changed file(s) (${checked.source})` }
-        : { id: "P5", pass: false, detail: `SonarQube reports ${checked.newIssues.length} new issue(s) (${checked.source})`, evidence: checked.newIssues.slice(0, 10).join("\n") };
+    checked = await sonar.checkChange(paths.worktree, fixFiles);
   } catch (error) {
-    five = fail("P5", `SonarQube could not be checked: ${error instanceof Error ? error.message.slice(0, 160) : "unknown error"}`);
+    throw error instanceof SonarUnavailableError ? error : new SonarUnavailableError(error instanceof Error ? error.message.slice(0, 160) : "unknown error", { cause: error });
   }
+  const five: RuleResult =
+    checked.clean && checked.newIssues.length === 0
+      ? { id: "P5", pass: true, detail: `SonarQube is clean on ${fixFiles.length} changed file(s) (${checked.source})` }
+      : { id: "P5", pass: false, detail: `SonarQube reports ${checked.newIssues.length} new issue(s) (${checked.source})`, evidence: checked.newIssues.slice(0, 10).join("\n") };
   results.push(five);
 
   const done = finish();

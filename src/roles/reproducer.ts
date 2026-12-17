@@ -1,5 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
+import { PatchDoesNotApplyError } from "../ports/git.js";
 import { newTests, p0, p1 } from "../proof/rules.js";
+import { BaselineNotGreenError } from "./errors.js";
 import { checkTestPatch, patchPaths } from "../proof/tamper.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { compareCodeUnits } from "../util/compare.js";
@@ -111,7 +113,7 @@ async function judge(ctx: StepContext, patch: { readonly path: string; readonly 
   const baseline = await ctx.baseline();
   const zero = p0(baseline);
   if (!zero.pass) {
-    throw new Error(`cannot judge a reproduction: ${zero.detail}`);
+    throw new BaselineNotGreenError(zero.detail);
   }
   // P1 on a fresh worktree with only the test patch applied, so nothing Tirion left behind is in it.
   const proof = ctx.layout.worktree("proof");
@@ -119,7 +121,8 @@ async function judge(ctx: StepContext, patch: { readonly path: string; readonly 
   try {
     await ctx.git.applyPatch(proof, patch.path);
   } catch (error) {
-    if (error instanceof Error && error.name === "GitError") {
+    // Only git's own word that the patch does not fit; a full disk or a broken git is thrown, never "not reproduced".
+    if (error instanceof PatchDoesNotApplyError) {
       return no(`P1: the test patch does not apply to ${baseSha.slice(0, 12)}: ${short(error)}`);
     }
     throw error;

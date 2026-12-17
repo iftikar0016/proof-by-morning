@@ -13,6 +13,7 @@ import { FakeGitHub } from "../../src/fakes/github.js";
 import { FakeSonar } from "../../src/fakes/sonar.js";
 import { EventLog, readEvents } from "../../src/log/events.js";
 import type { GitHubPort } from "../../src/ports/github.js";
+import type { SonarPort } from "../../src/ports/sonar.js";
 import type { GitPort } from "../../src/ports/git.js";
 import type { TestBoxPort, TestRun } from "../../src/ports/testbox.js";
 import type { TirionPort } from "../../src/ports/tirion.js";
@@ -74,6 +75,9 @@ export interface WorldOptions {
   readonly wrapBox?: (box: TestBoxPort) => TestBoxPort;
   readonly wrapGitHub?: (github: GitHubPort) => GitHubPort;
   readonly wrapTirion?: (tirion: TirionPort) => TirionPort;
+  readonly wrapSonar?: (sonar: SonarPort) => SonarPort;
+  /** What the steps are given as the cached baseline run; called every time one is asked for. */
+  readonly baselineOf?: (real: TestRun) => TestRun;
   readonly wrapReview?: (inner: StubInner) => void;
   readonly onEvent?: (event: AgentWorkflowStreamEvent) => void;
 }
@@ -212,10 +216,10 @@ export async function openWorld(root: string, options: WorldOptions = {}): Promi
     clock,
     git: options.wrapGit === undefined ? git : options.wrapGit(git),
     testbox: options.wrapBox === undefined ? box : options.wrapBox(box),
-    sonar,
+    sonar: options.wrapSonar === undefined ? sonar : options.wrapSonar(sonar),
     tirion: options.wrapTirion === undefined ? tirion : options.wrapTirion(tirion),
     github: options.wrapGitHub === undefined ? github : options.wrapGitHub(github),
-    baseline: () => Promise.resolve(baseline),
+    baseline: () => Promise.resolve(options.baselineOf === undefined ? baseline : options.baselineOf(baseline)),
   };
   const bugDir = join(stateDir, "nights", NIGHT, "bugs", KEY);
   const checkpointFile = join(bugDir, "checkpoint.json");

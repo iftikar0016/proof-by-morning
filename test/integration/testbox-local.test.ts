@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalTestBox } from "../../src/adapters/testbox-local.js";
+import { TestBoxError } from "../../src/ports/testbox.js";
 import { isAlive, waitDead, waitFor } from "../helpers/procs.js";
 import { boxFolders, vitestBox, writeProject, ROOT_NODE_MODULES } from "../helpers/testbox.js";
 import { useRealProcessTimeout } from "../helpers/timeouts.js";
@@ -356,12 +357,15 @@ describe("LocalTestBox against a report and an exit code that disagree, or a mis
     expect(call.argv.slice(-2)).toEqual(["test/a.test.ts", "src/b.spec.ts"]);
   });
 
-  describe("set-up problems are a failed run, never a thrown error and never a pass", () => {
+  // Faults of the box itself are a `TestBoxError`, never a run that every rule counts against the attempt (SPEC 9.3); wrong
+  // arguments of ours stay problems. What the code under test can cause stays an ordinary run (see the tests above).
+  describe("set-up faults of the box are a TestBoxError, never a failed run and never a pass", () => {
     it("a worktree path that is relative or missing, a bad timeout", async () => {
       const { folders, script } = fakeBox();
       const box = vitestBox(folders, { command: withMode(script, "green-exit0") });
       expect((await box.run("relative/path", { timeoutMs: 1000 })).problem).toMatch(/not absolute/);
-      expect((await box.run(join(folders.work, "missing"), { timeoutMs: 1000 })).problem).toMatch(/test box failed/);
+      await expect(box.run(join(folders.work, "missing"), { timeoutMs: 1000 })).rejects.toBeInstanceOf(TestBoxError);
+      await expect(box.run(join(folders.work, "missing"), { timeoutMs: 1000 })).rejects.toThrow(/test box failed/);
       expect((await box.run(folders.work, { timeoutMs: 0 })).problem).toMatch(/timeout is not positive/);
       expect((await box.run(folders.work, { timeoutMs: Number.NaN })).ok).toBe(false);
     });
@@ -370,17 +374,17 @@ describe("LocalTestBox against a report and an exit code that disagree, or a mis
       const { folders, script } = fakeBox();
       const command = withMode(script, "green-exit0");
       chmodSync(folders.reports, 0o755);
-      expect((await vitestBox(folders, { command }).run(folders.work, { timeoutMs: 5000 })).problem).toMatch(/open to other users/);
+      await expect(vitestBox(folders, { command }).run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/open to other users/);
       chmodSync(folders.reports, 0o700);
       const inside = join(folders.work, "reports");
       const bad = new LocalTestBox({ command, reportDir: inside, scratchDir: folders.scratch });
-      expect((await bad.run(folders.work, { timeoutMs: 5000 })).problem).toMatch(/outside the worktree/);
+      await expect(bad.run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/outside the worktree/);
       const link = join(folders.work, "..", "link");
       symlinkSync(folders.reports, link);
       const viaLink = new LocalTestBox({ command, reportDir: link, scratchDir: folders.scratch });
-      expect((await viaLink.run(folders.work, { timeoutMs: 5000 })).problem).toMatch(/not a real folder/);
+      await expect(viaLink.run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/not a real folder/);
       const relative = new LocalTestBox({ command, reportDir: "reports", scratchDir: folders.scratch });
-      expect((await relative.run(folders.work, { timeoutMs: 5000 })).problem).toMatch(/not an absolute path/);
+      await expect(relative.run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/not an absolute path/);
     });
 
     it("scratch and report folders that overlap", async () => {
@@ -388,18 +392,18 @@ describe("LocalTestBox against a report and an exit code that disagree, or a mis
       const nested = join(folders.reports, "scratch");
       mkdirSync(nested, { mode: 0o700 });
       const box = new LocalTestBox({ command: withMode(script, "green-exit0"), reportDir: folders.reports, scratchDir: nested });
-      expect((await box.run(folders.work, { timeoutMs: 5000 })).problem).toMatch(/apart from each other/);
+      await expect(box.run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/apart from each other/);
     });
 
     it("a program that does not exist, is relative, or is not found in the system folders", async () => {
       const folders = boxFolders(tempDir());
       writeProject(folders.work, {});
       const make = (program: string) => new LocalTestBox({ command: [program, "x"], reportDir: folders.reports, scratchDir: folders.scratch });
-      expect((await make(join(folders.work, "no-such-program")).run(folders.work, { timeoutMs: 5000 })).problem).toMatch(/absolute path of an executable file/);
-      expect((await make("pbm-no-such-program").run(folders.work, { timeoutMs: 5000 })).problem).toMatch(/not found in/);
+      await expect(make(join(folders.work, "no-such-program")).run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/absolute path of an executable file/);
+      await expect(make("pbm-no-such-program").run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/not found in/);
       const notExecutable = join(folders.work, "plain.txt");
       writeFileSync(notExecutable, "x");
-      expect((await make(notExecutable).run(folders.work, { timeoutMs: 5000 })).ok).toBe(false);
+      await expect(make(notExecutable).run(folders.work, { timeoutMs: 5000 })).rejects.toBeInstanceOf(TestBoxError);
     });
 
     it("a program that cannot start (a script without a shebang line that exec refuses)", async () => {
@@ -408,9 +412,8 @@ describe("LocalTestBox against a report and an exit code that disagree, or a mis
       const bad = join(folders.work, "bad");
       writeFileSync(bad, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0]));
       chmodSync(bad, 0o755);
-      const result = await new LocalTestBox({ command: [bad], reportDir: folders.reports, scratchDir: folders.scratch }).run(folders.work, { timeoutMs: 5000 });
-      expect(result.ok).toBe(false);
-      expect(result.problem).toBeTypeOf("string");
+      const box = new LocalTestBox({ command: [bad], reportDir: folders.reports, scratchDir: folders.scratch });
+      await expect(box.run(folders.work, { timeoutMs: 5000 })).rejects.toThrow(/could not be started/);
     });
 
     it("refuses an empty command", () => {

@@ -460,7 +460,7 @@ export interface TirionResult {
 export interface GitPort {
   resolve(ref: string): Promise<string>;                                    // sha
   freshWorktree(path: string, baseSha: string): Promise<void>;              // removes any existing worktree at path first
-  applyPatch(worktree: string, patchFile: string): Promise<void>;
+  applyPatch(worktree: string, patchFile: string): Promise<void>;         // PatchDoesNotApplyError only for git's own word that the patch does not fit; any other failure is a plain GitError
   diffToPatch(worktree: string, patchFile: string): Promise<PatchRef>;      // all changes vs HEAD, incl. untracked files
   commit(worktree: string, msg: string, at: string): Promise<string>;       // fixed author/committer date => same tree gives same sha
   pushBranch(worktree: string, branch: string, sha: string): Promise<"pushed" | "already">;
@@ -470,6 +470,10 @@ export interface PatchRef { readonly path: string; readonly sha256: string; read
 
 export interface TestBoxPort {
   // Runs the configured test command in `worktree` with the JSON reporter, inside the sandbox (12.4).
+  // Throws `TestBoxError` when the box itself is broken (folders, the program cannot be started, the container engine is
+  // unreachable): that is about the machine and is never a run with ok:false. What the code under test can cause (time-out,
+  // crash, signal, a missing, damaged, oversized or disagreeing report, a node_modules it created) is an ordinary run.
+  // If in doubt it is the code's fault. The Docker box of task 15 throws it for "Cannot connect to the Docker daemon".
   run(worktree: string, opts: { readonly only?: readonly string[]; readonly timeoutMs: number }): Promise<TestRun>;
 }
 export interface TestRun {
@@ -489,7 +493,8 @@ export interface GitHubPort {
 }
 export interface SonarPort {
   listOpenIssues(q: { readonly types: readonly string[]; readonly severities: readonly SonarSeverity[]; readonly max: number }): Promise<readonly BugReport[]>;
-  // P5 of the proof (7.1). Implementation choice is open (15.2).
+  // P5 of the proof (7.1). Implementation choice is open (15.2). A result that says issues were found is a failed P5.
+  // When SonarQube cannot be asked this throws, and `runSkeptic` turns any throw into `SonarUnavailableError`: never a failed P5, never a passed one.
   checkChange(worktree: string, changedFiles: readonly string[]): Promise<{ readonly clean: boolean; readonly newIssues: readonly string[]; readonly source: string }>;
 }
 export interface ClockPort { now(): Date }
@@ -865,7 +870,7 @@ export interface ProofVerdict {
 }
 ```
 
-**How the Skeptic runs them** (`src/roles/skeptic.ts`). P0 again on the baseline it is given. Then P4 on both patches as text, before anything is applied or run. Then a fresh `proof` worktree at `B` with `T` applied; the files git sees (`diffToPatch`) must equal the files the patch reader found, which guards against a patch that our reader and git read differently; P1 runs only `T`'s files. Then a second fresh worktree with `T` and `F` applied (so nothing the first run left behind is in it), the same file-list check, and one run of the full suite feeds P2 and P3. **Then the control for P1:** a third fresh worktree at `B` with only `T` applied, and the same full-suite command as the run with the fix, so the fix is the only difference. Each test that was red in P1 must be red again with `failure.kind: "assertion"`, every test that passed in the baseline must pass again, and a control run that cannot be used (timeout, problem, load error) fails. It is reported as part of P1, so the verdict still has exactly one P1 result, and a failed control rejects the attempt with a reason that says the test (or the suite) is unreliable, not that the fix is wrong, so the next attempt knows to change the test. The decision is the pure function `p1Control` in `src/proof/rules.ts`. **Cost:** one more full-suite run for every attempt that passes P2 and P3 (three runs instead of two: T's files, the full suite with the fix, the full suite without it). **What it cannot catch:** a test that is random on every run (not just the first, or just when run alone) can still be red in P1, red in the control and green with the fix by luck; no bound on those odds is claimed. A test that is deterministic but tells a fix from a no-op by something other than behaviour is not caught either. P5 runs last. A test box or git error is thrown to the caller, never turned into a verdict.
+**How the Skeptic runs them** (`src/roles/skeptic.ts`). P0 again on the baseline it is given. Then P4 on both patches as text, before anything is applied or run. Then a fresh `proof` worktree at `B` with `T` applied; the files git sees (`diffToPatch`) must equal the files the patch reader found, which guards against a patch that our reader and git read differently; P1 runs only `T`'s files. Then a second fresh worktree with `T` and `F` applied (so nothing the first run left behind is in it), the same file-list check, and one run of the full suite feeds P2 and P3. **Then the control for P1:** a third fresh worktree at `B` with only `T` applied, and the same full-suite command as the run with the fix, so the fix is the only difference. Each test that was red in P1 must be red again with `failure.kind: "assertion"`, every test that passed in the baseline must pass again, and a control run that cannot be used (timeout, problem, load error) fails. It is reported as part of P1, so the verdict still has exactly one P1 result, and a failed control rejects the attempt with a reason that says the test (or the suite) is unreliable, not that the fix is wrong, so the next attempt knows to change the test. The decision is the pure function `p1Control` in `src/proof/rules.ts`. **Cost:** one more full-suite run for every attempt that passes P2 and P3 (three runs instead of two: T's files, the full suite with the fix, the full suite without it). **What it cannot catch:** a test that is random on every run (not just the first, or just when run alone) can still be red in P1, red in the control and green with the fix by luck; no bound on those odds is claimed. A test that is deterministic but tells a fix from a no-op by something other than behaviour is not caught either. P5 runs last. **Tools that are broken are not verdicts** (9.3). `TestBoxError` (the box itself), `SonarUnavailableError` (SonarQube did not answer), any `GitError` that is not a `PatchDoesNotApplyError`, and a baseline that is red or unusable when the step starts (`BaselineNotGreenError`, thrown by the `skeptic` and `reproduce` steps before anything is judged; `runSkeptic` called directly still reports P0) are thrown to the caller, never turned into a verdict. The one git failure a rule may judge is `PatchDoesNotApplyError`, which `GitCli` throws only when every `error:` line of `git apply` is one that git gives for a wrong patch (`patch failed`, `patch does not apply`, `corrupt patch`, `already exists in working directory`, `does not exist in working directory`, a bad git-diff header, or `No such file or directory` for a file that is confirmed absent from the tree) and the exit code is 1; "unable to write", "No space left on device", permissions and every line it does not know are plain `GitError`s. The test box is on the same line: what the code under test can bring about stays a run with a `problem`, so a bad fix is rejected and cannot make a bug loop for ever; what it cannot reach is a `TestBoxError`.
 
 ### 7.2 Tamper checks (`src/proof/tamper.ts`)
 
@@ -934,7 +939,8 @@ How a check works:
 1. Once per night, analyse the base: SonarScanner CLI in Docker (`sonarsource/sonar-scanner-cli`) on a clean worktree at `baseSha`, `sonar.projectKey=<scratch key>`, no branch parameter. Wait for the background task (`/api/ce/task`), then read open issues on the scratch project (`/api/issues/search`, unresolved). Cache them as the baseline set in `.pbm/nights/<id>/sonar-baseline.json`.
 2. For a candidate: analyse the proof worktree (`B + T + F`) as the next main-branch analysis of the same project, wait, read open issues on the files `F` changes.
 3. New issues = candidate issues on those files with no match in the baseline set, matching on (rule, file, message, the text of the flagged line). Matching by issue key is not used, because successive candidates of different bugs share one project.
-4. Checks are serialised with a lock (one scratch project). Expect minutes per check; P5 runs last, only when P1 to P4 passed.
+4. A check that cannot be made (HTTP 5xx, no network, a scanner that fails) throws `SonarUnavailableError`; only an answer that names new issues is a failed P5 (7.1, 9.3).
+5. Checks are serialised with a lock (one scratch project). Expect minutes per check; P5 runs last, only when P1 to P4 passed.
 
 Still untested: everything above against the live service (task 12), the time per analysis, how the scratch project's history behaves when unrelated candidates alternate, and whether the free plan's rate limits allow about 2 analyses per bug.
 
@@ -1039,6 +1045,8 @@ A six-hour unattended night must ride out short outages and stop only for proble
 4. **Heartbeats continue** during every wait and pause (the heartbeat timer runs independently of the awaited call), with `waiting: { reason, since }` in the heartbeat data, so the city screen shows "waiting" and not a blackout.
 
 **Unrecoverable failures** stop the night at once, with reason, a morning report and exit code 5: the model API answering 401 or 403 (`ProviderAuthError`: a bad or revoked key will not fix itself), Tirion failing the same way, the config failing validation, the disk full (`ENOSPC`), or the lock taken by another process. Three 400 answers in a row from the model API on different calls are also treated as a configuration error (for example a wrong model id) and stop the night.
+
+**Infrastructure failures are not verdicts about the bug.** A step whose own tool is broken (`TestBoxError`, `SonarUnavailableError`, a `GitError` that is not `PatchDoesNotApplyError`, `BaselineNotGreenError`, `TirionOutageError`, `TirionFailedError`, `TransientOutageError`) fails once: no retry inside the step, no memo, no terminal state, no attempt counted (attempts are set from the verdicts on disk, and a Tirion run that finished is read back from its done record, 6.3), and the failed checkpoint is kept. The workflow ends `failed`; the driver decides (the bug-level rule below, or a pause) and a resume after the tool recovers ends in the state an undisturbed run ends in, with no extra Tirion call. Never `not_reproduced`, `gave_up`, or a rejected attempt. Tests: `test/integration/bug-infra.test.ts`.
 
 **Bug-level failures** (anything else a tool throws: a git error on that bug's worktree, an unparseable Tirion result twice, a proof run that crashes): the driver resumes once from the failed checkpoint; a second failure marks the bug `errored` with the redacted message and moves on. There is no longer an "errored in a row" stop: repeated errors that are really an outage are caught by the health check before the next bug starts (the driver runs it after any `errored` bug, and pauses if it fails).
 

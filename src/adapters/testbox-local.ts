@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
+import { TestBoxError } from "../ports/testbox.js";
 import type { TestBoxPort, TestRun } from "../ports/testbox.js";
 import { parseVitestJson } from "../proof/vitest-json.js";
 import { checkExecutableOverride, resolveSystemExecutable, SYSTEM_BIN_DIRS } from "../util/executables.js";
@@ -44,6 +45,13 @@ export interface LocalTestBoxOptions {
   readonly testGlobs?: readonly string[];
   /** Time between SIGTERM and SIGKILL when a run times out. Default 2000. */
   readonly killGraceMs?: number;
+}
+
+interface SpawnOutcome {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly timedOut: boolean;
+  readonly error?: string;
 }
 
 function failed(problem: string, extra: Partial<TestRun> = {}): TestRun {
@@ -108,13 +116,17 @@ export class LocalTestBox implements TestBoxPort {
     this.#options = options;
   }
 
+  /**
+   * Which side a fault is on (see `TestBoxError`): the box's own set-up (the folders, the program, the worktree folder we were
+   * given, the scratch folders, the link to `node_modules`, starting the process) throws `TestBoxError`, because the code
+   * under test cannot reach any of those; it only has a say in what happens after the process runs. What the process does
+   * (time-out, crash, signal, no report, a report that is damaged, oversized, foreign or disagrees with the exit code) is
+   * an ordinary run with a `problem`. A worktree that already has a `node_modules` is on that side too, because a fix
+   * could have created one. Wrong arguments (a relative worktree path, a timeout that is not positive, a bad `only` path)
+   * are our own mistakes, not the box's, and stay problems.
+   */
   async run(worktree: string, opts: { readonly only?: readonly string[]; readonly timeoutMs: number }): Promise<TestRun> {
-    try {
-      return await this.#run(worktree, opts);
-    } catch (error) {
-      // A box that is not set up right proves nothing; it does not throw into the proof.
-      return failed(`test box failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
-    }
+    return this.#run(worktree, opts);
   }
 
   async #run(worktree: string, opts: { readonly only?: readonly string[]; readonly timeoutMs: number }): Promise<TestRun> {
@@ -129,21 +141,23 @@ export class LocalTestBox implements TestBoxPort {
     if (onlyProblem !== undefined) {
       return failed(onlyProblem);
     }
-    const root = realpathSync(worktree);
-    const reportDir = privateDir(this.#options.reportDir);
-    const scratchBase = privateDir(this.#options.scratchDir);
+    const root = setup("the worktree folder cannot be opened", () => realpathSync(worktree));
+    const reportDir = setup("the report folder", () => privateDir(this.#options.reportDir));
+    const scratchBase = setup("the scratch folder", () => privateDir(this.#options.scratchDir));
     if (isInside(root, reportDir) || isInside(root, scratchBase) || isInside(reportDir, scratchBase) || isInside(scratchBase, reportDir)) {
-      return failed("the report folder and the scratch folder must be outside the worktree and apart from each other");
+      throw new TestBoxError("the report folder and the scratch folder must be outside the worktree and apart from each other");
     }
 
-    const program = isAbsolute(command[0] as string)
-      ? checkExecutableOverride("the test command", command[0] as string)
-      : resolveSystemExecutable(command[0] as string);
+    const program = setup("the test program", () =>
+      isAbsolute(command[0] as string) ? checkExecutableOverride("the test command", command[0] as string) : resolveSystemExecutable(command[0] as string),
+    );
 
     const reportFile = join(reportDir, `${randomBytes(16).toString("hex")}.json`);
     const scratch = join(scratchBase, randomBytes(8).toString("hex"));
-    mkdirSync(join(scratch, "home"), { recursive: true, mode: 0o700 });
-    mkdirSync(join(scratch, "tmp"), { recursive: true, mode: 0o700 });
+    setup("the scratch folder", () => {
+      mkdirSync(join(scratch, "home"), { recursive: true, mode: 0o700 });
+      mkdirSync(join(scratch, "tmp"), { recursive: true, mode: 0o700 });
+    });
 
     const link = join(root, "node_modules");
     let linked = false;
@@ -152,7 +166,7 @@ export class LocalTestBox implements TestBoxPort {
         if (lstatExists(link)) {
           return failed("the worktree already has a node_modules, which the test box would have to replace");
         }
-        symlinkSync(dependencies, link, "dir");
+        setup("the link to node_modules", () => symlinkSync(dependencies, link, "dir"));
         linked = true;
       }
       const args = [...command.slice(1), "--reporter=json", `--outputFile=${reportFile}`, ...(opts.only ?? [])];
@@ -165,9 +179,15 @@ export class LocalTestBox implements TestBoxPort {
         FORCE_COLOR: "0",
         TERM: "dumb",
       };
-      const outcome = await this.#spawnAndWait(program, args, root, env, opts.timeoutMs);
+      let outcome: SpawnOutcome;
+      try {
+        outcome = await this.#spawnAndWait(program, args, root, env, opts.timeoutMs);
+      } catch (error) {
+        // `spawn` itself threw (a program the system refuses to execute): the box's, not the code's.
+        throw new TestBoxError(`the test command could not be started: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`, { cause: error });
+      }
       if (outcome.error !== undefined) {
-        return failed(`the test command could not be started: ${outcome.error}`);
+        throw new TestBoxError(`the test command could not be started: ${outcome.error.slice(0, 200)}`);
       }
       if (outcome.timedOut) {
         return failed(`the test run timed out after ${opts.timeoutMs} ms`, { timedOut: true });
@@ -207,7 +227,14 @@ export class LocalTestBox implements TestBoxPort {
       return failed("the report is too big", exit);
     }
     const globs = this.#options.testGlobs;
-    const parsed = parseVitestJson(readFileSync(reportFile, "utf8"), {
+    let text: string;
+    try {
+      text = readFileSync(reportFile, "utf8");
+    } catch {
+      // The file was there a moment ago and is not readable now: whoever ran as this user changed it. The code's side.
+      return failed("the report could not be read", exit);
+    }
+    const parsed = parseVitestJson(text, {
       root,
       ...(globs === undefined ? {} : { isTestFile: (rel: string): boolean => matchesAnyGlob(globs, rel) }),
     });
@@ -228,7 +255,7 @@ export class LocalTestBox implements TestBoxPort {
     cwd: string,
     env: Record<string, string>,
     timeoutMs: number,
-  ): Promise<{ code: number | null; signal: NodeJS.Signals | null; timedOut: boolean; error?: string }> {
+  ): Promise<SpawnOutcome> {
     const grace = this.#options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
     return new Promise((resolve) => {
       const child = spawn(program, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -264,6 +291,15 @@ export class LocalTestBox implements TestBoxPort {
       child.once("error", (error) => settle({ code: null, signal: null, error: error.message }));
       child.once("exit", (code, signal) => settle({ code, signal }));
     });
+  }
+}
+
+/** Runs a piece of the box's own set-up; whatever it throws is a `TestBoxError` that names the part. */
+function setup<T>(what: string, action: () => T): T {
+  try {
+    return action();
+  } catch (error) {
+    throw new TestBoxError(`${what}: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`, { cause: error });
   }
 }
 

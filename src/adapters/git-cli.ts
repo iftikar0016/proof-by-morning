@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { GitError, PatchDoesNotApplyError } from "../ports/git.js";
 import type { GitPort, PatchRef } from "../ports/git.js";
 import { atomicWriteFile } from "../state/atomic.js";
 import { compareCodeUnits } from "../util/compare.js";
@@ -58,19 +59,44 @@ export interface GitCliOptions {
   readonly gitPath?: string;
 }
 
-/** A git command that exited non-zero or could not start. */
-export class GitError extends Error {
-  readonly args: readonly string[];
-  readonly exitCode: number | undefined;
-  readonly stderr: string;
+export { GitError, PatchDoesNotApplyError };
 
-  constructor(args: readonly string[], exitCode: number | undefined, stderr: string) {
-    super(`git ${args.slice(0, 3).join(" ")} failed (${exitCode === undefined ? "did not start" : `exit ${exitCode}`}): ${stderr.trim().slice(-500)}`);
-    this.name = "GitError";
-    this.args = args;
-    this.exitCode = exitCode;
-    this.stderr = stderr;
+// What `git apply` says when the fault is in the patch and nowhere else: its text does not fit the files it is applied to,
+// or it is not a well-formed patch. These are all the error lines git writes for that (builtin/apply.c). Anything else
+// it can say, "unable to write file", "No space left on device", "Permission denied", "outside repository", an
+// unreadable patch file, belongs to the machine or to something this list does not know, and is thrown as a plain
+// `GitError`: a patch is called wrong only for a reason git is known to give for a wrong patch.
+const PATCH_FAULT_LINES: readonly RegExp[] = [
+  /^error: patch failed: .+:\d+$/,
+  /^error: .+: patch does not apply$/,
+  /^error: corrupt patch at line \d+$/,
+  /^error: patch with only garbage at line \d+$/,
+  /^error: .+: already exists in (?:working directory|index)$/,
+  /^error: .+: does not exist in (?:working directory|index)$/,
+  /^error: git apply: bad git-diff - .*$/,
+];
+
+/**
+ * True when every `error:` line of `git apply`'s stderr is one that only a wrong patch causes, and there is at least one.
+ * "X: No such file or directory" is git telling that a file the patch changes is not there; it is the patch's fault only
+ * if the file really is not in the tree, which `isMissing` must confirm for that path (the default confirms nothing, so
+ * without it the line is not accepted). A quoted path cannot be checked and is not accepted.
+ */
+export function isPatchFault(exitCode: number | undefined, stderr: string, isMissing: (path: string) => boolean = () => false): boolean {
+  if (exitCode !== 1) {
+    return false;
   }
+  const errors = stderr.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("error:"));
+  return (
+    errors.length > 0 &&
+    errors.every((line) => {
+      if (PATCH_FAULT_LINES.some((pattern) => pattern.test(line))) {
+        return true;
+      }
+      const missing = /^error: ([^"].*): No such file or directory$/.exec(line);
+      return missing?.[1] !== undefined && isMissing(missing[1]);
+    })
+  );
 }
 
 /** What every git call needs besides its arguments. */
@@ -393,7 +419,22 @@ export class GitCli implements GitPort {
     if (statSync(patch).size === 0) {
       return;
     }
-    await this.#run(dir, ["apply", "--whitespace=nowarn", "--", patch], { env });
+    try {
+      await this.#run(dir, ["apply", "--whitespace=nowarn", "--", patch], { env });
+    } catch (error) {
+      const missing = (path: string): boolean => {
+        try {
+          lstatSync(join(dir, path));
+          return false;
+        } catch (statError) {
+          return (statError as NodeJS.ErrnoException).code === "ENOENT";
+        }
+      };
+      if (error instanceof GitError && isPatchFault(error.exitCode, error.stderr, missing)) {
+        throw new PatchDoesNotApplyError(error.args, error.exitCode, error.stderr);
+      }
+      throw error;
+    }
   }
 
   async diffToPatch(worktree: string, patchFile: string): Promise<PatchRef> {
