@@ -143,19 +143,27 @@ function removeFragments(text: string, secret: string): string {
 const FIXED_WORDS: ReadonlySet<string> = new Set<string>([...BUG_STATES, ...EVENT_TYPES]);
 const MARKER_START = "<!-- pbm:";
 const MARKER_END = " -->";
+const MAX_MARKER_CHARS = 200;
+const MARKER_BODY = /^key=((?:gh-\d{1,15})|(?:sq-[A-Za-z0-9_-]{1,100})) night=\d{4}-\d{2}-\d{2}(?:-[a-z0-9]{1,12})?$/;
 const WORD_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.";
+
+/** Exactly the marker `publish` writes, with no secret in its one free part: anyone can write a comment that only starts like it. */
+function isOurMarker(body: string, secrets: readonly string[]): boolean {
+  const key = MARKER_BODY.exec(body)?.[1];
+  return key !== undefined && !holdsSecret(key, secrets);
+}
 
 /**
  * The stretches of `text` that our own code writes and that redaction never changes, whatever the environment holds: the PR
  * marker, and a whole word that is a bug state or an event type. One linear scan; a part of a longer word does not count.
  */
-function fixedRanges(text: string): [number, number][] {
+function fixedRanges(text: string, secrets: readonly string[]): [number, number][] {
   const ranges: [number, number][] = [];
   let at = 0;
   while (at < text.length) {
     if (text.startsWith(MARKER_START, at)) {
-      const close = text.indexOf(MARKER_END, at);
-      if (close !== -1) {
+      const close = text.slice(at, at + MAX_MARKER_CHARS).indexOf(MARKER_END) + at;
+      if (close > at && isOurMarker(text.slice(at + MARKER_START.length, close), secrets)) {
         ranges.push([at, close + MARKER_END.length]);
         at = close + MARKER_END.length;
         continue;
@@ -187,7 +195,7 @@ function fixedRanges(text: string): [number, number][] {
 
 /** Replaces what matches a secret pattern, every literal in `secrets` and every fragment of one, with `[redacted]`; the fixed parts of our own text stay. */
 export function redact(text: string, secrets: readonly string[] = []): string {
-  const ranges = fixedRanges(text);
+  const ranges = fixedRanges(text, secrets);
   if (ranges.length === 0) {
     return redactFree(text, secrets);
   }

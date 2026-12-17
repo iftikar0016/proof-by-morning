@@ -76,6 +76,17 @@ describe("redact", () => {
     expect(redactorFor(marked)(text)).toBe(text);
   });
 
+  it("removes a secret from a comment that only looks like our marker", () => {
+    const secret = "Zx9-real-looking-secret-42";
+    const hidden = redactorFor({ ANTHROPIC_API_KEY: secret });
+    for (const text of [`<!-- pbm:${secret} -->`, `<!-- pbm:key=gh-1 night=${secret} -->`, `<!-- pbm:key=sq-${secret} night=2026-12-17 -->`, `<!-- pbm:key=gh-1 night=2026-12-17 ${secret} -->`]) {
+      expect(hidden(text), text).not.toContain(secret);
+    }
+    const shape = `sk-${"a1".repeat(15)}`;
+    expect(redact(`<!-- pbm:${shape} -->`)).not.toContain(shape);
+    expect(redact(`<!-- pbm:key=sq-${shape} night=2026-12-17 -->`)).not.toContain(shape);
+  });
+
   it("scans long odd input without backtracking", () => {
     const text = `${"<!-- pbm:".repeat(5000)}${"a.".repeat(20000)}`;
     const started = Date.now();
