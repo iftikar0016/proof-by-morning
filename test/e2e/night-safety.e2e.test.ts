@@ -297,7 +297,7 @@ describe("--fake reaches nothing", () => {
     const result = await world.run(["run", "--config", world.configPath]);
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("running without --fake is not possible yet");
-    expect(result.stderr).toContain("the GitHub client");
+    expect(result.stderr).toContain("publishing to GitHub");
     expect(result.stderr.trim().split("\n")).toHaveLength(1);
     expect(existsSync(world.stateDir)).toBe(false);
     expect(existsSync(world.runsDir)).toBe(false);

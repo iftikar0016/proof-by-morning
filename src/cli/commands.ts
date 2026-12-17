@@ -30,8 +30,8 @@ export const stdIo: Io = {
 
 /** What a run without `--fake` would need that is not built yet (docs/SPEC.md 15.5). It is never silently replaced by a fake. */
 export const NOT_BUILT: readonly string[] = [
-  "the GitHub client (task 13)",
-  "the SonarQube client (tasks 11 and 12)",
+  "publishing to GitHub (task 13)",
+  "the SonarQube check (task 12)",
   "the Docker test box (task 15)",
   "the health check of the real services (task 12)",
 ];
