@@ -46,6 +46,18 @@ describe("OmegaTirionAdapter.adopt", () => {
     expect(adapter.adopt(request, 101)).toMatchObject({ status: "ok", exitCode: 0, sessionId: id, costUsd: 1.5, unmeasuredTries: 0, finalText: { text: "done it", untrusted: true } });
   });
 
+  it("returns a call that ended with a failing check (exit 1, outcome incomplete) as ok", () => {
+    const { adapter, put } = setup();
+    put(101, { ...OK, exit_code: 1, outcome: { status: "incomplete", reason: "recovery_exhausted" }, exit_classification: "incomplete" });
+    expect(adapter.adopt(request, 101)).toMatchObject({ status: "ok", exitCode: 1, outcome: "incomplete" });
+  });
+
+  it("does not return exit 2 with outcome incomplete", () => {
+    const { adapter, put } = setup();
+    put(101, { ...OK, exit_code: 2, outcome: { status: "incomplete" }, exit_classification: "incomplete" });
+    expect(adapter.adopt(request, 101)).toBeUndefined();
+  });
+
   it("says a call with no measured cost is unmeasured", () => {
     const { adapter, put } = setup();
     put(101, { ...OK, usage: {} });

@@ -2,7 +2,7 @@ import type { PbmConfig } from "../config/schema.js";
 import { readEvents } from "../log/events.js";
 import { reservedAgentUsd } from "../agents/provider.js";
 import type { PatchRef } from "../ports/git.js";
-import type { TirionResult } from "../ports/tirion.js";
+import type { TirionRequest, TirionResult } from "../ports/tirion.js";
 import type { BugLedgerEntry, Ledger } from "../types.js";
 import { entryOf } from "./context.js";
 import type { StepContext } from "./context.js";
@@ -89,8 +89,11 @@ function permissionTool(stderrTail: string): string | undefined {
  * a permission request (`fail-on-ask` ends the run) the plain words and, if stderr has it, the tool. Both inputs are redacted.
  * undefined for a call that went well.
  */
-export function describeTirionReason(result: Pick<TirionResult, "status" | "exitCode" | "reason" | "stderrTail">): string | undefined {
+export function describeTirionReason(result: Pick<TirionResult, "status" | "exitCode" | "reason" | "stderrTail" | "outcome">, role?: TirionRequest["role"]): string | undefined {
   if (result.status === "ok") {
+    if (result.exitCode === 1 && result.outcome === "incomplete") {
+      return role === "reproducer" ? "ended with a failing check, which is the reproducer's job" : "ended with a check that still fails";
+    }
     return undefined;
   }
   const evidence = `${result.reason ?? ""}\n${result.stderrTail}`.toLowerCase();
@@ -287,7 +290,7 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
     },
     ctx.signal,
   );
-  const reasonLine = describeTirionReason(result);
+  const reasonLine = describeTirionReason(result, spec.role);
   ctx.events.append("tirion.finished", { role: spec.role, status: result.status, exitCode: result.exitCode, tries: result.tries, waitedMs: result.waitedMs, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }), ...(result.outcome === undefined ? {} : { outcome: result.outcome }), ...(reasonLine === undefined ? {} : { reason: reasonLine }) }, { bugKey: ctx.key, attempt: spec.attempt });
   if (result.status === "retryable") {
     await countSpend(ctx, result.sessionId, result.costUsd, result.unmeasuredTries);

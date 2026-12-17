@@ -181,12 +181,16 @@ export function tirionSessionId(
 // ---- status and result file ----
 
 /** SPEC 5.6: Omega's own verdicts first, then Tirion's exit code (3.11). */
-export function mapTirionStatus(sessionStatus: string, exitCode: number): TirionStatus {
+export function mapTirionStatus(sessionStatus: string, exitCode: number, outcome?: string): TirionStatus {
   if (sessionStatus === "timed_out") {
     return "timed_out";
   }
   if (sessionStatus === "cancelled") {
     return "cancelled";
+  }
+  // A run whose last check fails ends with exit 1 and outcome `incomplete`: it ended normally (SPEC 3.11).
+  if (exitCode === 1 && outcome === "incomplete") {
+    return "ok";
   }
   switch (exitCode) {
     case 0:
@@ -400,12 +404,12 @@ export class OmegaTirionAdapter implements TirionPort {
       found = { sessionId, answerFile: join(runDir, `${sessionId}.answer.txt`), parsed, exitCode: (JSON.parse(text) as { exit_code?: unknown }).exit_code };
     }
     const parsed = found?.parsed;
-    if (found === undefined || parsed === undefined || found.exitCode !== 0 || parsed.outcome === undefined || parsed.outcome === "failed" || parsed.exitClassification === "failure") {
+    if (found === undefined || parsed === undefined || !(found.exitCode === 0 || (found.exitCode === 1 && parsed.outcome === "incomplete")) || parsed.outcome === undefined || parsed.outcome === "failed" || parsed.exitClassification === "failure") {
       return undefined;
     }
     return {
       status: "ok",
-      exitCode: 0,
+      exitCode: found.exitCode === 1 ? 1 : 0,
       finalText: { text: readText(found.answerFile, ANSWER_MAX_CHARS) ?? "", untrusted: true },
       outcome: parsed.outcome,
       sessionId: found.sessionId,
@@ -546,9 +550,9 @@ export class OmegaTirionAdapter implements TirionPort {
         stderrTail: "",
       };
     }
-    const status = mapTirionStatus(record.status, run.exitCode);
     const resultText = readText(resultFile, 1_000_000);
     const parsed = resultText === undefined ? undefined : parseTirionResult(resultText);
+    const status = mapTirionStatus(record.status, run.exitCode, parsed?.outcome);
     const finalText = readText(answerFile, ANSWER_MAX_CHARS) ?? "";
     const base = {
       exitCode: run.exitCode,

@@ -215,6 +215,16 @@ describe("mapTirionStatus", () => {
   ] as const)("session %s with exit %i is %s", (session, exit, expected) => {
     expect(mapTirionStatus(session, exit)).toBe(expected);
   });
+
+  it.each([
+    ["failed", 1, "incomplete", "ok"],
+    ["failed", 1, "failed", "failed"],
+    ["failed", 2, "incomplete", "failed"],
+    ["failed", 75, "incomplete", "retryable"],
+    ["timed_out", 1, "incomplete", "timed_out"],
+  ] as const)("session %s with exit %i and outcome %s is %s", (session, exit, outcome, expected) => {
+    expect(mapTirionStatus(session, exit, outcome)).toBe(expected);
+  });
 });
 
 describe("outage delays (SPEC 9.3)", () => {

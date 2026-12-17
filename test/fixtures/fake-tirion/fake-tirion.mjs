@@ -11,7 +11,8 @@
 //   writeFiles  { "<relative path>": "<content>" }  written under the working directory first
 //   peek        { "<relative path>": "<relative file>" }  copies the second (or the word MISSING) to the first, after writeFiles
 //   hangMs      > 0: wait that long; -1: hang forever, appending to heartbeat.log every 200 ms
-//   exit        exit code (default 0)
+//   exit        exit code (default 0; 1 with `incomplete`)
+//   incomplete  true: the default result is a run that ended with a failing check (exit 1, outcome "incomplete", no error)
 //   stdout      object printed as one JSON line
 //   stderr      text written to stderr
 //   result      object written to --result-file (default: a result-json shaped like a real run, SPEC 3.11);
@@ -66,8 +67,18 @@ function fail(message, code) {
 
 // The result-json of Tirion 0.5.0.983: a successful run has outcome.status "completed", exit_code 0 and
 // exit_classification "success" (seen in a real run). `usage` is left empty: its shape is not known.
-function defaultResult(exitCode, answer, sessionId) {
+function defaultResult(exitCode, answer, sessionId, incomplete) {
   const ok = exitCode === 0;
+  if (incomplete) {
+    // A reproducer's job is to leave a failing test, so its last check fails: exit 1, outcome "incomplete", no error (SPEC 3.11).
+    return {
+      ...defaultResult(0, answer, sessionId, false),
+      outcome: { status: "incomplete", reason: "recovery_exhausted" },
+      exit_code: exitCode,
+      exit_classification: "incomplete",
+      stop_reason: "recovery_exhausted",
+    };
+  }
   return {
     schema_version: 1,
     session_id: sessionId ?? "sess_0000000000000000",
@@ -172,10 +183,10 @@ if (hangMs < 0) {
   await sleep(hangMs);
 }
 
-const exitCode = behaviour.exit ?? 0;
+const exitCode = behaviour.exit ?? (behaviour.incomplete === true ? 1 : 0);
 const answer = behaviour.answer ?? "fake-tirion: done\n";
 if (args.resultFile !== undefined && behaviour.result !== null) {
-  const result = behaviour.result ?? defaultResult(exitCode, answer, args.sessionId);
+  const result = behaviour.result ?? defaultResult(exitCode, answer, args.sessionId, behaviour.incomplete === true);
   writeOut(args.resultFile, typeof result === "string" ? result : `${JSON.stringify(result, null, 2)}\n`);
 }
 if (args.answerFile !== undefined && behaviour.answer !== null) {

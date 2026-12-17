@@ -21,6 +21,12 @@ describe("describeTirionReason", () => {
     expect(describeTirionReason({ ...base, status: "ok", exitCode: 0 })).toBeUndefined();
   });
 
+  it("says a call that ended with a failing check ended normally, by role", () => {
+    const ended = { ...base, status: "ok" as const, outcome: "incomplete" };
+    expect(describeTirionReason(ended, "reproducer")).toBe("ended with a failing check, which is the reproducer's job");
+    expect(describeTirionReason(ended, "fixer")).toBe("ended with a check that still fails");
+  });
+
   it("says that a permission request stopped it, and for which tool when stderr has it", () => {
     expect(describeTirionReason({ ...base, status: "failed", reason: "permission required" })).toBe("stopped: it asked for a permission");
     expect(describeTirionReason({ ...base, status: "failed", stderrTail: "x\nfail-on-ask: permission requested for tool shell (npx vitest)\n" })).toBe(

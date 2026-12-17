@@ -155,6 +155,16 @@ describe("fake-tirion: prompt, result file and answer file", () => {
     expect(readFileSync(answerFile, "utf8")).toBe("fake-tirion: done\n");
   });
 
+  it("writes the result of a run that ended with a failing check: exit 1, incomplete, no error", async () => {
+    const t = setup([{ incomplete: true }]);
+    const resultFile = join(t.dir, "r.json");
+    const run = await runFakeTirion({ ...t, cwd: t.work, args: ["--result-file", resultFile] });
+    expect(run.code).toBe(1);
+    const result = JSON.parse(readFileSync(resultFile, "utf8")) as Record<string, unknown>;
+    expect(result).toMatchObject({ exit_code: 1, exit_classification: "incomplete", outcome: { status: "incomplete", reason: "recovery_exhausted" } });
+    expect(result).not.toHaveProperty("error");
+  });
+
   it("puts the --session-id it was given in the result", async () => {
     const t = setup([{}]);
     const resultFile = join(t.dir, "r.json");
