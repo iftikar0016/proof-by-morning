@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 // the same `path.tmp-<pid>` file.
 const queues = new Map<string, Promise<unknown>>();
 
-async function writeOnce(path: string, text: string): Promise<void> {
+async function writeOnce(path: string, text: string | Uint8Array): Promise<void> {
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
   const tmp = `${path}.tmp-${process.pid}`;
@@ -30,7 +30,11 @@ async function writeOnce(path: string, text: string): Promise<void> {
  * mix: temp file, fsync, rename over `path`, fsync the directory (SPEC 6.1).
  */
 export function atomicWriteJson(path: string, value: unknown): Promise<void> {
-  const text = `${JSON.stringify(value, null, 2)}\n`;
+  return atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+/** The same guarantees for any bytes (patch files are written with this). */
+export function atomicWriteFile(path: string, text: string | Uint8Array): Promise<void> {
   const previous = queues.get(path) ?? Promise.resolve();
   const next = previous.then(
     () => writeOnce(path, text),

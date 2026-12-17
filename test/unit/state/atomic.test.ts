@@ -1,7 +1,7 @@
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { atomicWriteJson, readJsonIfExists } from "../../../src/state/atomic.js";
+import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from "../../../src/state/atomic.js";
 import { startChild } from "../../helpers/child.js";
 import { useTempDirs } from "../../helpers/tmp.js";
 
@@ -21,6 +21,14 @@ describe("atomicWriteJson and readJsonIfExists", () => {
     const path = join(tempDir(), "a", "b", "file.json");
     await atomicWriteJson(path, { x: [1, 2, 3] });
     expect(await readJsonIfExists(path)).toEqual({ x: [1, 2, 3] });
+  });
+
+  it("writes arbitrary bytes exactly, creating parent directories and leaving no temp file", async () => {
+    const dir = tempDir();
+    const bytes = Uint8Array.from([0, 255, 10, 13, 0, 128, 7]);
+    await atomicWriteFile(join(dir, "p", "x.bin"), bytes);
+    expect([...readFileSync(join(dir, "p", "x.bin"))]).toEqual([...bytes]);
+    expect(readdirSync(join(dir, "p"))).toEqual(["x.bin"]);
   });
 
   it("leaves no temp file behind after a write", async () => {
