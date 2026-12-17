@@ -1,0 +1,86 @@
+{"v":1,"seq":1,"ts":"2026-12-18T23:00:00.000Z","nightId":"demo","pid":1,"type":"night.started","data":{"mode":"fake","fake":true,"deadlineAt":"2026-12-18T23:13:30.000Z","caps":{"maxBugs":12}}}
+{"v":1,"seq":2,"ts":"2026-12-18T23:00:02.000Z","nightId":"demo","pid":1,"type":"triage.finished","data":{"bugs":[{"key":"gh-1","rank":1,"title":"Cart total ignores discounts"},{"key":"gh-2","rank":2,"title":"Login loops on expired token"},{"key":"gh-3","rank":3,"title":"Date picker off by one day"},{"key":"gh-4","rank":4,"title":"CSV export drops the last row"},{"key":"gh-5","rank":5,"title":"Search is case sensitive"},{"key":"gh-6","rank":6,"title":"Rare crash on empty upload"},{"key":"gh-7","rank":7,"title":"Sort order flips on refresh"},{"key":"gh-8","rank":8,"title":"Avatar upload times out"},{"key":"gh-9","rank":9,"title":"Footer links wrong in French"},{"key":"gh-10","rank":10,"title":"Invoice rounds half down"},{"key":"gh-11","rank":11,"title":"Retry storm on webhook failure"},{"key":"gh-12","rank":12,"title":"Tooltip stays after click"}]}}
+{"v":1,"seq":3,"ts":"2026-12-18T23:00:05.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-1","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":4,"ts":"2026-12-18T23:00:06.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-1","attempt":1,"data":{"role":"reproducer"}}
+{"v":1,"seq":5,"ts":"2026-12-18T23:00:25.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-1","attempt":1,"data":{"role":"reproducer","status":"ok","costUsd":0.02}}
+{"v":1,"seq":6,"ts":"2026-12-18T23:00:26.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-1","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":7,"ts":"2026-12-18T23:00:27.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-1","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":8,"ts":"2026-12-18T23:00:28.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-1","attempt":1,"data":{"role":"fixer"}}
+{"v":1,"seq":9,"ts":"2026-12-18T23:00:50.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-1","attempt":1,"data":{"role":"fixer","status":"ok","costUsd":0.11}}
+{"v":1,"seq":10,"ts":"2026-12-18T23:00:51.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-1","data":{"from":"fixing","to":"checking"}}
+{"v":1,"seq":11,"ts":"2026-12-18T23:01:10.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-1","data":{"from":"checking","to":"accepted"}}
+{"v":1,"seq":12,"ts":"2026-12-18T23:01:12.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-1","data":{"from":"accepted","to":"published"}}
+{"v":1,"seq":13,"ts":"2026-12-18T23:01:13.000Z","nightId":"demo","pid":1,"type":"pr.opened","bugKey":"gh-1","attempt":1,"data":{"number":41,"url":"https://github.invalid/demo/pull/41"}}
+{"v":1,"seq":14,"ts":"2026-12-18T23:01:15.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-2","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":15,"ts":"2026-12-18T23:01:16.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-2","attempt":1,"data":{"role":"reproducer"}}
+{"v":1,"seq":16,"ts":"2026-12-18T23:01:35.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-2","attempt":1,"data":{"role":"reproducer","status":"ok","costUsd":0.02}}
+{"v":1,"seq":17,"ts":"2026-12-18T23:01:36.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-2","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":18,"ts":"2026-12-18T23:01:37.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-2","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":19,"ts":"2026-12-18T23:01:38.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-2","attempt":1,"data":{"role":"fixer"}}
+{"v":1,"seq":20,"ts":"2026-12-18T23:02:00.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-2","attempt":1,"data":{"role":"fixer","status":"ok","costUsd":0.09}}
+{"v":1,"seq":21,"ts":"2026-12-18T23:02:01.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-2","data":{"from":"fixing","to":"checking"}}
+{"v":1,"seq":22,"ts":"2026-12-18T23:02:20.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-2","data":{"from":"checking","to":"accepted"}}
+{"v":1,"seq":23,"ts":"2026-12-18T23:02:21.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-2","data":{"from":"accepted","to":"publish_skipped_cap"}}
+{"v":1,"seq":24,"ts":"2026-12-18T23:02:25.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-3","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":25,"ts":"2026-12-18T23:02:26.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-3","attempt":1,"data":{"role":"reproducer"}}
+{"v":1,"seq":26,"ts":"2026-12-18T23:02:45.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-3","attempt":1,"data":{"role":"reproducer","status":"ok","costUsd":0.02}}
+{"v":1,"seq":27,"ts":"2026-12-18T23:02:46.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-3","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":28,"ts":"2026-12-18T23:02:47.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-3","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":29,"ts":"2026-12-18T23:02:48.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-3","attempt":1,"data":{"role":"fixer"}}
+{"v":1,"seq":30,"ts":"2026-12-18T23:03:10.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-3","attempt":1,"data":{"role":"fixer","status":"ok","costUsd":0.08}}
+{"v":1,"seq":31,"ts":"2026-12-18T23:03:11.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-3","data":{"from":"fixing","to":"checking"}}
+{"v":1,"seq":32,"ts":"2026-12-18T23:03:30.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-3","data":{"from":"checking","to":"accepted"}}
+{"v":1,"seq":33,"ts":"2026-12-18T23:03:31.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-3","data":{"from":"accepted","to":"published"}}
+{"v":1,"seq":34,"ts":"2026-12-18T23:03:32.000Z","nightId":"demo","pid":1,"type":"pr.opened","bugKey":"gh-3","attempt":1,"data":{"number":42,"url":"https://github.invalid/demo/pull/42"}}
+{"v":1,"seq":35,"ts":"2026-12-18T23:03:35.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-4","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":36,"ts":"2026-12-18T23:03:36.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-4","attempt":1,"data":{"role":"reproducer"}}
+{"v":1,"seq":37,"ts":"2026-12-18T23:03:55.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-4","attempt":1,"data":{"role":"reproducer","status":"ok","costUsd":0.02}}
+{"v":1,"seq":38,"ts":"2026-12-18T23:03:56.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-4","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":39,"ts":"2026-12-18T23:03:57.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-4","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":40,"ts":"2026-12-18T23:03:58.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-4","attempt":1,"data":{"role":"fixer"}}
+{"v":1,"seq":41,"ts":"2026-12-18T23:04:20.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-4","attempt":1,"data":{"role":"fixer","status":"ok","costUsd":0.1}}
+{"v":1,"seq":42,"ts":"2026-12-18T23:04:21.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-4","data":{"from":"fixing","to":"checking"}}
+{"v":1,"seq":43,"ts":"2026-12-18T23:04:40.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-4","data":{"from":"checking","to":"disputed","reason":"the reviewer vetoed the fix"}}
+{"v":1,"seq":44,"ts":"2026-12-18T23:04:45.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-5","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":45,"ts":"2026-12-18T23:05:05.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-5","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":46,"ts":"2026-12-18T23:05:06.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-5","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":47,"ts":"2026-12-18T23:05:25.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-5","data":{"from":"fixing","to":"checking"}}
+{"v":1,"seq":48,"ts":"2026-12-18T23:05:45.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-5","data":{"from":"checking","to":"unreviewed"}}
+{"v":1,"seq":49,"ts":"2026-12-18T23:05:50.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-6","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":50,"ts":"2026-12-18T23:06:10.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-6","data":{"from":"reproducing","to":"not_reproduced"}}
+{"v":1,"seq":51,"ts":"2026-12-18T23:06:15.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-7","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":52,"ts":"2026-12-18T23:06:35.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-7","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":53,"ts":"2026-12-18T23:06:36.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-7","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":54,"ts":"2026-12-18T23:06:55.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-7","data":{"from":"fixing","to":"gave_up"}}
+{"v":1,"seq":55,"ts":"2026-12-18T23:07:00.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-8","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":56,"ts":"2026-12-18T23:07:20.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-8","data":{"from":"reproducing","to":"errored","reason":"the test run crashed"}}
+{"v":1,"seq":57,"ts":"2026-12-18T23:07:25.000Z","nightId":"demo","pid":1,"type":"night.paused","data":{"reason":"the model API","since":"2026-12-18T23:07:25.000Z"}}
+{"v":1,"seq":58,"ts":"2026-12-18T23:07:26.000Z","nightId":"demo","pid":1,"type":"provider.waiting","data":{"who":"agent:fixer","status":529,"waitedMs":40000}}
+{"v":1,"seq":59,"ts":"2026-12-18T23:07:40.000Z","nightId":"demo","pid":1,"type":"heartbeat","data":{"intervalMs":15000,"waiting":{"reason":"the model API","since":"2026-12-18T23:07:25.000Z"}}}
+{"v":1,"seq":60,"ts":"2026-12-18T23:07:55.000Z","nightId":"demo","pid":1,"type":"heartbeat","data":{"intervalMs":15000,"waiting":{"reason":"the model API","since":"2026-12-18T23:07:25.000Z"}}}
+{"v":1,"seq":61,"ts":"2026-12-18T23:08:10.000Z","nightId":"demo","pid":1,"type":"heartbeat","data":{"intervalMs":15000,"waiting":{"reason":"the model API","since":"2026-12-18T23:07:25.000Z"}}}
+{"v":1,"seq":62,"ts":"2026-12-18T23:08:25.000Z","nightId":"demo","pid":1,"type":"night.unpaused","data":{"pausedMs":60000}}
+{"v":1,"seq":63,"ts":"2026-12-18T23:08:30.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-9","data":{"from":"queued","to":"skipped_cap"}}
+{"v":1,"seq":64,"ts":"2026-12-18T23:08:35.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-10","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":65,"ts":"2026-12-18T23:08:36.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-10","attempt":1,"data":{"role":"reproducer"}}
+{"v":1,"seq":66,"ts":"2026-12-18T23:08:55.000Z","nightId":"demo","pid":1,"type":"tirion.finished","bugKey":"gh-10","attempt":1,"data":{"role":"reproducer","status":"ok","costUsd":0.02}}
+{"v":1,"seq":67,"ts":"2026-12-18T23:08:56.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-10","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":68,"ts":"2026-12-18T23:08:57.000Z","nightId":"demo","pid":1,"type":"bug.state","bugKey":"gh-10","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":69,"ts":"2026-12-18T23:08:58.000Z","nightId":"demo","pid":1,"type":"tirion.started","bugKey":"gh-10","attempt":1,"data":{"role":"fixer"}}
+{"v":1,"seq":70,"ts":"2026-12-18T23:11:00.000Z","nightId":"demo","pid":2,"type":"night.resumed","data":{"gapMs":122000,"bugsDone":9,"currentBug":"gh-10"}}
+{"v":1,"seq":71,"ts":"2026-12-18T23:11:01.000Z","nightId":"demo","pid":2,"type":"tirion.started","bugKey":"gh-10","attempt":1,"data":{"role":"fixer"}}
+{"v":1,"seq":72,"ts":"2026-12-18T23:11:20.000Z","nightId":"demo","pid":2,"type":"tirion.finished","bugKey":"gh-10","attempt":1,"data":{"role":"fixer","status":"ok","costUsd":0.09}}
+{"v":1,"seq":73,"ts":"2026-12-18T23:11:21.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-10","data":{"from":"fixing","to":"checking"}}
+{"v":1,"seq":74,"ts":"2026-12-18T23:11:40.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-10","data":{"from":"checking","to":"accepted"}}
+{"v":1,"seq":75,"ts":"2026-12-18T23:11:41.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-10","data":{"from":"accepted","to":"published"}}
+{"v":1,"seq":76,"ts":"2026-12-18T23:11:42.000Z","nightId":"demo","pid":2,"type":"pr.opened","bugKey":"gh-10","attempt":1,"data":{"number":43,"url":"https://github.invalid/demo/pull/43"}}
+{"v":1,"seq":77,"ts":"2026-12-18T23:11:45.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-11","data":{"from":"queued","to":"reproducing"}}
+{"v":1,"seq":78,"ts":"2026-12-18T23:11:46.000Z","nightId":"demo","pid":2,"type":"tirion.started","bugKey":"gh-11","attempt":1,"data":{"role":"reproducer"}}
+{"v":1,"seq":79,"ts":"2026-12-18T23:12:05.000Z","nightId":"demo","pid":2,"type":"tirion.finished","bugKey":"gh-11","attempt":1,"data":{"role":"reproducer","status":"ok","costUsd":0.02}}
+{"v":1,"seq":80,"ts":"2026-12-18T23:12:06.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-11","data":{"from":"reproducing","to":"reproduced"}}
+{"v":1,"seq":81,"ts":"2026-12-18T23:12:07.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-11","data":{"from":"reproduced","to":"fixing"}}
+{"v":1,"seq":82,"ts":"2026-12-18T23:12:08.000Z","nightId":"demo","pid":2,"type":"tirion.started","bugKey":"gh-11","attempt":1,"data":{"role":"fixer"}}
+{"v":1,"seq":83,"ts":"2026-12-18T23:12:30.000Z","nightId":"demo","pid":2,"type":"tirion.finished","bugKey":"gh-11","attempt":1,"data":{"role":"fixer","status":"ok","costUsd":0.1}}
+{"v":1,"seq":84,"ts":"2026-12-18T23:12:31.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-11","data":{"from":"fixing","to":"checking"}}
+{"v":1,"seq":85,"ts":"2026-12-18T23:12:50.000Z","nightId":"demo","pid":2,"type":"bug.state","bugKey":"gh-11","data":{"from":"checking","to":"rejected","reason":"a test that passed before fails now"}}
+{"v":1,"seq":86,"ts":"2026-12-18T23:13:10.000Z","nightId":"demo","pid":2,"type":"night.finished","data":{"durationMs":790000,"prs":3,"tirionCalls":20}}

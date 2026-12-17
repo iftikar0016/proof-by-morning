@@ -112,6 +112,29 @@ function who(name: string | undefined): string {
   return known[name] ?? name;
 }
 
+const STATE_TEXT: Readonly<Record<string, string>> = {
+  queued: "waiting its turn",
+  reproducing: "looking for the bug",
+  reproduced: "bug shown by a test",
+  fixing: "being fixed",
+  checking: "fix being checked",
+  rejected: "fix rejected",
+  accepted: "proven",
+  published: "proven and published",
+  publish_skipped_cap: "proven, not published",
+  disputed: "fix disputed",
+  unreviewed: "fixed, not reviewed",
+  not_reproduced: "could not reproduce",
+  gave_up: "given up",
+  skipped_cap: "skipped, a cap was reached",
+  errored: "stopped by an error",
+};
+
+/** A bug state in words a person reads; a state this module does not know is shown as it is. */
+export function stateWords(state: string | undefined): string {
+  return state === undefined ? "?" : (STATE_TEXT[state] ?? state);
+}
+
 function join(parts: readonly (string | undefined)[], separator: string): string {
   return parts.filter((part): part is string => part !== undefined && part !== "").join(separator);
 }
@@ -225,7 +248,7 @@ function textOf(type: string, d: Data): string {
     case "triage.fallback":
       return `triage used the plain ranking: ${str(d.reason) ?? "no reason given"}`;
     case "bug.state":
-      return `${str(d.from) ?? "?"} -> ${str(d.to) ?? "?"}${str(d.reason) === undefined ? "" : `: ${str(d.reason)}`}`;
+      return `${stateWords(str(d.from))} -> ${stateWords(str(d.to))}${str(d.reason) === undefined ? "" : `: ${str(d.reason)}`}`;
     case "bug.restarted":
       return `started over from the beginning: ${str(d.reason) ?? "no reason given"}`;
     case "step.started":
@@ -313,7 +336,7 @@ export function renderEvent(event: unknown, options: RenderOptions = {}): string
     const d = dataOf(e.data);
     const attempt = num(e.attempt);
     const bug = oneLine(str(e.bugKey) ?? "-");
-    const role = oneLine(`${roleOf(type, d)}${attempt === undefined ? "" : ` a${attempt}`}`);
+    const role = oneLine(`${roleOf(type, d)}${attempt === undefined || attempt === 0 ? "" : ` a${attempt}`}`);
     const recovered = d.recovered === true && type !== "tirion.finished" ? " (recovered from the ledger)" : "";
     const text = cut(oneLine(textOf(oneLine(type), d) + recovered), MAX_TEXT);
     return `${clockOf(e.ts, options.timeZone)}  ${bug.padEnd(BUG_WIDTH)}  ${role.padEnd(ROLE_WIDTH)}  ${text}`.trimEnd();

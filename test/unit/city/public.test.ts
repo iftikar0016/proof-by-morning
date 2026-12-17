@@ -13,7 +13,7 @@ describe("city page files", () => {
     expect(html).not.toContain("<style");
     expect(html).not.toContain("style=");
     expect(html).not.toContain("onclick");
-    for (const name of ["index.html", "city.css", "city.js"]) {
+    for (const name of ["index.html", "city.css", "city.js", "skyline.js"]) {
       expect(read(name), name).not.toMatch(/https?:\/\//);
       expect(read(name), name).not.toContain("@import");
     }
@@ -28,6 +28,20 @@ describe("city page files", () => {
     expect(js).not.toContain("eval(");
     expect(js).toContain('from "/state.js"');
     expect(js).toContain("textContent");
+    expect(js).toContain('from "/skyline.js"');
+    expect(read("skyline.js")).not.toMatch(/\b(document|window)\./);
+  });
+
+  it("sets no style attribute from the page and keeps the key L, the sign and the focus", () => {
+    const js = read("city.js");
+    expect(js).not.toMatch(/setAttribute\(\s*["']style/);
+    expect(js).not.toContain("cssText");
+    expect(js).toContain('"l"');
+    expect(js).toContain("focusin");
+    expect(js).toContain("The power is out.");
+    expect(js).toContain("Nothing finished was done twice.");
+    expect(read("city.css")).toContain(".relighting");
+    expect(read("city.css")).toContain(".working");
   });
 
   it("respects reduced motion and shows a replay clearly", () => {

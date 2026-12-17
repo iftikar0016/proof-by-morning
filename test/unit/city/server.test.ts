@@ -33,6 +33,7 @@ function world(): World {
   writeFileSync(join(publicDir, "index.html"), "<!doctype html><title>city</title>");
   writeFileSync(join(publicDir, "city.css"), "body{}");
   writeFileSync(join(publicDir, "city.js"), "export {};");
+  writeFileSync(join(publicDir, "skyline.js"), "export const skyline = 1;");
   writeFileSync(join(root, "state.js"), "export const state = 1;");
   writeFileSync(join(root, "types.js"), "export const types = 1;");
   writeFileSync(join(root, "render.js"), "export const render = 1;");
@@ -130,7 +131,7 @@ describe("city server: files and headers", () => {
     const w = world();
     const server = await start(w);
     expect(server.url).toBe(`http://127.0.0.1:${server.port}/`);
-    for (const [path, type, body] of [["/", "text/html", "city"], ["/city.css", "text/css", "body"], ["/city.js", "text/javascript", "export"], ["/state.js", "text/javascript", "state"], ["/types.js", "text/javascript", "types"], ["/log/render.js", "text/javascript", "render"]] as const) {
+    for (const [path, type, body] of [["/", "text/html", "city"], ["/city.css", "text/css", "body"], ["/city.js", "text/javascript", "export"], ["/skyline.js", "text/javascript", "skyline"], ["/state.js", "text/javascript", "state"], ["/types.js", "text/javascript", "types"], ["/log/render.js", "text/javascript", "render"]] as const) {
       const answer = await get(server.port, path);
       expect(answer.status, path).toBe(200);
       expect(String(answer.headers["content-type"])).toContain(type);

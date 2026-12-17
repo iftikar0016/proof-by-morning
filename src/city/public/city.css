@@ -1,106 +1,150 @@
-body {
+/* The city screen: one night skyline in an SVG that fills the window, a little text over it. System fonts only, no outside file. */
+:root {
+  color-scheme: dark;
+  --ink: #e9ecf7;
+  --soft: #aab2cf;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
   margin: 0;
-  background: #0b0e1a;
-  color: #d8dcea;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
-}
-
-.city {
-  max-width: 60rem;
-  margin: 0 auto;
-  padding: 1rem;
-}
-
-.city.dim {
-  opacity: 0.55;
-}
-
-.replay {
-  padding: 0.4rem 0.6rem;
-  background: #3b2f00;
-  color: #ffd866;
-  border: 1px solid #ffd866;
-}
-
-.banner {
-  padding: 0.4rem 0.6rem;
-  background: #10321c;
-  color: #7ee2a0;
-  border: 1px solid #7ee2a0;
-}
-
-.windows {
-  list-style: none;
-  margin: 1rem 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-  gap: 0.5rem;
-}
-
-.window {
-  padding: 0.5rem;
-  border: 1px solid #333a55;
-  min-height: 3.5rem;
+  height: 100%;
   overflow: hidden;
-}
-
-.window .marker {
-  float: right;
-  font-weight: bold;
-}
-
-.window.dark {
-  background: #161a2b;
-}
-
-.window.red {
-  background: #7a1f27;
-}
-
-.window.green {
-  background: #1f6b3a;
-}
-
-.window.amber {
-  background: #8a6410;
-}
-
-.window.grey {
-  background: #3a3d48;
-  color: #9a9eb0;
-}
-
-.window.black {
   background: #000;
-  color: #444;
-  border-color: #111;
+  color: var(--ink);
+  font-family: var(--font);
 }
 
-.window.working {
-  animation: flicker 1.2s steps(2, end) infinite;
-}
+.city { position: fixed; inset: 0; overflow: hidden; }
 
-@keyframes flicker {
-  50% {
-    filter: brightness(1.5);
-  }
+.sky-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: filter 0.8s ease; }
+.dim .sky-svg { filter: brightness(0.62) saturate(0.7); }
+
+/* Sky */
+.void { fill: #000; }
+.sky { transition: opacity 0.25s linear; }
+.s0 { stop-color: #070b25; }
+.s1 { stop-color: #1d1a52; }
+.s2 { stop-color: #4a2a6e; }
+.d0 { stop-color: #ff9a4a; stop-opacity: 0; }
+.d1 { stop-color: #ffb45e; stop-opacity: 0.95; }
+.dawn { transition: opacity 2s ease; }
+.f0 { stop-color: #c9d2ee; stop-opacity: 0; }
+.f1 { stop-color: #c9d2ee; stop-opacity: 0.5; }
+
+.star { fill: #f4f6ff; opacity: 0.8; }
+.tw0 { animation: twinkle 4s ease-in-out infinite; }
+.tw1 { animation: twinkle 5.5s ease-in-out 1.2s infinite; }
+.tw2 { animation: twinkle 7s ease-in-out 2.6s infinite; }
+@keyframes twinkle { 0%, 100% { opacity: 0.85; } 50% { opacity: 0.3; } }
+
+.moon { transition: transform 1s linear; }
+.moon-glow { fill: #cfd8ff; opacity: 0.12; }
+.moon-disc { fill: #f3efdc; }
+.crater { fill: #d8d3bb; }
+
+/* Far layers: dark silhouettes, a few dim windows */
+.far0 { fill: #12163a; }
+.far1 { fill: #0b0e29; }
+.farwin { fill: #8f8a62; opacity: 0.35; }
+.street { fill: #05060f; }
+
+/* Front buildings */
+.b { outline: none; transition: opacity 0.25s linear; }
+.body { fill: #0e1130; stroke: #2a2f66; stroke-width: 1; }
+.b:hover .body, .b:focus-visible .body { stroke: #fff; stroke-width: 2.5; }
+.mast { stroke: #3a4080; stroke-width: 1.5; }
+.lamp { fill: #3a4080; }
+.floor { fill: #151a45; opacity: 1; }
+.mark { fill: #fff; font-family: var(--font); font-weight: 700; paint-order: stroke; stroke: #05060f; stroke-width: 2.5px; pointer-events: none; }
+.sign { fill: #dfe4ff; font-family: var(--mono); paint-order: stroke; stroke: #05060f; stroke-width: 2px; pointer-events: none; }
+.sign.off { display: none; }
+
+.red .floor { fill: #ff5a3c; }
+.red .body { stroke: #7a2a2a; }
+.green .floor { fill: #d6ff6a; filter: drop-shadow(0 0 4px #c9ff4a); }
+.green .body { stroke: #7a9a2a; }
+.amber .floor { fill: #ffb21e; }
+.amber .body { stroke: #8a6414; }
+.grey .floor { fill: url(#shutter); }
+.grey .body { fill: #14152a; }
+.shutter-bg { fill: #2a2c3c; }
+.shutter-line { fill: #0a0b14; }
+.green .lamp { fill: #d6ff6a; }
+
+/* Working: the floors light up one by one from the bottom, the lamp blinks */
+.working .floor { fill: #ffd27a; animation: climb var(--cycle, 4s) linear var(--d, 0s) infinite; }
+.working.red .floor { fill: #ff7452; }
+.working .lamp { fill: #ff5a3c; animation: blink 1s steps(2, start) infinite; }
+@keyframes climb { 0% { opacity: 0.12; } 8% { opacity: 1; } 72% { opacity: 1; } 92% { opacity: 0.12; } 100% { opacity: 0.12; } }
+@keyframes blink { 0% { opacity: 1; } 100% { opacity: 0.15; } }
+
+/* Fog (only while waiting) */
+.fog { opacity: 0; transition: opacity 1.5s ease; }
+.dim .fog { opacity: 1; }
+.fog-a { animation: drift 40s linear infinite alternate; }
+.fog-b { animation: drift 55s linear 3s infinite alternate-reverse; }
+@keyframes drift { from { transform: translateX(-12%); } to { transform: translateX(12%); } }
+
+/* A draft PR: a small light rises once from its building */
+.plane { opacity: 0; }
+.plane.fly { animation: rise 3.5s ease-out 1 forwards; }
+.plane-glow { fill: #fff6c2; opacity: 0.35; }
+.plane-body { fill: #fffbe0; }
+@keyframes rise { 0% { opacity: 0; transform: translate(0, 0); } 10% { opacity: 1; } 100% { opacity: 0; transform: translate(40px, -320px); } }
+
+/* Blackout: everything goes black within 300 ms; stars and moon stay */
+.blackout .sky, .blackout .dawn, .blackout .far, .blackout .fog, .blackout .street { opacity: 0; transition: opacity 0.25s linear; }
+.blackout .b { opacity: 0; transition: opacity 0.25s linear; }
+.relighting .b { transition: opacity 0.6s ease-out var(--o, 0s); }
+.relighting .sky, .relighting .far, .relighting .street { transition: opacity 0.8s ease-out; }
+
+/* Text over the picture */
+.top { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: flex-start; padding: 2vmin 3vmin; pointer-events: none; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); }
+h1 { margin: 0; font-size: clamp(14px, 2.2vmin, 28px); font-weight: 600; letter-spacing: 0.04em; }
+.night { margin: 0.2em 0 0; color: var(--soft); font-size: clamp(11px, 1.6vmin, 20px); }
+.replay { position: absolute; left: 50%; top: 2vmin; transform: translateX(-50%); margin: 0; padding: 0.3em 1em; border: 2px dashed #ffd27a; border-radius: 999px; background: rgba(20, 16, 40, 0.8); color: #ffd27a; font-size: clamp(11px, 1.6vmin, 20px); font-weight: 700; letter-spacing: 0.06em; text-align: center; max-width: 60%; }
+.replay[hidden] { display: none; }
+.clock { text-align: right; }
+.clock-time { margin: 0; font-size: clamp(32px, 8vmin, 110px); font-weight: 200; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; line-height: 1; }
+.clock-left { margin: 0.2em 0 0; color: var(--soft); font-size: clamp(11px, 1.8vmin, 22px); }
+
+.centre { position: absolute; left: 0; right: 0; top: 38%; transform: translateY(-50%); text-align: center; padding: 0 5vw; pointer-events: none; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.8); }
+.centre[hidden] { display: none; }
+.big { margin: 0; font-size: clamp(22px, 5vmin, 64px); font-weight: 300; letter-spacing: 0.02em; }
+.small { margin: 0.3em 0 0; color: var(--soft); font-size: clamp(16px, 3vmin, 36px); font-weight: 200; font-variant-numeric: tabular-nums; }
+.over .big { font-size: clamp(26px, 6vmin, 80px); }
+.waiting .big, .live .big { font-size: clamp(18px, 3.4vmin, 44px); }
+
+.banner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); margin: 0; max-width: 90%; padding: 0.6em 1.4em; border-radius: 12px; background: rgba(20, 30, 20, 0.78); border: 1px solid #9ad45a; color: #e8ffc8; font-size: clamp(14px, 2.4vmin, 30px); text-align: center; }
+.banner[hidden] { display: none; }
+
+.foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 1.2vmin 3vmin; background: linear-gradient(to top, rgba(3, 4, 14, 0.88), rgba(3, 4, 14, 0)); transition: opacity 0.25s linear; }
+.blackout .foot { opacity: 0; }
+.log { margin: 0 0 0.6vmin; font-family: var(--mono); font-size: clamp(9px, 1.25vmin, 14px); color: var(--soft); white-space: pre-wrap; overflow: hidden; max-height: 7.5em; opacity: 0.85; }
+.log[hidden] { display: none; }
+.strip { display: flex; flex-wrap: wrap; gap: 0.3em 2em; align-items: baseline; font-size: clamp(12px, 1.9vmin, 24px); }
+.strip p, .strip ul { margin: 0; }
+.doing { font-weight: 600; }
+.counts, .spend { color: var(--soft); }
+.prs { display: flex; gap: 1em; list-style: none; padding: 0; }
+.prs a { color: #d6ff6a; text-underline-offset: 3px; }
+
+.tip { position: absolute; transform: translate(-50%, 0); max-width: 70vw; padding: 0.4em 0.8em; border-radius: 8px; background: #fff; color: #10122a; font-size: clamp(12px, 1.8vmin, 20px); pointer-events: none; z-index: 3; }
+.tip[hidden] { display: none; }
+
+@media (max-width: 700px) {
+  .top { flex-direction: column; gap: 1vmin; }
+  .clock { text-align: left; }
+  .replay { top: auto; bottom: 30%; }
+  .strip { gap: 0.2em 1em; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .window.working {
-    animation: none;
-    outline: 2px dashed #ffd866;
-  }
-}
-
-.log {
-  background: #080a14;
-  padding: 0.6rem;
-  overflow-x: auto;
-  white-space: pre-wrap;
-}
-
-a {
-  color: #8ab4ff;
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .plane, .plane.fly { display: none; }
+  .working .lamp { opacity: 1; }
 }

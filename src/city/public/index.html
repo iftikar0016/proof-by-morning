@@ -8,14 +8,33 @@
 </head>
 <body>
   <main id="city" class="city">
-    <h1>Proof by morning</h1>
-    <p id="replay" class="replay" hidden></p>
-    <p id="status" class="status">connecting…</p>
+    <svg id="sky" class="sky-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid meet" role="group" aria-label="The night's bugs as a skyline"></svg>
+    <div id="tip" class="tip" role="status" hidden></div>
+    <header class="top">
+      <div class="who">
+        <h1>Proof by morning</h1>
+        <p id="night" class="night"></p>
+      </div>
+      <p id="replay" class="replay" hidden></p>
+      <div class="clock">
+        <p id="clock" class="clock-time">--:--:--</p>
+        <p id="left" class="clock-left"></p>
+      </div>
+    </header>
+    <section id="centre" class="centre" hidden>
+      <p id="big" class="big"></p>
+      <p id="small" class="small"></p>
+    </section>
     <p id="banner" class="banner" hidden></p>
-    <ul id="windows" class="windows"></ul>
-    <p id="totals" class="totals"></p>
-    <ul id="prs" class="prs"></ul>
-    <pre id="log" class="log"></pre>
+    <footer class="foot">
+      <pre id="log" class="log" aria-label="The last log lines"></pre>
+      <div class="strip">
+        <p id="doing" class="doing"></p>
+        <p id="counts" class="counts"></p>
+        <ul id="prs" class="prs"></ul>
+        <p id="spend" class="spend"></p>
+      </div>
+    </footer>
   </main>
   <script type="module" src="/city.js"></script>
 </body>

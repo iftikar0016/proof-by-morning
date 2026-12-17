@@ -1,6 +1,6 @@
 // The city screen's rules (SPEC 10.3), pure: a reducer over the events and a view at a given moment. The browser loads this same file
 // from the build, so nothing here may touch node. Titles and reasons come from outside: they stay plain strings and are never markup.
-import { renderEvent } from "../log/render.js";
+import { renderEvent, stateWords } from "../log/render.js";
 import type { PbmEvent } from "../types.js";
 import { EVENT_TYPES, TERMINAL_STATES } from "../types.js";
 
@@ -36,6 +36,10 @@ export interface CityState {
   readonly currentBug: string | undefined;
   readonly step: string | undefined;
   readonly worker: string | undefined;
+  /** What happens now in plain words, for the strip at the foot of the screen. */
+  readonly doing: string | undefined;
+  readonly startedMs: number | undefined;
+  readonly deadlineMs: number | undefined;
   readonly lastEventMs: number | undefined;
   readonly lastPid: number | undefined;
   readonly ended: Ended | undefined;
@@ -58,6 +62,9 @@ export const initialCityState: CityState = {
   currentBug: undefined,
   step: undefined,
   worker: undefined,
+  doing: undefined,
+  startedMs: undefined,
+  deadlineMs: undefined,
   lastEventMs: undefined,
   lastPid: undefined,
   ended: undefined,
@@ -144,7 +151,22 @@ function timeOf(value: unknown): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-function whoWords(name: string): string {
+const ROLE_DOING: Readonly<Record<string, string>> = {
+  reproducer: "writing a test that shows the bug in",
+  fixer: "writing a fix for",
+  reviewer: "reviewing the fix for",
+};
+
+function tirionDoing(role: string, bug: string | undefined): string {
+  return `Tirion is ${ROLE_DOING[role] ?? "working on"} ${bug ?? "the bug"}`;
+}
+
+function stepDoing(step: string, bug: string | undefined): string {
+  const words = STEP_WORDS[step];
+  return words === undefined ? `Working on ${bug ?? "the night"}` : `Working on ${bug ?? "the night"}: ${words}`;
+}
+
+export function whoWords(name: string): string {
   if (name.startsWith("agent:")) {
     return "the model API";
   }
@@ -187,7 +209,7 @@ function apply(state: CityState, event: PbmEvent, eventMs: number | undefined): 
   let next = state;
   switch (event.type) {
     case "night.started":
-      next = { ...initialCityState, nightId: plain(event.nightId, 40), fake: d.fake === true, log: state.log };
+      next = { ...initialCityState, nightId: plain(event.nightId, 40), fake: d.fake === true, startedMs: eventMs, deadlineMs: timeOf(d.deadlineAt), log: state.log };
       break;
     case "night.resumed": {
       const current = text(d.currentBug);
@@ -200,19 +222,20 @@ function apply(state: CityState, event: PbmEvent, eventMs: number | undefined): 
         waiting: undefined,
         step: undefined,
         worker: undefined,
+        doing: undefined,
         currentBug: current === undefined ? undefined : plain(current, 40),
         resumed: { gapMs: num(d.gapMs) ?? 0, bugsDone: num(d.bugsDone) ?? 0, memoSteps: 0 },
       };
       break;
     }
     case "night.finished":
-      next = { ...state, ended: "finished", busy: {}, paused: undefined, waiting: undefined, currentBug: undefined, step: undefined, worker: undefined };
+      next = { ...state, ended: "finished", busy: {}, paused: undefined, waiting: undefined, currentBug: undefined, step: undefined, worker: undefined, doing: undefined };
       break;
     case "night.stopped":
-      next = { ...state, ended: "stopped", busy: {}, paused: undefined, waiting: undefined, worker: undefined };
+      next = { ...state, ended: "stopped", busy: {}, paused: undefined, waiting: undefined, worker: undefined, doing: undefined };
       break;
     case "night.interrupted":
-      next = { ...state, ended: "interrupted", busy: {}, paused: undefined, waiting: undefined, worker: undefined };
+      next = { ...state, ended: "interrupted", busy: {}, paused: undefined, waiting: undefined, worker: undefined, doing: undefined };
       break;
     case "night.paused":
       next = { ...state, paused: { reason: plain(d.reason, 120) || "the services", sinceMs: timeOf(d.since) ?? eventMs ?? 0 } };
@@ -248,28 +271,29 @@ function apply(state: CityState, event: PbmEvent, eventMs: number | undefined): 
       const done = TERMINAL.has(to);
       next = withKnownBug({ ...state, states: { ...state.states, [key]: to } }, key);
       if (done) {
-        next = { ...next, busy: { ...next.busy, [key]: 0 }, ...(state.currentBug === key ? { currentBug: undefined, step: undefined, worker: undefined } : {}) };
+        next = { ...next, busy: { ...next.busy, [key]: 0 }, ...(state.currentBug === key ? { currentBug: undefined, step: undefined, worker: undefined, doing: undefined } : {}) };
       } else {
         next = { ...next, currentBug: key };
       }
       break;
     }
     case "step.started":
-      next = { ...state, busy: bump(state.busy, key, 1), currentBug: key ?? state.currentBug, step: plain(d.step, 40), worker: STEP_WORDS[plain(d.step, 40)] ?? plain(d.step, 40) };
+      next = { ...state, busy: bump(state.busy, key, 1), currentBug: key ?? state.currentBug, step: plain(d.step, 40), worker: STEP_WORDS[plain(d.step, 40)] ?? plain(d.step, 40), doing: stepDoing(plain(d.step, 40), key ?? state.currentBug) };
       break;
     case "tirion.started":
-      next = { ...state, busy: bump(state.busy, key, 1), currentBug: key ?? state.currentBug, worker: `Tirion, the coding agent (${plain(d.role, 40) || "working"})` };
+      next = { ...state, busy: bump(state.busy, key, 1), currentBug: key ?? state.currentBug, worker: `Tirion, the coding agent (${plain(d.role, 40) || "working"})`, doing: tirionDoing(plain(d.role, 40), key ?? state.currentBug) };
       break;
     case "step.finished":
       next = {
         ...state,
         busy: bump(state.busy, key, -1),
         worker: undefined,
+        doing: undefined,
         resumed: state.resumed !== undefined && d.memo === true ? { ...state.resumed, memoSteps: state.resumed.memoSteps + 1 } : state.resumed,
       };
       break;
     case "tirion.finished":
-      next = { ...state, busy: bump(state.busy, key, -1), worker: undefined, tirionCalls: state.tirionCalls + 1, spendUsd: state.spendUsd + (num(d.costUsd) ?? 0) };
+      next = { ...state, busy: bump(state.busy, key, -1), worker: undefined, doing: undefined, tirionCalls: state.tirionCalls + 1, spendUsd: state.spendUsd + (num(d.costUsd) ?? 0) };
       break;
     case "agent.call":
       next = { ...state, spendUsd: state.spendUsd + (num(d.costUsd) ?? 0) };
@@ -314,6 +338,8 @@ export interface WindowView {
   readonly rank: number;
   readonly title: string;
   readonly state: string;
+  /** The state in words a person reads. */
+  readonly stateText: string;
   /** "black" in a blackout. */
   readonly colour: Colour | "black";
   readonly marker: string;
@@ -340,6 +366,17 @@ export interface CityView {
   readonly killsSurvived: number;
   readonly resumed: CityState["resumed"];
   readonly log: readonly string[];
+  /** The time of the night's clock: now, or the last event once the night is over. */
+  readonly clockMs: number;
+  readonly startedMs: number | undefined;
+  readonly deadlineMs: number | undefined;
+  /** How long nothing was heard (0 when not in a blackout). */
+  readonly blackoutMs: number;
+  readonly doing: string;
+  readonly waitingText: string | undefined;
+  /** The calm line of a finished night; empty while it runs. */
+  readonly resultLine: string;
+  readonly counts: { readonly proven: number; readonly open: number; readonly notFixed: number };
 }
 
 export function durationWords(ms: number): string {
@@ -384,6 +421,7 @@ export function view(state: CityState, nowMs: number, pidAlive: boolean | undefi
       rank: bug.rank,
       title: bug.title,
       state: current,
+      stateText: stateWords(current),
       colour: status === "blackout" ? "black" : look.colour,
       marker: look.marker,
       working: (status === "live" || status === "waiting") && (state.busy[bug.key] ?? 0) > 0,
@@ -400,6 +438,20 @@ export function view(state: CityState, nowMs: number, pidAlive: boolean | undefi
     headline = `waiting for ${state.paused === undefined ? whoWords(waiting.who) : waiting.who}, ${durationWords(waiting.waitedMs)} so far`;
   } else {
     headline = state.currentBug === undefined ? "the night is running" : `working on ${state.currentBug}${state.worker === undefined ? "" : `: ${state.worker}`}`;
+  }
+  const proven = totals.green;
+  let resultLine = "";
+  if (status === "over") {
+    const of = `${proven} of ${totals.bugs} ${totals.bugs === 1 ? "bug" : "bugs"} proven`;
+    resultLine = state.ended === "finished" ? `${of} by morning` : state.ended === "stopped" ? `The night was stopped: ${of}` : `The night was interrupted: ${of} so far`;
+  }
+  let doing = state.doing ?? (state.currentBug === undefined ? "The night is running" : `Working on ${state.currentBug}`);
+  if (status === "idle") {
+    doing = "Waiting for the night to start";
+  } else if (status === "over") {
+    doing = "The night is over";
+  } else if (status === "blackout") {
+    doing = "The power is out";
   }
   return {
     status,
@@ -420,5 +472,13 @@ export function view(state: CityState, nowMs: number, pidAlive: boolean | undefi
     killsSurvived: state.killsSurvived,
     resumed: state.resumed,
     log: state.log,
+    clockMs: status === "over" && state.lastEventMs !== undefined ? state.lastEventMs : nowMs,
+    startedMs: state.startedMs,
+    deadlineMs: state.deadlineMs,
+    blackoutMs: status === "blackout" ? silence : 0,
+    doing,
+    waitingText: waiting === undefined ? undefined : `Waiting for ${state.paused === undefined ? whoWords(waiting.who) : waiting.who}, ${durationWords(waiting.waitedMs)}`,
+    resultLine,
+    counts: { proven, open: totals.dark + totals.red, notFixed: totals.grey + totals.amber },
   };
 }

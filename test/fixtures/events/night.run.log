@@ -8,12 +8,12 @@
 02:00:05  -         triage-agent    triage-agent gave no usable answer: invalid after 2 tries
 02:00:05  -         triage          triage used the plain ranking: the agent's answer was not used
 02:00:06  -         triage          triage ranked 1 bug
-02:00:07  gh-12     bug             queued -> reproducing
+02:00:07  gh-12     bug             waiting its turn -> looking for the bug
 02:00:08  gh-12     reproduce       reproduce started
 02:00:09  gh-12     reproducer a1   Tirion started
 02:00:22  gh-12     reproducer a1   Tirion finished in 13 s ($0.0023)
 02:00:23  gh-12     reproduce       tests fail as the report says: bug reproduced
-02:00:24  gh-12     bug             reproducing -> reproduced
+02:00:24  gh-12     bug             looking for the bug -> bug shown by a test
 02:00:25  gh-12     fixer a2        Tirion started
 02:00:26  -         night           waiting for the model API (529), 40 s so far, next try in 20 s
 02:14:07  gh-12     fixer a2        Tirion finished ($0.5000, exit 0)
@@ -29,7 +29,7 @@
 02:20:47  gh-12     publish         could not label PR #7: 403
 02:20:48  gh-12     night           SonarQube disagrees about PR #7: 2 new issues
 02:20:49  gh-12     night           question for the maintainer drafted: questions/gh-12.md
-02:20:50  gh-12     bug             checking -> published: line one line two  [31mred [0m
+02:20:50  gh-12     bug             fix being checked -> proven and published: line one line two  [31mred [0m
 02:20:51  gh-12     bug             started over from the beginning: the workflow changed
 02:20:52  -         night           night paused, waiting for the services to come back: the model API is down
 02:20:52  -         night           still running, on gh-12, at fix, waiting: the model API is down since 2026-12-18T02:20:52.000Z

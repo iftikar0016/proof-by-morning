@@ -26,7 +26,7 @@ export default tseslint.config(
     // The city screen's page runs in the browser.
     files: ["src/city/public/*.js"],
     languageOptions: {
-      globals: { document: "readonly", EventSource: "readonly", Date: "readonly", JSON: "readonly", setInterval: "readonly" },
+      globals: { document: "readonly", EventSource: "readonly", Date: "readonly", JSON: "readonly", setInterval: "readonly", setTimeout: "readonly", clearTimeout: "readonly", window: "readonly", Element: "readonly" },
     },
   },
 );

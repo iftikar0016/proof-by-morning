@@ -68,6 +68,7 @@ function routes(assets: CityAssets): ReadonlyMap<string, { readonly file: string
     ["/", { file: join(assets.publicDir, "index.html"), type: "text/html; charset=utf-8" }],
     ["/city.css", { file: join(assets.publicDir, "city.css"), type: "text/css; charset=utf-8" }],
     ["/city.js", { file: join(assets.publicDir, "city.js"), type: js }],
+    ["/skyline.js", { file: join(assets.publicDir, "skyline.js"), type: js }],
     ["/state.js", { file: assets.stateJs, type: js }],
     ["/types.js", { file: assets.typesJs, type: js }],
     ["/log/render.js", { file: assets.renderJs, type: js }],
