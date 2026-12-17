@@ -318,6 +318,11 @@ export class OmegaTirionAdapter implements TirionPort {
     });
   }
 
+  /** Releases the supervisor id; Omega allows one live supervisor per id in a process. */
+  dispose(): void {
+    this.supervisor.dispose();
+  }
+
   /** Marks sessions a dead run left as `running` as failed. It does not kill anything: see `killOrphans`. */
   sweepStaleSessions(reason = "orchestrator restarted"): Promise<readonly SubagentSessionRecord[]> {
     return this.supervisor.sweepStaleSessions(reason);
