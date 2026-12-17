@@ -117,6 +117,12 @@ export interface Ledger {
     readonly tirionCalls: number;
     readonly agentCalls: number;
     readonly agentRequests: number;
+    /**
+     * Model calls that were started and not yet settled, by call id: the most each could cost (USD). Written in the
+     * same update as `agentCalls`, replaced by the real cost when the answer is recorded. What a crash leaves here
+     * is counted at its worst case against the spend cap (SPEC 5.7).
+     */
+    readonly agentReserved?: Readonly<Record<string, number>>;
     readonly prsOpened: number;
     readonly spendUsd: {
       readonly agents: number;
