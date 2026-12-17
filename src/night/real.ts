@@ -157,9 +157,6 @@ export async function realProblems(config: PbmConfig, env: NodeJS.ProcessEnv, op
   if (config.sandbox.tests === "local" && !options.allowLocalTests) {
     problems.push('sandbox.tests is "local": tests written by an agent would run unsandboxed on this machine; add --allow-local-tests to accept that');
   }
-  if (config.publish.mode === "draft-pr") {
-    problems.push('publish.mode is "draft-pr", and publishing pull requests is not built yet: use "dry-run"');
-  }
   const keys = missingKeys(config, env);
   if (keys.length > 0) {
     problems.push(`these environment variables are not set: ${keys.join(", ")}`);
@@ -249,7 +246,14 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
     }
     return {
       mode: "real",
-      git: new GitCli({ repoPath: config.target.repoPath, worktreeRoot: join(request.stateDir, "worktrees") }),
+      git: new GitCli({
+        repoPath: config.target.repoPath,
+        worktreeRoot: join(request.stateDir, "worktrees"),
+        helperDir: request.stateDir,
+        github: { owner: config.target.github.owner, repo: config.target.github.repo },
+        // Asked at each push or listing; a dry run never has one, so it can never send it.
+        credentials: () => (config.publish.mode === "draft-pr" ? githubToken : undefined),
+      }),
       // "local" is here only with --allow-local-tests.
       testbox:
         docker ??
@@ -266,6 +270,7 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
         owner: config.target.github.owner,
         repo: config.target.github.repo,
         token: githubToken,
+        onLabelFailure: (number, reason) => request.events.append("pr.label_failed", { number, reason: request.redact(reason) }),
         ...(options.urls?.github === undefined ? {} : { baseUrl: options.urls.github }),
         ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
       }),

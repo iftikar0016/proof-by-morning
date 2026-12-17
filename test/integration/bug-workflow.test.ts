@@ -80,7 +80,7 @@ describe("the bug workflow with fake-tirion, the real git adapter and the real t
     const seqs = w.events().map((e) => e.seq);
     expect(seqs).toEqual([...seqs].sort((a, b) => a - b));
     // SonarQube was asked (a fake one): P5 is a pass
-    expect(prs[0]?.body).toContain("P5: pass:");
+    expect(prs[0]?.body).toContain("| P5 | pass |");
   });
 
   it("with SonarQube disabled the PR body says P5 was not checked, never pass", async () => {
@@ -88,8 +88,8 @@ describe("the bug workflow with fake-tirion, the real git adapter and the real t
     const { output } = await w.run();
     expect(terminalState(output)).toBe("published");
     const body = w.github.prs()[0]?.body ?? "";
-    expect(body).toContain("P5: not checked: SonarQube is disabled in the config");
-    expect(body).not.toContain("P5: pass");
+    expect(body).toContain("| P5 | not checked | not checked: SonarQube is disabled in the config |");
+    expect(body).not.toContain("| P5 | pass");
   });
 
   it("fix-needs-two.json: published after attempt 2, and the fixer prompt of attempt 2 holds the verdict reason of attempt 1 inside a frame", async () => {

@@ -56,11 +56,11 @@ describe("pbm run without --fake: what is checked before anything is written", (
     const code = await main(["run", "--config", world.configPath], { PATH: process.env.PATH ?? "/usr/bin" }, io);
     expect(code).toBe(1);
     const text = err.join("\n");
-    expect(err[0]).toContain("a real run cannot start (6 problem(s))");
-    expect(err).toHaveLength(7);
+    expect(err[0]).toContain("a real run cannot start (5 problem(s))");
+    expect(err).toHaveLength(6);
     expect(err.every((line) => !line.includes("\n"))).toBe(true);
     expect(text).toContain('sandbox.tests is "local"');
-    expect(text).toContain('publish.mode is "draft-pr"');
+    expect(text).not.toContain("publish.mode");
     expect(text).toContain("GITHUB_TOKEN, ANTHROPIC_API_KEY, PBM_TIRION_PROVIDER_KEY, SONAR_TOKEN");
     expect(text).toContain("credentials in its url");
     expect(text).not.toContain("secret-pass");
@@ -204,6 +204,9 @@ describe("a whole real night against local stand-ins (no network)", () => {
     expect(findText(join(world.stateDir, "nights", nightId), "P5: not checked: SonarQube is disabled in the config") || findText(join(world.stateDir, "nights", nightId), "not checked: SonarQube is disabled in the config")).toBe(true);
 
     expect(github.seen.some((seen) => String(seen.headers["authorization"]).includes(KEYS.GITHUB_TOKEN))).toBe(true);
+    // A dry run asks GitHub nothing about pull requests and starts no push (no askpass helper is even written).
+    expect(github.seen.some((seen) => seen.url.includes("/pulls"))).toBe(false);
+    expect(existsSync(join(world.stateDir, "git-askpass.sh"))).toBe(false);
     expect(api.seen.some((seen) => seen.url.startsWith("/v1/messages") && seen.headers["x-api-key"] === KEYS.ANTHROPIC_API_KEY)).toBe(true);
 
     const made = readCalls(calls);

@@ -122,26 +122,117 @@ function prTitle(key: string, title: string): string {
   return `fix: ${key} ${oneLine}`.trim();
 }
 
-function fenced(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}text\n${neutral(text)}\n${fence}`;
+/** The most a PR body may hold (GitHub's own limit is 65,536). The quoted text is cut inside its fence, never after it. */
+export const MAX_BODY_CHARS = 60_000;
+const RED_OUTPUT_LINES = 40;
+const CELL_CHARS = 120;
+
+/** At most `max` UTF-16 code units, never cutting a surrogate pair in two. */
+function cutUnits(text: string, max: number): string {
+  if (text.length <= max) {
+    return text;
+  }
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
 
-function prBody(ctx: StepContext, marker: string, record: VerdictRecord, url: string): string {
-  const rules = record.check.verdict.rules.map((r) => (r.notChecked === true ? `${r.id}: ${r.detail}` : `${r.id}: ${ruleLabel(r)}: ${r.detail}`)).join("\n");
+/** The first `max` lines, and whether any were left out. */
+function firstLines(text: string, max: number): { readonly text: string; readonly cut: boolean } {
+  let end = 0;
+  let seen = 0;
+  while (seen < max) {
+    const next = text.indexOf("\n", end);
+    if (next < 0) {
+      return { text, cut: false };
+    }
+    end = next + 1;
+    seen += 1;
+  }
+  return end >= text.length ? { text, cut: false } : { text: text.slice(0, end - 1), cut: true };
+}
+
+/** Quoted text, neutralised and cut to `maxChars` before the fence closes; the fence is longer than any run of backticks inside. */
+function fenced(text: string, maxChars: number): string {
+  const cleaned = neutral(text);
+  const quoted = cleaned.length > maxChars ? `${cutUnits(cleaned, maxChars)}\n[cut]` : cleaned;
+  const longest = Math.max(0, ...[...quoted.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}text\n${quoted}\n${fence}`;
+}
+
+/** One table cell: one line, no pipe, no link, no tag, no mention. */
+function cell(text: string): string {
+  let out = "";
+  for (const char of neutral(text)) {
+    out += CELL_REPLACEMENTS.get(char) ?? char;
+  }
+  return cutUnits(out.trim(), CELL_CHARS);
+}
+
+const CELL_REPLACEMENTS: ReadonlyMap<string, string> = new Map([
+  ["|", "¦"],
+  ["`", "'"],
+  ["<", "＜"],
+  [">", "＞"],
+  ["[", "［"],
+  ["]", "］"],
+  ["\n", " "],
+  ["\r", " "],
+  ["\t", " "],
+]);
+
+export interface PrBodyInput {
+  readonly marker: string;
+  readonly url: string;
+  readonly rules: readonly { readonly id: string; readonly pass: boolean; readonly detail: string; readonly notChecked?: true }[];
+  readonly redOutput: string;
+  readonly attempt: number;
+  readonly maxAttempts: number;
+  /** The most characters of quoted text; the caller lowers it until the whole body fits (the redaction can lengthen it). */
+  readonly budget: number;
+}
+
+/** The body of the draft PR: the marker first, then the sections of SPEC 6.4 in order. */
+export function buildPrBody(input: PrBodyInput): string {
+  const red = firstLines(input.redOutput, RED_OUTPUT_LINES);
+  const table = [
+    "| Rule | Result | Detail |",
+    "|---|---|---|",
+    ...input.rules.map((r) => `| ${cell(r.id)} | ${r.notChecked === true ? "not checked" : ruleLabel(r)} | ${cell(r.detail)} |`),
+  ];
   return [
-    marker,
+    input.marker,
     "",
-    `Draft fix for ${ctx.key}, written by Proof by Morning. It is a draft: a person must read it before it is merged.`,
-    `Bug report: ${url}`,
+    "## What was wrong",
     "",
-    "Proof (rules P0 to P5, run by code on this fix; quoted text comes from the target's tests):",
-    fenced(rules),
+    `Bug report: ${input.url}`,
     "",
-    "The red test before the fix:",
-    fenced(record.check.verdict.redOutput),
+    "## The new test, red before the fix",
+    "",
+    `Output of the new test on the base commit${red.cut ? ` (cut to ${RED_OUTPUT_LINES} lines)` : ""}; quoted text comes from the target's tests:`,
+    fenced(red.text, input.budget),
+    "",
+    "## Proof rules",
+    "",
+    ...table,
+    "",
+    `Fix attempts: ${input.attempt} of ${input.maxAttempts}.`,
+    "",
+    "A separate reviewer agent read the fix and did not object.",
+    "",
+    "Draft from Proof by Morning. Review before merging.",
   ].join("\n");
+}
+
+/** The body, redacted, at most `MAX_BODY_CHARS` long: the quoted text shrinks until it is, so a fence is never cut off. */
+export function boundedPrBody(input: Omit<PrBodyInput, "budget">, redact: (text: string) => string): string {
+  let budget = 40_000;
+  let body = redact(buildPrBody({ ...input, budget }));
+  while (body.length > MAX_BODY_CHARS && budget > 0) {
+    budget = Math.floor(budget / 2);
+    body = redact(buildPrBody({ ...input, budget }));
+  }
+  return body;
 }
 
 /**
@@ -225,7 +316,17 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
       base: base.baseBranch,
       // Redacted before it is cut and before `@` is changed, and once more after: a key is never cut in two first.
       title: redact(prTitle(ctx.key, redact(bug.title.text))),
-      body: redact(prBody(ctx, marker, proven.record, report.url)),
+      body: boundedPrBody(
+        {
+          marker,
+          url: report.url,
+          rules: proven.record.check.verdict.rules,
+          redOutput: proven.record.check.verdict.redOutput,
+          attempt: proven.attempt,
+          maxAttempts: ctx.config.night.maxFixAttempts,
+        },
+        redact,
+      ),
       labels: [ctx.config.publish.label],
       headSha: sha,
     });
