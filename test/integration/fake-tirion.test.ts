@@ -126,7 +126,22 @@ describe("fake-tirion: prompt, result file and answer file", () => {
     const answerFile = join(t.dir, "out", "a.txt");
     await runFakeTirion({ ...t, cwd: t.work, args: ["--result-file", resultFile, "--output-last-message", answerFile] });
     const ok = JSON.parse(readFileSync(resultFile, "utf8")) as Record<string, unknown>;
-    expect(ok).toMatchObject({ schema_version: 1, exit_code: 0, exit_classification: "success", usage: {}, sandbox_degraded: false, approval_bypass: false });
+    // The fields of a real successful run of Tirion 0.5.0.983.
+    expect(ok).toMatchObject({
+      schema_version: 1,
+      session_id: "sess_0000000000000000",
+      exit_code: 0,
+      exit_classification: "success",
+      turn_ids: ["turn-1"],
+      final_text: "I changed total().\n",
+      stop_reason: "end_turn",
+      tools: { calls: 0, successes: 0, errors: 0, denials: 0 },
+      permissions: { mode: "allow-and-record", auto_approved: 0, denied: 0 },
+      provider: "anthropic",
+      model_steps: 1,
+      sandbox_degraded: false,
+      approval_bypass: false,
+    });
     expect(ok.outcome).toEqual({ status: "completed" });
     expect(ok).not.toHaveProperty("error");
     expect(readFileSync(answerFile, "utf8")).toBe("I changed total().\n");
@@ -135,8 +150,16 @@ describe("fake-tirion: prompt, result file and answer file", () => {
     const failed = JSON.parse(readFileSync(resultFile, "utf8")) as Record<string, unknown>;
     expect(failed).toMatchObject({ schema_version: 1, exit_code: 75, exit_classification: "failure", model_steps: 0 });
     expect(failed.outcome).toEqual({ status: "failed" });
+    expect(failed).toMatchObject({ turn_ids: [], final_text: "" });
     expect(typeof failed.error).toBe("string");
     expect(readFileSync(answerFile, "utf8")).toBe("fake-tirion: done\n");
+  });
+
+  it("puts the --session-id it was given in the result", async () => {
+    const t = setup([{}]);
+    const resultFile = join(t.dir, "r.json");
+    await runFakeTirion({ ...t, cwd: t.work, args: ["--session-id", "pbm-2026-12-18-gh-1-fixer-a1-t1", "--result-file", resultFile] });
+    expect((JSON.parse(readFileSync(resultFile, "utf8")) as { session_id: string }).session_id).toBe("pbm-2026-12-18-gh-1-fixer-a1-t1");
   });
 
   it("writes neither file when the flags are not given", async () => {

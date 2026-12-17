@@ -12,7 +12,7 @@
 //   exit        exit code (default 0)
 //   stdout      object printed as one JSON line
 //   stderr      text written to stderr
-//   result      object written to --result-file (default: a result-json shaped like SPEC 3.11);
+//   result      object written to --result-file (default: a result-json shaped like a real run, SPEC 3.11);
 //               a string is written as is (to test unparseable files); null writes no file
 //   answer      text written to --output-last-message (default: a short sentence); null writes no file
 //   note        ignored; for people reading the script
@@ -33,6 +33,7 @@ const FLAGS = new Map([
   ["--result-file", "resultFile"],
   ["--output-last-message", "answerFile"],
   ["-o", "answerFile"],
+  ["--session-id", "sessionId"],
 ]);
 
 function parseArgs(argv) {
@@ -60,21 +61,29 @@ function fail(message, code) {
   process.exit(code);
 }
 
-function defaultResult(exitCode) {
-  // Shaped like the failed run seen in SPEC 3.11. The status strings of a successful run are not
-  // seen yet (SPEC 3.11, "still unverified"): "completed" and "success" are guesses.
+// The result-json of Tirion 0.5.0.983: a successful run has outcome.status "completed", exit_code 0 and
+// exit_classification "success" (seen in a real run). `usage` is left empty: its shape is not known.
+function defaultResult(exitCode, answer, sessionId) {
   const ok = exitCode === 0;
   return {
     schema_version: 1,
+    session_id: sessionId ?? "sess_0000000000000000",
     outcome: { status: ok ? "completed" : "failed" },
     exit_code: exitCode,
     exit_classification: ok ? "success" : "failure",
-    tools: {},
-    permissions: { mode: "fail-on-ask" },
-    usage: {},
+    turn_ids: ok ? ["turn-1"] : [],
+    final_text: ok ? answer : "",
+    stop_reason: ok ? "end_turn" : "error",
+    tools: { calls: 0, successes: 0, errors: 0, denials: 0 },
+    permissions: { mode: "allow-and-record", auto_approved: 0, denied: 0 },
+    provider: "anthropic",
+    configured_model: "claude-sonnet-5-5",
+    effective_model: "claude-sonnet-5-5",
+    memory_extraction_route: { provider: "anthropic", model: "claude-haiku-5-5" },
     model_steps: ok ? 1 : 0,
     sandbox_degraded: false,
     approval_bypass: false,
+    usage: {},
     ...(ok ? {} : { error: `fake-tirion exited ${exitCode}` }),
   };
 }
@@ -140,12 +149,13 @@ if (hangMs < 0) {
 }
 
 const exitCode = behaviour.exit ?? 0;
+const answer = behaviour.answer ?? "fake-tirion: done\n";
 if (args.resultFile !== undefined && behaviour.result !== null) {
-  const result = behaviour.result ?? defaultResult(exitCode);
+  const result = behaviour.result ?? defaultResult(exitCode, answer, args.sessionId);
   writeOut(args.resultFile, typeof result === "string" ? result : `${JSON.stringify(result, null, 2)}\n`);
 }
 if (args.answerFile !== undefined && behaviour.answer !== null) {
-  writeOut(args.answerFile, behaviour.answer ?? "fake-tirion: done\n");
+  writeOut(args.answerFile, answer);
 }
 if (behaviour.stdout !== undefined) {
   process.stdout.write(`${JSON.stringify(behaviour.stdout)}\n`);
