@@ -95,6 +95,10 @@ export interface BugLedgerEntry {
   };
   /** runs/<night>/questions/<key>.md */
   readonly questionPath?: string;
+  /** Tirion calls made for this bug (reproduce and fixes; exit-75 tries are not counted), for `tirion.maxCallsPerBug`. */
+  readonly tirionCalls?: number;
+  /** When the first Tirion call for this bug was started, for `night.maxMinutesPerBug`. */
+  readonly startedAt?: string;
   readonly updatedAt: string;
 }
 
