@@ -125,6 +125,8 @@ h1 { margin: 0; font-size: clamp(16px, 2.2vmin, 28px); font-weight: 600; letter-
 /* On the dawn sky the result sits on a dark plate, so the text stays readable (at least 4.5:1) whatever the sky is behind it. */
 .finished .big, .finished .small { width: fit-content; max-width: 100%; margin-inline: auto; padding: 0.15em 0.6em; border-radius: 12px; background: rgba(10, 12, 30, 0.8); color: var(--ink); text-shadow: none; }
 .finished .small { margin-top: 0.4em; }
+.finished .top { color: #0a0c1e; text-shadow: none; }
+.finished .top .night, .finished .top .clock-left { color: inherit; opacity: 1; }
 .waiting .big, .live .big { font-size: clamp(18px, 3.4vmin, 44px); }
 
 .banner { position: absolute; left: 50%; top: 22%; transform: translateX(-50%); margin: 0; max-width: 90%; padding: 0.6em 1.4em; border-radius: 12px; background: rgba(20, 30, 20, 0.78); border: 1px solid #9ad45a; color: #e8ffc8; font-size: clamp(16px, 2.4vmin, 30px); text-align: center; }

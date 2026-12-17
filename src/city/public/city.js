@@ -119,7 +119,7 @@ function buildScene(keys, width, height) {
   const strip = isNarrow() ? NARROW_STRIP : GROUND_STRIP;
   const layout = layoutBugs(keys, width, height, strip);
   const dawn = make("g", { opacity: 0 }, "dawn");
-  dawn.append(make("rect", { x: 0, y: 0, width, height: layout.ground + 40, fill: "url(#dawnGrad)" }), make("circle", { cx: width * 0.62, cy: layout.ground - height * 0.2, r: Math.min(width, height) * 0.05 }, "sun"));
+  dawn.append(make("rect", { x: 0, y: 0, width, height: layout.ground + 40, fill: "url(#dawnGrad)" }), make("circle", { cx: width * 0.9, cy: layout.ground - height * 0.48, r: Math.min(width, height) * 0.05 }, "sun"));
   const stars = make("g", {}, "stars");
   for (const s of starField(width, height)) {
     stars.append(make("circle", { cx: s.x, cy: s.y, r: s.r }, `star tw${s.phase}`));
