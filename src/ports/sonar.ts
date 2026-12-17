@@ -6,6 +6,11 @@ export interface SonarCheck {
   readonly newIssues: readonly string[];
   /** Where the answer came from, for example `fake` or `scratch-project`. */
   readonly source: string;
+  /**
+   * Set when nothing was asked because SonarQube is switched off in the config. Then `clean` says nothing: P5 is shown as
+   * "not checked", never as a pass.
+   */
+  readonly notChecked?: string;
 }
 
 /**

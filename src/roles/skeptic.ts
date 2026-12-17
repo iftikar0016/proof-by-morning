@@ -9,7 +9,7 @@ import type { GitPort } from "../ports/git.js";
 import { SonarUnavailableError } from "../ports/sonar.js";
 import type { SonarPort } from "../ports/sonar.js";
 import type { TestBoxPort, TestCaseResult, TestRun } from "../ports/testbox.js";
-import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, REQUIRED, verdict } from "../proof/rules.js";
+import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, P5_DISABLED_DETAIL, REQUIRED, verdict } from "../proof/rules.js";
 import type { ProofVerdict, RuleResult } from "../proof/rules.js";
 import { checkFixPatch, checkTestPatch, patchPaths } from "../proof/tamper.js";
 import type { TamperConfig, Violation } from "../proof/tamper.js";
@@ -184,7 +184,7 @@ export function decideVerdict(
     // Exactly one result for each rule of `verdict` (P0 to P5), and every one of them a pass: an empty list, a missing
     // P5 or a repeated rule is a damaged or hand-made output, not a proof.
     REQUIRED.every((id) => skeptic.verdict.rules.filter((rule) => rule.id === id).length === 1) &&
-    skeptic.verdict.rules.every((rule) => rule.pass);
+    skeptic.verdict.rules.every((rule) => rule.pass && (rule.notChecked !== true || rule.id === "P5"));
   if (!rulesOk) {
     const reason = skeptic.verdict.accepted === true || skeptic.verdict.reason === "proven" ? "the rules and the step output disagree" : skeptic.verdict.reason;
     return { ...base, accepted: false, capped: false, reason };
@@ -353,7 +353,9 @@ export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {
     throw error instanceof SonarUnavailableError ? error : new SonarUnavailableError(error instanceof Error ? error.message.slice(0, 160) : "unknown error", { cause: error });
   }
   const five: RuleResult =
-    checked.clean && checked.newIssues.length === 0
+    checked.notChecked !== undefined
+      ? { id: "P5", pass: true, notChecked: true, detail: P5_DISABLED_DETAIL }
+      : checked.clean && checked.newIssues.length === 0
       ? { id: "P5", pass: true, detail: `SonarQube is clean on ${fixFiles.length} changed file(s) (${checked.source})` }
       : { id: "P5", pass: false, detail: `SonarQube reports ${checked.newIssues.length} new issue(s) (${checked.source})`, evidence: checked.newIssues.slice(0, 10).join("\n") };
   results.push(five);

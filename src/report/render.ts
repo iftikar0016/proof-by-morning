@@ -2,6 +2,7 @@
 // every number, state, key and link is made by this code, never read out of an agent's text. What an agent or a bug report
 // wrote is shown only in two ways: inside a code span or fence (nothing in it is rendered as markup, a link, a heading or a
 // mention), or not at all.
+import { P5_DISABLED_DETAIL } from "../proof/rules.js";
 import { cleanText } from "../proof/vitest-json.js";
 import type { BugKey, BugReport, BugState, Ledger, PbmEvent } from "../types.js";
 import { TERMINAL_STATES } from "../types.js";
@@ -36,6 +37,10 @@ export interface ReportFacts {
   readonly capsHit: readonly string[];
   /** The bugs that were not reproduced, with their reports and the reproducer's reason. */
   readonly unreproduced: readonly { readonly report: BugReport; readonly reason: string }[];
+  /** Warnings the night started with (`night.started`): for instance tests written by an agent run unsandboxed. */
+  readonly warnings: readonly string[];
+  /** SonarQube is off in the config: rule P5 was not checked for any fix. */
+  readonly sonarDisabled: boolean;
 }
 
 const STATES: readonly BugState[] = [
@@ -60,7 +65,18 @@ const STATES: readonly BugState[] = [
 const REPORT_EVENTS = new Set(["agent.call", "agent.unusable", "question.drafted", "night.finished", "night.stopped", "heartbeat"]);
 
 /** The facts of a night, recomputed from the ledger and the event log (SPEC 5.5 `facts`). */
-export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string): ReportFacts {
+export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string, options: { readonly sonarDisabled?: boolean } = {}): ReportFacts {
+  const warnings: string[] = [];
+  for (const event of events) {
+    const found: unknown = event.type === "night.started" ? event.data["warnings"] : undefined;
+    if (Array.isArray(found)) {
+      for (const item of found as unknown[]) {
+        if (typeof item === "string" && !warnings.includes(item)) {
+          warnings.push(item);
+        }
+      }
+    }
+  }
   const counts = Object.fromEntries(STATES.map((state) => [state, 0])) as Record<BugState, number>;
   const bugs: BugFact[] = [];
   const unreproduced: { report: BugReport; reason: string }[] = [];
@@ -104,6 +120,8 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
     spendUsd: { agents: ledger.counters.spendUsd.agents, tirion: ledger.counters.spendUsd.tirion, unmeasuredTirionCalls: ledger.counters.spendUsd.tirionUnmeasuredCalls },
     capsHit: events.filter((event) => event.type === "cap.hit").map((event) => (typeof event.data["cap"] === "string" ? event.data["cap"] : "unknown")),
     unreproduced,
+    warnings,
+    sonarDisabled: options.sonarDisabled === true,
   };
 }
 
@@ -234,6 +252,7 @@ export function factLines(facts: ReportFacts): string[] {
   return [
     `night: ${facts.nightId}${facts.fake ? " (a fake run)" : ""}`,
     `bugs looked at: ${facts.bugs.length}`,
+    ...(facts.sonarDisabled ? [`rule P5 (SonarQube): ${P5_DISABLED_DETAIL}`] : []),
     ...STATES.filter((state) => facts.counts[state] > 0).map((state) => `${STATE_WORDS[state]}: ${facts.counts[state]}`),
     ...facts.bugs.map((bug) => `${bug.key}: ${bugWords(bug)}`),
   ];
@@ -252,6 +271,12 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
   lines.push(`# Morning report: night ${facts.nightId}${facts.fake ? " (FAKE RUN)" : ""}`, "");
   if (facts.fake) {
     lines.push("> **This was a fake run.** Tirion, the model, GitHub and SonarQube were stand-ins from this repository; no real code was changed and no real pull request exists.", "");
+  }
+  for (const warning of facts.warnings) {
+    lines.push(`> **Warning:** ${inlineCode(warning, 400)}`, "");
+  }
+  if (facts.sonarDisabled) {
+    lines.push(`> **Rule P5 was ${P5_DISABLED_DETAIL}.** No fix in this report was checked by SonarQube.`, "");
   }
   if (facts.stopped !== undefined) {
     lines.push(`> **The night was stopped:** ${inlineCode(facts.stopped, 300)}`, "");

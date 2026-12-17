@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SonarDisabled } from "../../src/adapters/sonar-disabled.js";
 import { FakeSonar } from "../../src/fakes/sonar.js";
 import { SonarUnavailableError } from "../../src/ports/sonar.js";
 import type { SonarPort } from "../../src/ports/sonar.js";
@@ -360,6 +361,14 @@ describe("runSkeptic fails closed when what it is given is not usable", () => {
     await expect(skeptic({ ...GOOD, sonar: broken })).rejects.toThrow(/503 from the server/);
     const lying: SonarPort = { listOpenIssues: () => Promise.resolve([]), checkChange: () => Promise.resolve({ clean: true, newIssues: ["x"], source: "odd" }) };
     expect((await skeptic({ ...GOOD, sonar: lying })).rulesPassed).toBe(false);
+  });
+
+  it("P5 with SonarQube disabled: the rules pass, and the rule says it was not checked", async () => {
+    const result = await skeptic({ ...GOOD, sonar: new SonarDisabled() });
+    expect(result.rulesPassed).toBe(true);
+    const five = result.verdict.rules.find((rule) => rule.id === "P5");
+    expect(five).toMatchObject({ id: "P5", pass: true, notChecked: true, detail: "not checked: SonarQube is disabled in the config" });
+    expect(result.verdict.rules.filter((rule) => rule.notChecked === true)).toHaveLength(1);
   });
 
   it("a patch file that is missing, empty or not a patch is rejected on P4", async () => {

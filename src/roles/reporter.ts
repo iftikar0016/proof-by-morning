@@ -3,6 +3,7 @@ import { readEvents } from "../log/events.js";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { holdsSecret, redact as redactPatterns } from "../log/redact.js";
+import { ruleLabel } from "../proof/rules.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { setBugState } from "../state/ledger.js";
 import type { BugState } from "../types.js";
@@ -128,7 +129,7 @@ function fenced(text: string): string {
 }
 
 function prBody(ctx: StepContext, marker: string, record: VerdictRecord, url: string): string {
-  const rules = record.check.verdict.rules.map((r) => `${r.id}: ${r.pass ? "pass" : "FAIL"}: ${r.detail}`).join("\n");
+  const rules = record.check.verdict.rules.map((r) => (r.notChecked === true ? `${r.id}: ${r.detail}` : `${r.id}: ${ruleLabel(r)}: ${r.detail}`)).join("\n");
   return [
     marker,
     "",

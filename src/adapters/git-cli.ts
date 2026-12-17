@@ -536,7 +536,7 @@ export class GitCli implements GitPort {
    * `git remote get-url [--push] --all`. The clone's config is checked first, as for every call.
    */
   async remoteUrls(): Promise<{ readonly fetch: readonly string[]; readonly push: readonly string[] }> {
-    await this.#guardClone();
+    await this.#guardClone(false);
     const lines = async (args: readonly string[]): Promise<string[]> =>
       (await this.#text(this.#repoPath, ["remote", "get-url", ...args, "--", this.#remote])).split("\n").filter((line) => line !== "");
     return { fetch: await lines(["--all"]), push: await lines(["--push", "--all"]) };

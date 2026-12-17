@@ -47,6 +47,8 @@ export interface RunOptions {
   readonly mode: "fake" | "real";
   /** Start a new night even if the current one is not finished. */
   readonly newNight: boolean;
+  /** Lines a person must see before anything else: they go into `night.started` and so into the report. */
+  readonly warnings?: readonly string[];
   /** Aborted by SIGINT or SIGTERM (reason: `InterruptSignal`): ends the run with exit 130, the night saved for the next run. */
   readonly signal?: AbortSignal;
 }
@@ -843,7 +845,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
     if (registered === undefined) {
       throw new Error(`night ${nightId} has no ledger`);
     }
-    announce(events, registered, resuming, options.mode, config, previousPid);
+    announce(events, registered, resuming, options.mode, config, previousPid, options.warnings ?? []);
     announced = true;
     // Orphans of any night of this state folder, then the moves the ledger holds and the log lacks, all after the announcement
     // (which is what a refused run never gets to) and before any work.
@@ -918,11 +920,12 @@ async function loadCurrent(store: LedgerStore, current: string, newNight: boolea
 }
 
 /** `night.started` (the first event of a night, which says whether it is fake) or `night.resumed`. */
-function announce(events: EventLog, ledger: Ledger, resuming: boolean, mode: "fake" | "real", config: PbmConfig, previousPid: number | undefined): void {
+function announce(events: EventLog, ledger: Ledger, resuming: boolean, mode: "fake" | "real", config: PbmConfig, previousPid: number | undefined, warnings: readonly string[]): void {
   const started = (late: boolean): void => {
     events.append("night.started", {
       ...(late ? recoveredData(ledger.startedAt) : {}),
       mode,
+      ...(warnings.length > 0 ? { warnings } : {}),
       fake: mode === "fake",
       baseSha: ledger.baseSha,
       configHash: ledger.configHash,

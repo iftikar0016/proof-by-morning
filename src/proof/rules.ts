@@ -16,7 +16,16 @@ export interface RuleResult {
   readonly pass: boolean;
   readonly detail: string;
   readonly evidence?: string;
+  /** Only P5 may carry it: the rule was not run because SonarQube is off. It does not block, and it is never shown as a pass. */
+  readonly notChecked?: true;
 }
+
+/** The word a rule is shown with: `not checked` is never `pass`. */
+export function ruleLabel(rule: Pick<RuleResult, "pass" | "notChecked">): string {
+  return rule.notChecked === true ? "not checked" : rule.pass ? "pass" : "FAIL";
+}
+
+export const P5_DISABLED_DETAIL = "not checked: SonarQube is disabled in the config";
 
 export interface ProofVerdict {
   readonly accepted: boolean;
@@ -329,7 +338,7 @@ export const REQUIRED: readonly RuleId[] = ["P0", "P1", "P2", "P3", "P4", "P5"];
  */
 export function verdict(attempt: number, results: readonly RuleResult[], info: VerdictInfo = {}): ProofVerdict {
   const rules = [...results].sort((a, b) => compareCodeUnits(a.id, b.id));
-  const firstFailing = rules.find((r) => !r.pass);
+  const firstFailing = rules.find((r) => !r.pass || (r.notChecked === true && r.id !== "P5"));
   const absent = REQUIRED.filter((id) => rules.filter((r) => r.id === id).length !== 1);
   let accepted = firstFailing === undefined && absent.length === 0;
   let reason = "proven";

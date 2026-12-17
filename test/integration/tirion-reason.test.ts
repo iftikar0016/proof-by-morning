@@ -71,7 +71,7 @@ describe("tirion.finished carries the outcome and the reason", () => {
     };
     await produce(ctx, spec);
     const event = w.events().find((e) => e.type === "tirion.finished");
-    return (event?.data ?? {}) as Record<string, unknown>;
+    return event?.data ?? {};
   }
 
   it("a failed call that left its edits: the permission request is named", async () => {

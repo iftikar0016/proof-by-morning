@@ -69,7 +69,7 @@ describe("buildFacts", () => {
 });
 
 describe("the facts and the table in plain words", () => {
-  const proven = (key: string, reason: string): BugLedgerEntry => bugEntry(key, "publish_skipped_cap", { reason });
+  const proven = (key: BugKey, reason: string): BugLedgerEntry => bugEntry(key, "publish_skipped_cap", { reason });
   const ledger = ledgerOf([
     proven("gh-1", "publish.mode is dry-run: the commit was built, nothing was pushed"),
     proven("gh-2", "the night already opened 5 draft PRs"),

@@ -25,6 +25,7 @@ const rule = z.strictObject({
   pass: z.boolean(),
   detail: z.string(),
   evidence: z.string().optional(),
+  notChecked: z.literal(true).optional(),
 }) as unknown as z.ZodType<RuleResult>;
 const proofVerdict = z.strictObject({
   accepted: z.boolean(),

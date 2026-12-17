@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, verdict } from "../../../src/proof/rules.js";
+import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, P5_DISABLED_DETAIL, ruleLabel, verdict } from "../../../src/proof/rules.js";
 import type { RuleResult } from "../../../src/proof/rules.js";
 import type { Violation } from "../../../src/proof/tamper.js";
 import { run } from "../../helpers/runs.js";
@@ -13,6 +13,30 @@ const BASE: readonly Row[] = [
   [A, "three", "passed"],
 ];
 const baseline = run(BASE);
+
+describe("P5 when SonarQube is disabled", () => {
+  const pass = (id: RuleResult["id"]): RuleResult => ({ id, pass: true, detail: "ok" });
+  const notChecked: RuleResult = { id: "P5", pass: true, notChecked: true, detail: P5_DISABLED_DETAIL };
+
+  it("says not checked, never pass", () => {
+    expect(P5_DISABLED_DETAIL).toBe("not checked: SonarQube is disabled in the config");
+    expect(ruleLabel(notChecked)).toBe("not checked");
+    expect(ruleLabel(pass("P1"))).toBe("pass");
+    expect(ruleLabel({ id: "P1", pass: false, detail: "x" })).toBe("FAIL");
+  });
+
+  it("does not block a proof, which is accepted with the rule kept as not checked", () => {
+    const proof = verdict(1, [pass("P0"), pass("P1"), pass("P2"), pass("P3"), pass("P4"), notChecked]);
+    expect(proof.accepted).toBe(true);
+    expect(proof.rules.find((r) => r.id === "P5")).toEqual(notChecked);
+  });
+
+  it("is allowed for P5 only: any other rule that claims it was not checked rejects the proof", () => {
+    const proof = verdict(1, [pass("P0"), { ...pass("P1"), notChecked: true }, pass("P2"), pass("P3"), pass("P4"), pass("P5")]);
+    expect(proof.accepted).toBe(false);
+    expect(proof.reason).toMatch(/^P1:/);
+  });
+});
 
 describe("P0: the baseline is green", () => {
   it("passes a green suite and says how many tests pass", () => {

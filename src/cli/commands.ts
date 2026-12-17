@@ -8,6 +8,9 @@ import { redactorFor } from "../log/redact.js";
 import { runNight, summaryLines } from "../night/driver.js";
 import { classifyFailure, describeError } from "../night/failures.js";
 import { realSources } from "../night/sources.js";
+import type { PortsFactory } from "../night/ports.js";
+import { prepareRealPorts, RealPreflightError, realRunWarnings } from "../night/real.js";
+import type { RealOptions } from "../night/real.js";
 import { runSetup, TIRION_PROVIDER_KEY_VARIABLE } from "../night/tirion-settings.js";
 import { rankCandidates } from "../roles/triage.js";
 import { cleanText } from "../proof/vitest-json.js";
@@ -34,14 +37,6 @@ export const stdIo: Io = {
   out: (line) => writeAll(1, `${line}\n`),
   err: (line) => writeAll(2, `${line}\n`),
 };
-
-/** What a run without `--fake` would need that is not built yet (docs/SPEC.md 15.5). It is never silently replaced by a fake. */
-export const NOT_BUILT: readonly string[] = [
-  "publishing to GitHub (task 13)",
-  "the SonarQube check (task 12)",
-  "the Docker test box (task 15)",
-  "the health check of the real services (task 12)",
-];
 
 /** Redacted whole first, then made one line and cut, then redacted again at the edge: a secret is never cut in two before it is looked for. */
 function safeLine(redact: (text: string) => string, text: string): string {
@@ -83,6 +78,8 @@ export function joinNewlineRuns(text: string): string {
 export interface MainOptions {
   readonly signal?: AbortSignal;
   readonly sources?: Sources;
+  /** For tests only: stand-ins for the services of a real run. */
+  readonly real?: Omit<RealOptions, "allowLocalTests">;
 }
 
 /**
@@ -112,12 +109,32 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     if (command.name === "triage") {
       return await triage(loaded.config, options.sources ?? realSources(loaded.config, env), io, redact);
     }
-    if (!command.fake) {
-      io.err(`pbm: running without --fake is not possible yet: ${NOT_BUILT.join(", ")} are not built. Nothing was started and nothing was written; a fake run needs --fake.`);
-      return 1;
+    let makePorts: PortsFactory;
+    let warnings: string[] = [];
+    if (command.fake) {
+      makePorts = await prepareFakePorts(loaded.config, env);
+    } else {
+      try {
+        makePorts = await prepareRealPorts(loaded.config, env, { ...options.real, allowLocalTests: command.allowLocalTests });
+      } catch (error) {
+        if (!(error instanceof RealPreflightError)) {
+          throw error;
+        }
+        io.err(`pbm: a real run cannot start (${error.problems.length} problem(s)); nothing was started and nothing was written:`);
+        for (const problem of error.problems) {
+          io.err(`  - ${safeLine(redact, problem)}`);
+        }
+        return 1;
+      }
+      warnings = realRunWarnings(loaded.config);
+      for (const warning of warnings) {
+        io.err(safeLine(redact, warning));
+      }
     }
-    const makePorts = await prepareFakePorts(loaded.config, env);
-    const result = await runNight({ config: loaded.config, configHash: loaded.hash, makePorts, env }, { mode: "fake", newNight: command.newNight, ...(options.signal === undefined ? {} : { signal: options.signal }) });
+    const result = await runNight(
+      { config: loaded.config, configHash: loaded.hash, makePorts, env },
+      { mode: command.fake ? "fake" : "real", newNight: command.newNight, ...(warnings.length === 0 ? {} : { warnings }), ...(options.signal === undefined ? {} : { signal: options.signal }) },
+    );
     for (const line of result.lines) {
       io.out(safeLine(redact, line));
     }
