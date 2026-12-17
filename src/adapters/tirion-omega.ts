@@ -2,7 +2,7 @@
 // started through pbm-guard so it cannot outlive this process.
 import { constants, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { cp } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -52,6 +52,14 @@ export function tirionHome(config: Pick<PbmConfig, "tirion">, baseDir: string = 
   return resolve(baseDir, config.tirion.home);
 }
 
+const SYSTEM_PATH = ["/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+
+/** `node` and `npx` of the Node that runs this process, then the system folders: never the user's own PATH. */
+export function tirionPath(nodeExecutable: string = process.execPath): string {
+  const folder = dirname(nodeExecutable);
+  return [folder, ...SYSTEM_PATH.filter((entry) => entry !== folder)].join(":");
+}
+
 function formatUsd(usd: number): string {
   return String(Math.round(usd * 10_000) / 10_000);
 }
@@ -91,6 +99,7 @@ export function tirionEnv(
   env.TIRION_DISABLE_TELEMETRY = "1";
   env.TIRION_DISABLE_UPDATE_CHECK = "1";
   env.TIRION_DISABLE_SELF_UPDATE = "1";
+  env.PATH = tirionPath();
   env.TERM = "dumb";
   env.NO_COLOR = "1";
   if (extra.guardPidfile !== undefined) {

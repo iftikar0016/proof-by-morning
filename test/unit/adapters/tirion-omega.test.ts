@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   mapTirionStatus,
@@ -6,6 +7,7 @@ import {
   tirionArgs,
   tirionEnv,
   tirionHome,
+  tirionPath,
   tirionSessionId,
 } from "../../../src/adapters/tirion-omega.js";
 import { configSchema } from "../../../src/config/schema.js";
@@ -117,6 +119,7 @@ describe("tirionEnv", () => {
         "NO_COLOR",
         "PBM_GUARD_PARENT_PID",
         "PBM_GUARD_PIDFILE",
+        "PATH",
         "PBM_TIRION_PROVIDER_KEY",
         "TERM",
         "TIRION_DISABLE_SELF_UPDATE",
@@ -153,6 +156,17 @@ describe("tirionEnv", () => {
     expect(env.TIRION_VORTEX_TOKEN).toBe("vortex-token");
     expect(env.PBM_GUARD_PIDFILE).toBe("/guards/x.json");
     expect(env.PBM_GUARD_PARENT_PID).toBe("4242");
+  });
+
+  it("sets PATH to the folder of the running Node and the system folders, never the user's own", () => {
+    expect(env.PATH).toBe(tirionPath());
+    expect(env.PATH?.split(":")[0]).toBe(dirname(process.execPath));
+    expect(env.PATH).toContain("/usr/bin");
+    expect(env.PATH).not.toContain("/Users/someone");
+    const own = tirionEnv({ ...parent, PATH: "/home/me/bin:/opt/mine" }, config, 10);
+    expect(own.PATH).not.toContain("/opt/mine");
+    expect(tirionPath("/opt/node/bin/node")).toBe("/opt/node/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+    expect(tirionPath("/usr/bin/node")).toBe("/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin");
   });
 
   it("leaves the guard variables out when it is not given a pidfile or a parent pid", () => {
