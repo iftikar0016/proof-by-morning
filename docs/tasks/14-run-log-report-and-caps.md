@@ -35,6 +35,7 @@ A log a person can read at 7 a.m., a full morning report, a night that stops on 
 - E2e bad key: 401 on the first triage call → `night.stopped`, exit 5, no Tirion call made.
 - Three 400s in a row on different calls → `night.stopped` with reason naming the model configuration.
 - Spend: a logical call with two 529s and a 200 adds only the 200's usage; a refusal plus its retry adds both.
+- Redaction does not eat ordinary text: a variable whose name looks secret but whose value is not (`SSH_KEY_PATH=/Users/me/.ssh/id`, `KEY_ROTATION=2026-12-17`, `KEYBOARD_LAYOUT=published`) must not blank out paths, dates or states, and the fixed parts our own code writes (the PR marker, states, bug keys, night ids, event types) are never redacted. The listed variables are always treated as secrets.
 
 ## Done when
 

@@ -31,6 +31,7 @@ The hackathon's restart test, automated: kill the process mid-job, restart, and 
 - Kill during an outage wait inside the agent wrapper: after restart the wait starts again from zero (it is not stored), and the bug finishes once the stub recovers.
 - A second `pbm run` while the first is alive exits 3.
 - SIGINT during `fix`: exit 130, `night.interrupted` logged, lock released, no fake-tirion left; restart finishes the night.
+- The log and the ledger agree after every kill. The ledger is written before the event, so a kill in between loses the event, and the driver skips a bug that is already final: killed right after the PR was recorded, a night ends `published` with no `bug.state` to `published` and no `pr.opened`. On resume, every move the ledger holds and the log does not is appended once, marked `recovered: true`. Test it by stopping exactly between the two writes, for each final state.
 
 ## Done when
 
