@@ -25,6 +25,7 @@
 - With the stub provider answering 401: the night stops with `night.stopped`, exit code 5, and a report saying the model key was refused.
 - Running `pbm run --fake` again on the finished night does nothing and exits 0.
 - `pbm status` prints the bug and its state.
+- Infrastructure failures are bounded per bug: a bug whose step keeps failing for an infrastructure reason while the tool's health check passes ends `errored` after 3 failures in a row at the same step, with the reason, and the night goes on to the next bug. The count is in the ledger, so a restart does not reset it, and a step that finishes does.
 
 ## Done when
 
