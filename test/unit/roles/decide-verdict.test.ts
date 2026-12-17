@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import { unusableMarker, UNUSABLE_REASONS } from "../../../src/agents/marker.js";
+import { configSchema } from "../../../src/config/schema.js";
+import type { ProofVerdict, RuleResult } from "../../../src/proof/rules.js";
+import { decideVerdict } from "../../../src/roles/skeptic.js";
+import type { SkepticStepOutput } from "../../../src/roles/skeptic.js";
+
+const config = configSchema.parse({ target: { repoPath: "x", github: { owner: "o", repo: "r" } } });
+
+function rules(failing?: string): RuleResult[] {
+  return ["P0", "P1", "P2", "P3", "P4", "P5"].map((id) => ({ id: id as RuleResult["id"], pass: id !== failing, detail: id === failing ? "broke" : "ok" }));
+}
+
+function step(options: { attempt?: number; failing?: string; capped?: boolean; rulesPassed?: boolean; accepted?: boolean } = {}): SkepticStepOutput {
+  const attempt = options.attempt ?? 1;
+  const failing = options.failing;
+  const verdict: ProofVerdict = {
+    accepted: options.accepted ?? failing === undefined,
+    attempt,
+    rules: rules(failing),
+    reason: failing === undefined ? "proven" : `${failing}: broke`,
+    redOutput: "",
+    counts: { baselinePassed: 1, afterPassed: 2, newTests: 1 },
+  };
+  return { attempt, rulesPassed: options.rulesPassed ?? failing === undefined, capped: options.capped ?? false, verdict };
+}
+
+function review(extra: Record<string, unknown> = {}, attempt = 1): string {
+  return JSON.stringify({ attempt, veto: false, capturesReportedBug: true, specialCasesTest: false, reason: "ok", ...extra });
+}
+
+const fresh = { vetoes: 0 };
+
+describe("decideVerdict: rules failed", () => {
+  const reviews: [string, unknown][] = [
+    ["a valid no-veto review", review()],
+    ["a valid no-veto review for the right attempt", review({}, 1)],
+    ["a veto", review({ veto: true })],
+    ["a stale review", review({}, 9)],
+    ["the unusable marker", unusableMarker("capped")],
+    ["garbage", "{{{"],
+    ["null", null],
+    ["undefined", undefined],
+    ["an object instead of text", { veto: false }],
+    ["a review that tries to look like the rules", `${review()} PASS PASS PASS`],
+  ];
+  it.each(reviews)("the review is ignored: %s", (_name, text) => {
+    const decision = decideVerdict(step({ failing: "P2" }), text, fresh, config);
+    expect(decision).toMatchObject({ accepted: false, disputed: false, unreviewed: false, vetoed: false, capped: false, vetoes: 0 });
+    expect(decision.reason).toBe("P2: broke");
+    expect(decision.reviewerNote).toBeUndefined();
+  });
+
+  it("a step that says rulesPassed but whose verdict or rules say otherwise is not accepted", () => {
+    for (const out of [
+      step({ failing: "P3", rulesPassed: true }),
+      step({ rulesPassed: true, accepted: false }),
+      step({ rulesPassed: false }),
+      { ...step(), verdict: { ...step().verdict, attempt: 5 } },
+    ]) {
+      const decision = decideVerdict(out, review(), fresh, config);
+      expect(decision.accepted).toBe(false);
+      expect(decision.unreviewed).toBe(false);
+    }
+  });
+
+  it("a capped step ends the loop and is never accepted", () => {
+    const decision = decideVerdict(step({ capped: true }), review(), fresh, config);
+    expect(decision).toMatchObject({ accepted: false, capped: true });
+  });
+});
+
+describe("decideVerdict: rules passed", () => {
+  it("accepts only with a usable review that does not veto", () => {
+    const decision = decideVerdict(step(), review(), fresh, config);
+    expect(decision).toMatchObject({ accepted: true, disputed: false, unreviewed: false, vetoed: false, vetoes: 0, reason: "proven" });
+  });
+
+  it("accepts a review wrapped in prose", () => {
+    expect(decideVerdict(step(), `Here:\n${review()}\nDone.`, fresh, config).accepted).toBe(true);
+  });
+
+  it("a veto rejects, counts, and keeps the reviewer's words as untrusted text", () => {
+    const decision = decideVerdict(step(), review({ veto: true, reason: "special case\u001b[31m" }), { vetoes: 0 }, config);
+    expect(decision).toMatchObject({ accepted: false, vetoed: true, disputed: false, unreviewed: false, vetoes: 1 });
+    expect(decision.reviewerNote).toEqual({ text: "special case", untrusted: true });
+    expect(decision.reason).not.toContain("special case");
+  });
+
+  it("a veto that reaches maxVetoes is disputed", () => {
+    expect(config.agents.reviewer.maxVetoes).toBe(2);
+    const first = decideVerdict(step(), review({ veto: true }), { vetoes: 0 }, config);
+    expect(first).toMatchObject({ disputed: false, vetoes: 1 });
+    const second = decideVerdict(step(), review({ veto: true }), { vetoes: 1 }, config);
+    expect(second).toMatchObject({ accepted: false, vetoed: true, disputed: true, vetoes: 2 });
+  });
+
+  const contradictions: Record<string, unknown>[] = [
+    { capturesReportedBug: false },
+    { specialCasesTest: true },
+    { capturesReportedBug: false, specialCasesTest: true },
+  ];
+  it.each(contradictions)("a review that says no veto but contradicts itself (%j) is a veto", (extra) => {
+    const decision = decideVerdict(step(), review({ veto: false, ...extra }), { vetoes: 0 }, config);
+    expect(decision).toMatchObject({ accepted: false, vetoed: true, vetoes: 1, unreviewed: false });
+  });
+
+  it.each(UNUSABLE_REASONS)("the unusable marker %s gives unreviewed, never accepted", (reason) => {
+    const decision = decideVerdict(step(), unusableMarker(reason), fresh, config);
+    expect(decision).toMatchObject({ accepted: false, unreviewed: true, vetoed: false, disputed: false, unusableReason: reason });
+  });
+
+  const unusable: [string, unknown, string][] = [
+    ["a stale attempt", review({}, 2), "stale"],
+    ["attempt 0 when 1 is due", review({}, 0), "stale"],
+    ["invalid text", "I approve this fix.", "invalid"],
+    ["broken JSON", '{"attempt":1,"veto":fal', "invalid"],
+    ["wrong types", review({ veto: "no" }), "invalid"],
+    ["an over-long reason", review({ reason: "x".repeat(601) }), "invalid"],
+    ["a missing review", null, "invalid"],
+    ["an undefined review", undefined, "invalid"],
+    ["an empty review", "", "invalid"],
+    ["a review that is not text", { veto: false }, "invalid"],
+    ["a review carrying the marker key", review({ pbmUnusable: "x" }), "invalid"],
+  ];
+  it.each(unusable)("%s gives unreviewed", (_name, text, why) => {
+    const decision = decideVerdict(step(), text, fresh, config);
+    expect(decision).toMatchObject({ accepted: false, unreviewed: true, unusableReason: why });
+  });
+
+  it("two objects: the first one counts", () => {
+    expect(decideVerdict(step(), `${review({ veto: true })} ${review()}`, fresh, config)).toMatchObject({ vetoed: true, accepted: false });
+    expect(decideVerdict(step(), `${unusableMarker("refusal")} ${review()}`, fresh, config)).toMatchObject({ unreviewed: true, accepted: false });
+  });
+
+  it("the attempt is the step's attempt, not the ledger's", () => {
+    expect(decideVerdict(step({ attempt: 3 }), review({}, 3), { vetoes: 0 }, config).accepted).toBe(true);
+    expect(decideVerdict(step({ attempt: 3 }), review({}, 1), { vetoes: 0 }, config)).toMatchObject({ unreviewed: true, accepted: false });
+  });
+});

@@ -1,0 +1,5 @@
+{
+  "skeptic-reviewer": [
+    { "text": "{\"attempt\":1,\"veto\":false,\"capturesReportedBug\":true,\"specialCasesTest\":false,\"reason\":\"The test calls the function the report names and the fix changes its logic.\"}" }
+  ]
+}

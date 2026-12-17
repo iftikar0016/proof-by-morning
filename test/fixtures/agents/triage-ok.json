@@ -1,0 +1,5 @@
+{
+  "triage-agent": [
+    { "text": "{\"duplicates\":[[\"gh-3\",\"gh-9\"]],\"severity\":{\"gh-3\":\"high\",\"gh-9\":\"high\",\"gh-5\":\"low\"},\"notes\":{\"gh-3\":\"Crashes on empty input.\"}}" }
+  ]
+}

@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { readUnusableMarker, unusableMarker, UNUSABLE_REASONS } from "../../../src/agents/marker.js";
+import { parseAgentJson, reporterOutputSchema, reviewerOutputSchema, triageOutputSchema } from "../../../src/agents/schemas.js";
+
+const review = { attempt: 2, veto: false, capturesReportedBug: true, specialCasesTest: false, reason: "fine" };
+const triage = { duplicates: [["gh-3", "gh-9"]], severity: { "gh-3": "high" }, notes: { "gh-3": "short" } };
+
+describe("parseAgentJson", () => {
+  it("reads a valid object", () => {
+    expect(parseAgentJson(JSON.stringify(review), reviewerOutputSchema)).toEqual({ ok: true, value: review });
+  });
+
+  it("finds the object inside prose and a code fence", () => {
+    const text = `Here is my answer:\n\`\`\`json\n${JSON.stringify(review)}\n\`\`\`\nHope that helps {really}.`;
+    expect(parseAgentJson(text, reviewerOutputSchema)).toEqual({ ok: true, value: review });
+  });
+
+  it("takes the first of two objects", () => {
+    const other = { ...review, veto: true };
+    expect(parseAgentJson(`${JSON.stringify(review)} and ${JSON.stringify(other)}`, reviewerOutputSchema)).toEqual({ ok: true, value: review });
+  });
+
+  it("is not fooled by braces and quotes inside strings", () => {
+    const tricky = { ...review, reason: 'a } brace, a " quote and a \\ backslash {' };
+    expect(parseAgentJson(JSON.stringify(tricky), reviewerOutputSchema)).toEqual({ ok: true, value: tricky });
+  });
+
+  it("skips prose in braces that is not JSON", () => {
+    expect(parseAgentJson(`{note} ${JSON.stringify(review)}`, reviewerOutputSchema)).toEqual({ ok: true, value: review });
+  });
+
+  it("does not take an object inside a broken one for the answer", () => {
+    const broken = `{"outer": 1, "inner": ${JSON.stringify(review)},}`;
+    expect(parseAgentJson(broken, reviewerOutputSchema)).toEqual({ ok: false, reason: "not_json" });
+  });
+
+  it("reports missing, not_json and schema", () => {
+    expect(parseAgentJson("no object here", reviewerOutputSchema)).toEqual({ ok: false, reason: "missing" });
+    expect(parseAgentJson("", reviewerOutputSchema)).toEqual({ ok: false, reason: "missing" });
+    expect(parseAgentJson('{"veto": tru', reviewerOutputSchema)).toEqual({ ok: false, reason: "not_json" });
+    expect(parseAgentJson("[1,2,3] {", reviewerOutputSchema)).toEqual({ ok: false, reason: "not_json" });
+    expect(parseAgentJson('{"veto": true}', reviewerOutputSchema)).toEqual({ ok: false, reason: "schema" });
+  });
+
+  it("is quick on text with very many braces", () => {
+    const started = Date.now();
+    expect(parseAgentJson("{".repeat(200_000), reviewerOutputSchema)).toEqual({ ok: false, reason: "not_json" });
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("wrong types are a schema failure, never coerced", () => {
+    for (const bad of [{ veto: "false" }, { veto: 0 }, { attempt: "2" }, { attempt: 1.5 }, { attempt: -1 }, { capturesReportedBug: null }]) {
+      expect(parseAgentJson(JSON.stringify({ ...review, ...bad }), reviewerOutputSchema)).toEqual({ ok: false, reason: "schema" });
+    }
+  });
+
+  it("refuses over-long fields instead of cutting them", () => {
+    expect(parseAgentJson(JSON.stringify({ ...review, reason: "x".repeat(600) }), reviewerOutputSchema).ok).toBe(true);
+    expect(parseAgentJson(JSON.stringify({ ...review, reason: "x".repeat(601) }), reviewerOutputSchema)).toEqual({ ok: false, reason: "schema" });
+    expect(parseAgentJson(JSON.stringify({ ...triage, notes: { "gh-3": "x".repeat(201) } }), triageOutputSchema)).toEqual({ ok: false, reason: "schema" });
+    expect(parseAgentJson(JSON.stringify({ summary: "x".repeat(1201), questions: [] }), reporterOutputSchema)).toEqual({ ok: false, reason: "schema" });
+    expect(parseAgentJson(JSON.stringify({ summary: "ok", questions: [{ key: "gh-1", body: "x".repeat(1501) }] }), reporterOutputSchema)).toEqual({ ok: false, reason: "schema" });
+  });
+
+  it("triage: keys must be bug keys and groups need two", () => {
+    expect(parseAgentJson(JSON.stringify(triage), triageOutputSchema).ok).toBe(true);
+    expect(parseAgentJson(JSON.stringify({ ...triage, duplicates: [["gh-3"]] }), triageOutputSchema).ok).toBe(false);
+    expect(parseAgentJson(JSON.stringify({ ...triage, severity: { "../x": "high" } }), triageOutputSchema).ok).toBe(false);
+    const proto = parseAgentJson('{"duplicates":[],"severity":{"__proto__":"high"}}', triageOutputSchema);
+    if (proto.ok) {
+      expect(Object.hasOwn(proto.value.severity, "__proto__")).toBe(false);
+      expect(Object.getPrototypeOf(proto.value.severity)).toBe(Object.prototype);
+    }
+    expect(({} as Record<string, unknown>)["high"]).toBeUndefined();
+    expect(parseAgentJson(JSON.stringify({ ...triage, severity: { "gh-3": "urgent" } }), triageOutputSchema).ok).toBe(false);
+  });
+
+  it("keeps only the fields the schema names", () => {
+    const parsed = parseAgentJson(JSON.stringify({ ...review, extra: "x" }), reviewerOutputSchema);
+    expect(parsed).toEqual({ ok: true, value: review });
+  });
+});
+
+describe("unusable marker", () => {
+  it.each(UNUSABLE_REASONS)("round-trips %s", (reason) => {
+    expect(readUnusableMarker(unusableMarker(reason))).toBe(reason);
+  });
+
+  it("is found when wrapped in prose, and an unknown reason counts as invalid", () => {
+    expect(readUnusableMarker('sure: {"pbmUnusable":"capped"}')).toBe("capped");
+    expect(readUnusableMarker('{"pbmUnusable":"fine"}')).toBe("invalid");
+    expect(readUnusableMarker('{"pbmUnusable":null}')).toBe("invalid");
+  });
+
+  it("is not found in ordinary text", () => {
+    expect(readUnusableMarker(JSON.stringify(review))).toBeUndefined();
+    expect(readUnusableMarker("nothing")).toBeUndefined();
+  });
+});

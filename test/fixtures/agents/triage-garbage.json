@@ -1,0 +1,6 @@
+{
+  "triage-agent": [
+    { "text": "I looked at the reports and they all seem related. {not json at all" },
+    { "text": "Sorry, here is a list: gh-3, gh-9" }
+  ]
+}

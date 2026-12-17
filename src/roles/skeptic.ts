@@ -1,5 +1,9 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { readUnusableMarker } from "../agents/marker.js";
+import type { UnusableReason } from "../agents/marker.js";
+import { parseAgentJson, reviewerOutputSchema } from "../agents/schemas.js";
+import type { PbmConfig } from "../config/schema.js";
 import type { GitPort } from "../ports/git.js";
 import type { SonarPort } from "../ports/sonar.js";
 import type { TestBoxPort, TestCaseResult, TestRun } from "../ports/testbox.js";
@@ -8,7 +12,7 @@ import type { ProofVerdict, RuleResult } from "../proof/rules.js";
 import { checkFixPatch, checkTestPatch, patchPaths } from "../proof/tamper.js";
 import type { TamperConfig, Violation } from "../proof/tamper.js";
 import { cleanText } from "../proof/vitest-json.js";
-import type { BugReport, Untrusted } from "../types.js";
+import type { BugLedgerEntry, BugReport, Untrusted } from "../types.js";
 import { compareCodeUnits } from "../util/compare.js";
 
 /**
@@ -123,6 +127,102 @@ function countPassed(run: TestRun): number {
 
 function excerpt(text: string | undefined, worktree: string): string {
   return cleanText(text ?? "").split(worktree).join("<worktree>").slice(0, 2048);
+}
+
+/** What the `skeptic` step hands on (SPEC 5.2). */
+export interface SkepticStepOutput {
+  readonly attempt: number;
+  readonly rulesPassed: boolean;
+  readonly capped: boolean;
+  readonly verdict: ProofVerdict;
+}
+
+export interface VerdictDecision {
+  readonly attempt: number;
+  readonly accepted: boolean;
+  readonly disputed: boolean;
+  readonly unreviewed: boolean;
+  readonly capped: boolean;
+  readonly vetoed: boolean;
+  /** Written by our code. */
+  readonly reason: string;
+  /** The bug's veto count after this decision. */
+  readonly vetoes: number;
+  /** The reviewer's own words, for the next Fixer attempt: untrusted, so it goes inside the frame of the fixer prompt. */
+  readonly reviewerNote?: Untrusted;
+  /** Why no usable review was had (logged as `review.unusable`), when `unreviewed`. */
+  readonly unusableReason?: UnusableReason;
+}
+
+const MAX_NOTE_CHARS = 600;
+
+/**
+ * The `verdict` of SPEC 5.2, pure. Acceptance needs both: every rule passed on this attempt, and a usable review of this
+ * attempt that does not veto. The reviewer can only turn a yes into a no, and its absence is also a no:
+ * - rules failed (or the step was capped, or its output contradicts itself): the review is not even read;
+ * - rules passed, review missing, damaged, for another attempt or the wrapper's unusable marker: `unreviewed`;
+ * - a review that vetoes, or contradicts itself (no veto but the test does not capture the bug, or the fix special-cases
+ *   the test): a veto, counted, and `disputed` once the count reaches `agents.reviewer.maxVetoes`.
+ */
+export function decideVerdict(
+  skeptic: SkepticStepOutput,
+  reviewText: unknown,
+  entry: Pick<BugLedgerEntry, "vetoes">,
+  config: Pick<PbmConfig, "agents">,
+): VerdictDecision {
+  const { attempt } = skeptic;
+  const base = { attempt, disputed: false, unreviewed: false, vetoed: false, vetoes: entry.vetoes };
+  if (skeptic.capped === true) {
+    return { ...base, accepted: false, capped: true, reason: "a cap was hit before the rules could be checked" };
+  }
+  const rulesOk =
+    skeptic.rulesPassed === true &&
+    skeptic.verdict.accepted === true &&
+    skeptic.verdict.attempt === attempt &&
+    skeptic.verdict.rules.every((rule) => rule.pass);
+  if (!rulesOk) {
+    const reason = skeptic.verdict.accepted === true || skeptic.verdict.reason === "proven" ? "the rules and the step output disagree" : skeptic.verdict.reason;
+    return { ...base, accepted: false, capped: false, reason };
+  }
+
+  const unreviewed = (why: UnusableReason): VerdictDecision => ({
+    ...base,
+    accepted: false,
+    capped: false,
+    unreviewed: true,
+    reason: `rules passed, but there is no usable review (${why})`,
+    unusableReason: why,
+  });
+  if (typeof reviewText !== "string") {
+    return unreviewed("invalid");
+  }
+  const marker = readUnusableMarker(reviewText);
+  if (marker !== undefined) {
+    return unreviewed(marker);
+  }
+  const parsed = parseAgentJson(reviewText, reviewerOutputSchema);
+  if (!parsed.ok) {
+    return unreviewed("invalid");
+  }
+  const review = parsed.value;
+  if (review.attempt !== attempt) {
+    return unreviewed("stale");
+  }
+  const veto = review.veto || !review.capturesReportedBug || review.specialCasesTest;
+  if (!veto) {
+    return { ...base, accepted: true, capped: false, reason: skeptic.verdict.reason };
+  }
+  const vetoes = entry.vetoes + 1;
+  return {
+    ...base,
+    accepted: false,
+    capped: false,
+    vetoed: true,
+    disputed: vetoes >= config.agents.reviewer.maxVetoes,
+    vetoes,
+    reason: `rules passed, but the reviewer vetoed attempt ${attempt}`,
+    reviewerNote: untrusted(cut(cleanText(review.reason), MAX_NOTE_CHARS)),
+  };
 }
 
 export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {

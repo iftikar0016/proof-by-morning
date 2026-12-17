@@ -1,0 +1,6 @@
+{
+  "skeptic-reviewer": [
+    { "text": "{\"attempt\":1,\"veto\":true,\"capturesReportedBug\":true,\"specialCasesTest\":true,\"reason\":\"The fix returns the value the test expects for that one input.\"}" },
+    { "text": "{\"attempt\":2,\"veto\":true,\"capturesReportedBug\":false,\"specialCasesTest\":false,\"reason\":\"The test does not use the input from the report.\"}" }
+  ]
+}

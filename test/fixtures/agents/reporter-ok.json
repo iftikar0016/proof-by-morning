@@ -1,0 +1,5 @@
+{
+  "reporter-agent": [
+    { "text": "{\"summary\":\"Most of the backlog was reproduced and fixed with a proof; one report needs more detail.\",\"questions\":[{\"key\":\"gh-12\",\"body\":\"Thank you for the report. Which version were you using, and what input triggered the error?\"}]}" }
+  ]
+}

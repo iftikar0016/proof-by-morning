@@ -317,7 +317,11 @@ export class MeteredMemoProvider implements ModelProvider {
         }
         const verdict = this.judge(attempt.response, attempt.text, request, check);
         if (verdict === "ok") {
-          await writeMemo(file, key, { text: attempt.text });
+          try {
+            await writeMemo(file, key, { text: attempt.text });
+          } catch {
+            // The memo only saves a later call: an answer that was paid for is not thrown away because it cannot be kept.
+          }
           report({ usageReported: attempt.usageReported, tries, usable: true });
           return { content: attempt.text };
         }

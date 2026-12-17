@@ -1,0 +1,6 @@
+{
+  "skeptic-reviewer": [
+    { "text": "{\"attempt\":7,\"veto\":false,\"capturesReportedBug\":true,\"specialCasesTest\":false,\"reason\":\"An answer for an earlier pass.\"}" },
+    { "text": "{\"attempt\":7,\"veto\":false,\"capturesReportedBug\":true,\"specialCasesTest\":false,\"reason\":\"An answer for an earlier pass.\"}" }
+  ]
+}
