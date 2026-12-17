@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { GitPort } from "../ports/git.js";
 import type { SonarPort } from "../ports/sonar.js";
 import type { TestBoxPort, TestCaseResult, TestRun } from "../ports/testbox.js";
-import { newTests, p0, p1, p2, p3, p4, verdict } from "../proof/rules.js";
+import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, verdict } from "../proof/rules.js";
 import type { ProofVerdict, RuleResult } from "../proof/rules.js";
 import { checkFixPatch, checkTestPatch, patchPaths } from "../proof/tamper.js";
 import type { TamperConfig, Violation } from "../proof/tamper.js";
@@ -180,6 +180,7 @@ export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {
   const redRun = await testbox.run(paths.worktree, { only: testFiles, timeoutMs: input.testTimeoutMs });
   const added = newTests(testFiles, redRun, baseline);
   const one = p1(redRun, added, testFiles);
+  const p1Index = results.length;
   results.push(one);
   if (!one.pass) {
     info.redOutput = excerpt(one.evidence, paths.worktree);
@@ -209,6 +210,25 @@ export async function runSkeptic(input: SkepticInput): Promise<SkepticResult> {
   const three = p3(baseline, afterRun, now);
   results.push(two, three, p4([]));
   if (!two.pass || !three.pass) {
+    return finish();
+  }
+
+  // The control for P1: B + T again, the whole suite, the same command as with the fix, so that the fix is
+  // the only difference. A test that was red by chance, or only when run alone, is not red now.
+  await git.freshWorktree(paths.worktree, input.baseSha);
+  let again: RuleResult;
+  try {
+    await git.applyPatch(paths.worktree, paths.testPatch);
+    const controlRun = await testbox.run(paths.worktree, { timeoutMs: input.testTimeoutMs });
+    again = p1Control(baseline, controlRun, red);
+  } catch (error) {
+    if (error instanceof Error && error.name !== "GitError") {
+      throw error;
+    }
+    again = fail("P1", `red once, but it could not be confirmed that the test is reliable: the control run could not be set up: ${error instanceof Error ? error.message.slice(0, 160) : "unknown error"}`);
+  }
+  results[p1Index] = mergeP1(one, again);
+  if (!again.pass) {
     return finish();
   }
 

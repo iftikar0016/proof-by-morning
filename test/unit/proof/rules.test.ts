@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newTests, p0, p1, p2, p3, p4, verdict } from "../../../src/proof/rules.js";
+import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, verdict } from "../../../src/proof/rules.js";
 import type { RuleResult } from "../../../src/proof/rules.js";
 import type { Violation } from "../../../src/proof/tamper.js";
 import { run } from "../../helpers/runs.js";
@@ -199,6 +199,65 @@ describe("P3: nothing else broke", () => {
   it("does not use a baseline that is itself unusable", () => {
     expect(p3(run([...BASE, [A, "four", "failed"]]), after, fresh).pass).toBe(false);
     expect(p3({ ok: false, timedOut: false, files: [], tests: [], problem: "bad" }, after, fresh).pass).toBe(false);
+  });
+});
+
+describe("P1 control: red again without the fix", () => {
+  const redTest = { file: NEW, name: "fresh", status: "failed" as const, failure: { kind: "assertion" as const, message: "AssertionError" } };
+  const again = (rows: readonly Row[], extra: Parameters<typeof run>[1] = {}) => p1Control(baseline, run([...BASE, ...rows], extra), [redTest]);
+
+  it("passes when the red test is red by assertion again and the baseline tests pass again", () => {
+    const result = again([[NEW, "fresh", "failed", "assertion"]]);
+    expect(result).toMatchObject({ id: "P1", pass: true });
+    expect(result.detail).toContain("red again without the fix");
+  });
+
+  const UNRELIABLE: readonly [string, readonly Row[], RegExp][] = [
+    ["the test passes this time (a marker file, a clock, a lone run)", [[NEW, "fresh", "passed"]], /the test is unreliable, not the fix: .*fresh/],
+    ["the test is missing this time", [], /the test is unreliable, not the fix/],
+    ["the test fails with an error this time, not an assertion", [[NEW, "fresh", "failed", "error"]], /the test is unreliable, not the fix/],
+    ["the test is skipped this time", [[NEW, "fresh", "skipped"]], /the test is unreliable, not the fix/],
+  ];
+  it.each(UNRELIABLE)("rejects when %s", (_label, rows, detail) => {
+    const result = again(rows);
+    expect(result.pass).toBe(false);
+    expect(result.id).toBe("P1");
+    expect(result.detail).toMatch(detail);
+    expect(result.detail).not.toMatch(/the fix is wrong/);
+  });
+
+  it("counts duplicates: two red tests of one name need two red tests again", () => {
+    const twice = p1Control(baseline, run([...BASE, [NEW, "fresh", "failed", "assertion"]]), [redTest, redTest]);
+    expect(twice.pass).toBe(false);
+  });
+
+  it("rejects when a test that passed in the baseline does not pass again: the suite is unreliable", () => {
+    const flaky = p1Control(baseline, run([[A, "one", "passed"], [A, "two", "passed"], [A, "three", "failed", "error"], [NEW, "fresh", "failed", "assertion"]]), [redTest]);
+    expect(flaky.pass).toBe(false);
+    expect(flaky.detail).toMatch(/the suite is unreliable, not the fix: 1 test\(s\) that passed in the baseline.*three/);
+    const missing = p1Control(baseline, run([[A, "one", "passed"], [NEW, "fresh", "failed", "assertion"]]), [redTest]);
+    expect(missing.detail).toMatch(/2 test\(s\) that passed in the baseline/);
+  });
+
+  const UNUSABLE: readonly [string, Parameters<typeof run>[1]][] = [
+    ["a timeout", { timedOut: true }],
+    ["a problem with the report", { problem: "no report was written" }],
+    ["a load error", { files: [{ file: NEW, loadError: "x" }] }],
+  ];
+  it.each(UNUSABLE)("rejects an unusable control run: %s", (_label, extra) => {
+    const result = again([[NEW, "fresh", "failed", "assertion"]], extra);
+    expect(result.pass).toBe(false);
+    expect(result.detail).toMatch(/could not be confirmed that the test is reliable/);
+  });
+
+  it("mergeP1 keeps one P1: the first result if it failed, else the control's if it failed, else both joined", () => {
+    const first = { id: "P1" as const, pass: true, detail: "red before", evidence: "AssertionError" };
+    const control = { id: "P1" as const, pass: true, detail: "red again" };
+    expect(mergeP1(first, control)).toEqual({ id: "P1", pass: true, detail: "red before; red again", evidence: "AssertionError" });
+    const bad = { id: "P1" as const, pass: false, detail: "unreliable" };
+    expect(mergeP1(first, bad)).toBe(bad);
+    const failedFirst = { id: "P1" as const, pass: false, detail: "not red" };
+    expect(mergeP1(failedFirst, control)).toBe(failedFirst);
   });
 });
 

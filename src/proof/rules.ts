@@ -242,6 +242,68 @@ export function p3(baseline: TestRun, after: TestRun, tests: readonly TestCaseRe
   return result("P3", true, `${afterPassed} tests pass: the ${basePassed} of the baseline and ${tests.length} new`);
 }
 
+/**
+ * The control for P1: the same full suite, run again at `B + T` without the fix, must show the test that was
+ * red in P1 red again, by assertion, and every test that passed in the baseline passing again. It is
+ * reported as P1, so a test that was red once (a marker file, a clock, the order of files, a lone run
+ * against a full one) and passes on the second try without any fix is rejected as unreliable.
+ * The reason says the test or the suite is unreliable, not that the fix is wrong.
+ */
+export function p1Control(baseline: TestRun, control: TestRun, red: readonly TestCaseResult[]): RuleResult {
+  const bad = unusable(control, "the control run without the fix");
+  if (bad !== undefined) {
+    return result("P1", false, `red once, but it could not be confirmed that the test is reliable: ${bad}`);
+  }
+  const failedByAssertion = new Map<string, number>();
+  for (const test of control.tests) {
+    if (test.status === "failed" && test.failure?.kind === "assertion") {
+      failedByAssertion.set(keyOf(test), (failedByAssertion.get(keyOf(test)) ?? 0) + 1);
+    }
+  }
+  const notRedAgain: TestCaseResult[] = [];
+  for (const test of red) {
+    const left = failedByAssertion.get(keyOf(test)) ?? 0;
+    if (left > 0) {
+      failedByAssertion.set(keyOf(test), left - 1);
+    } else {
+      notRedAgain.push(test);
+    }
+  }
+  if (notRedAgain.length > 0) {
+    return result("P1", false, `the test is unreliable, not the fix: it was red in the first run but is not red by assertion when the whole suite runs again without the fix: ${show(notRedAgain, 1)}. Write a test that fails every time on the unfixed code`);
+  }
+  const wasPassing = new Map<string, number>();
+  for (const test of baseline.tests.filter((t) => t.status === "passed")) {
+    wasPassing.set(keyOf(test), (wasPassing.get(keyOf(test)) ?? 0) + 1);
+  }
+  const passingNow = new Map<string, number>();
+  for (const test of control.tests.filter((t) => t.status === "passed")) {
+    passingNow.set(keyOf(test), (passingNow.get(keyOf(test)) ?? 0) + 1);
+  }
+  const flaky: { file: string; name: string }[] = [];
+  for (const [key, count] of wasPassing) {
+    if ((passingNow.get(key) ?? 0) < count) {
+      const [file = "", name = ""] = key.split("\0");
+      flaky.push({ file, name });
+    }
+  }
+  if (flaky.length > 0) {
+    return result("P1", false, `the suite is unreliable, not the fix: ${flaky.length} test(s) that passed in the baseline do not pass when the suite runs again with only the test patch, for example ${show(flaky, 1)}`);
+  }
+  return result("P1", true, "red again without the fix, and the rest of the suite is unchanged");
+}
+
+/** Joins the first P1 result (red before the fix) with its control: one P1 in the verdict, passing only if both pass. */
+export function mergeP1(first: RuleResult, control: RuleResult): RuleResult {
+  if (!first.pass) {
+    return first;
+  }
+  if (!control.pass) {
+    return control;
+  }
+  return result("P1", true, `${first.detail}; ${control.detail}`, first.evidence);
+}
+
 /** P4: no tampering; `violations` come from both tamper checks. */
 export function p4(violations: readonly Violation[]): RuleResult {
   if (violations.length === 0) {

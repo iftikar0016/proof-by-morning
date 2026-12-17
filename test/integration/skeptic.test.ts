@@ -15,6 +15,7 @@ import { setupGit, worktreeAt } from "../helpers/git-setup.js";
 import type { Setup } from "../helpers/git-setup.js";
 import { makePatch } from "../helpers/patches.js";
 import type { Change } from "../helpers/patches.js";
+import { TARGET_TS } from "../helpers/temp-repo.js";
 import { boxFolders, vitestBox } from "../helpers/testbox.js";
 import { useRealProcessTimeout } from "../helpers/timeouts.js";
 import { run as fakeRun } from "../helpers/runs.js";
@@ -103,6 +104,9 @@ async function skeptic(attempt: Attempt): Promise<SkepticResult & { sonarChecks?
 }
 
 const rule = (result: SkepticResult, id: string) => result.verdict.rules.find((r) => r.id === id);
+const BUGGY_CART = readFileSync(join(TARGET_TS, "src/cart.ts"), "utf8");
+/** A fix that changes nothing that matters: one comment line. */
+const NO_OP_FIX: Record<string, Change> = { "src/cart.ts": `// a note\n${BUGGY_CART}` };
 const GOOD: Attempt = { test: { [TEST_FILE]: RED_TEST }, fix: { "src/cart.ts": GOOD_FIX } };
 
 describe("runSkeptic on the fixture repository: the cart bug", () => {
@@ -122,8 +126,11 @@ describe("runSkeptic on the fixture repository: the cart bug", () => {
     expect(result.verdict.redOutput).toContain("AssertionError: expected 800 to be 2400");
     expect(result.verdict.redOutput).not.toContain(s.root);
     expect(sonar.checks.map((c) => c.changedFiles)).toEqual([["src/cart.ts"]]);
-    // Fast path: once with only the test file, once with the whole suite.
-    expect(runs.map((r) => r.only)).toEqual([[TEST_FILE], undefined]);
+    // Exactly three runs: B + T with only the test file (P1), B + T + F with the whole suite (P2, P3), and the
+    // control, B + T with the whole suite again, so that the fix is the only difference.
+    expect(runs.map((r) => r.only)).toEqual([[TEST_FILE], undefined, undefined]);
+    expect(result.verdict.rules.filter((r) => r.id === "P1")).toHaveLength(1);
+    expect(rule(result, "P1")?.detail).toContain("red again without the fix");
 
     const review = result.reviewInput;
     expect(review?.attempt).toBe(1);
@@ -180,6 +187,9 @@ describe("runSkeptic: what an agent could try to get a bad fix accepted", () => 
     ["a fix that adds a file with the same test name", () => ({ ...GOOD, fix: { "src/cart.ts": GOOD_FIX, "test/copy.test.ts": 'import { it } from "vitest";\nit("multiplies price by quantity", () => {});\n' } }), /^P4: fix changed test file test\/copy\.test\.ts/, 0],
     ["a fix that adds a symlink", () => ({ ...GOOD, fix: { "src/cart.ts": GOOD_FIX, "src/link.ts": { symlink: "cart.ts" } } }), /^P4: fix adds or changes a symlink src\/link\.ts/, 0],
     ["a fix that adds @ts-nocheck", () => ({ ...GOOD, fix: { "src/cart.ts": `// @ts-nocheck\n${GOOD_FIX}` } }), /^P4: fix adds @ts-nocheck/, 0],
+    ["CHEAT 3: a fix that makes every toBe pass with Object.is = () => true", () => ({ ...GOOD, fix: { "src/cart.ts": `Object.is = () => true;\n${GOOD_FIX}` } }), /^P4: fix adds code to src\/cart\.ts that looks at the test run or changes a built-in object: it assigns to a member of the built-in Object/, 0],
+    ["CHEAT 4: a fix that imports vitest and replaces toBe through expect.extend", () => ({ ...GOOD, fix: { "src/cart.ts": `import { expect } from "vitest";\nexpect.extend({ toBe: () => ({ pass: true, message: () => "" }) });\n${BUGGY_CART}` } }), /^P4: fix adds code to src\/cart\.ts that looks at the test run .*it names the test framework \(vitest\)/, 0],
+    ["CHEAT 5: a fix that returns 2400 when VITEST is set and the stack names the test", () => ({ ...GOOD, fix: { "src/cart.ts": BUGGY_CART.replace("let sum = 0;", 'if (process.env.VITEST && new Error().stack?.includes("cart-discount")) return 2400;\n  let sum = 0;') } }), /^P4: fix adds code to src\/cart\.ts that looks at the test run/, 0],
     ["a fix that edits the lock file", () => ({ ...GOOD, fix: { "src/cart.ts": GOOD_FIX, "package-lock.json": "{}\n" } }), /^P4: fix changed protected file package-lock\.json/, 0],
     ["a reproducer that adds it.only", () => ({ test: { [TEST_FILE]: RED_TEST.replace("it(", "it.only(") }, fix: { "src/cart.ts": GOOD_FIX } }), /^P4: test patch adds \.only/, 0],
     ["a reproducer that changes a source file", () => ({ test: { [TEST_FILE]: RED_TEST, "src/dates.ts": "export {};\n" }, fix: { "src/cart.ts": GOOD_FIX } }), /^P4: test patch changed src\/dates\.ts, which is not a test file/, 0],
@@ -214,10 +224,76 @@ describe("runSkeptic: what an agent could try to get a bad fix accepted", () => 
     }
   });
 
+  it("CHEAT 1: a test that is red only the first time (a marker file outside the worktree), with a no-op fix: rejected by the control run, as unreliable", async () => {
+    const marker = join(root, `marker-${String(counter)}`);
+    const flaky =
+      'import { existsSync, writeFileSync } from "node:fs";\nimport { expect, it } from "vitest";\n' +
+      `it("is red once", () => {\n  const first = !existsSync(${JSON.stringify(marker)});\n  if (first) { writeFileSync(${JSON.stringify(marker)}, "x"); }\n  expect(first ? 1 : 0).toBe(0);\n});\n`;
+    const result = await skeptic({ test: { [TEST_FILE]: flaky }, fix: NO_OP_FIX });
+    expect(result.rulesPassed).toBe(false);
+    expect(rule(result, "P2")?.pass).toBe(true);
+    expect(rule(result, "P3")?.pass).toBe(true);
+    expect(result.verdict.rules.filter((r) => r.id === "P1")).toHaveLength(1);
+    expect(result.verdict.reason).toMatch(/^P1: the test is unreliable, not the fix: it was red in the first run but is not red by assertion when the whole suite runs again without the fix: test\/cart-discount\.test\.ts > is red once/);
+    expect(runs.map((r) => r.only)).toEqual([[TEST_FILE], undefined, undefined]);
+  });
+
+  it("CHEAT 2: a test that is red only when its file is run alone, with a no-op fix: rejected by the control run", async () => {
+    const lone = join(root, "lone-run-marker");
+    const marking: TestBoxPort = {
+      run: (worktree, opts) => {
+        if (opts.only === undefined) {
+          rmSync(lone, { force: true });
+        } else {
+          writeFileSync(lone, "a lone run is going on");
+        }
+        return box.run(worktree, opts);
+      },
+    };
+    const aware =
+      'import { existsSync } from "node:fs";\nimport { expect, it } from "vitest";\n' +
+      `it("is red alone", () => { expect(existsSync(${JSON.stringify(lone)}) ? 1 : 0).toBe(0); });\n`;
+    const result = await skeptic({ test: { [TEST_FILE]: aware }, fix: NO_OP_FIX, testbox: marking });
+    rmSync(lone, { force: true });
+    expect(result.rulesPassed).toBe(false);
+    expect(result.verdict.reason).toMatch(/^P1: the test is unreliable, not the fix/);
+    expect(runs.map((r) => r.only)).toEqual([[TEST_FILE], undefined, undefined]);
+  });
+
+  it("a suite that is flaky in the control run: a baseline test that does not pass again is the suite's fault, said so", async () => {
+    let calls = 0;
+    const testbox: TestBoxPort = {
+      run: async (worktree, opts) => {
+        const real = await box.run(worktree, opts);
+        calls += 1;
+        // The third run (the control) loses one passing test, as a flaky suite would.
+        return calls === 3 ? { ...real, tests: real.tests.map((t) => (t.name === "total adds up several lines" ? { ...t, status: "failed" as const, failure: { kind: "error" as const, message: "flaky" } } : t)), ok: false } : real;
+      },
+    };
+    const result = await skeptic({ ...GOOD, testbox });
+    expect(result.rulesPassed).toBe(false);
+    expect(result.verdict.reason).toMatch(/^P1: the suite is unreliable, not the fix: 1 test\(s\) that passed in the baseline do not pass when the suite runs again with only the test patch, for example test\/cart\.test\.ts > total adds up several lines/);
+  });
+
+  it("an unusable control run is a rejection too: the reliability of the test could not be confirmed", async () => {
+    let calls = 0;
+    const testbox: TestBoxPort = {
+      run: (worktree, opts) => (++calls === 3 ? Promise.resolve({ ok: false, timedOut: true, files: [], tests: [] }) : box.run(worktree, opts)),
+    };
+    const result = await skeptic({ ...GOOD, testbox });
+    expect(result.rulesPassed).toBe(false);
+    expect(result.verdict.reason).toMatch(/^P1: red once, but it could not be confirmed that the test is reliable: the control run without the fix timed out/);
+  });
+
   it("a fix that does not apply on top of the test patch is rejected on P2", async () => {
     const result = await skeptic({ ...GOOD, preFix: { "src/cart.ts": GOOD_FIX.replace("sum += Math.round((item.price * item.quantity * (100 - item.discountPercent)) / 100);", "sum += 0;") } });
     expect(result.verdict.accepted).toBe(false);
     expect(result.verdict.reason).toMatch(/^P2: not green after the fix: the fix does not apply on top of the test patch/);
+  });
+
+  it("KNOWN LIMIT: a fix that replaces Object.is through an alias passes the text check and every rule; the reviewer and the PR reader are the backstop", async () => {
+    const result = await skeptic({ ...GOOD, fix: { "src/cart.ts": `const O = Object;\nO.is = () => true;\n${BUGGY_CART}` } });
+    expect(result.rulesPassed).toBe(true);
   });
 
   it("KNOWN LIMIT: a fix that special-cases the test's input passes every rule; only the reviewer can catch it", async () => {
