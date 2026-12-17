@@ -31,6 +31,15 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["status", "--new"])).toThrow(UsageError);
   });
 
+  it("reads city with its options", () => {
+    expect(parseArgs(["city"])).toEqual({ name: "city", config: DEFAULT_CONFIG, port: 4321 });
+    expect(parseArgs(["city", "--night", "2026-01-02-2", "--port=0", "--replay", "10", "--config=p.json"])).toEqual({ name: "city", config: "p.json", night: "2026-01-02-2", port: 0, replay: 10 });
+    expect(parseArgs(["city", "--night=n1", "--replay=0.5"])).toMatchObject({ night: "n1", replay: 0.5 });
+    for (const argv of [["city", "--port"], ["city", "--port", "12a"], ["city", "--port", "70000"], ["city", "--night="], ["city", "--replay", "0"], ["city", "--replay", "x"], ["city", "--fake"], ["run", "--port", "1"], ["status", "--night", "n"]]) {
+      expect(() => parseArgs(argv), argv.join(" ")).toThrow(UsageError);
+    }
+  });
+
   it("refuses what it does not know, with one line", () => {
     for (const argv of [[], ["go"], ["run", "--nope"], ["run", "extra"], ["run", "--config"], ["run", "--config="], ["run", "--config", ""]]) {
       const attempt = (): unknown => parseArgs(argv);
