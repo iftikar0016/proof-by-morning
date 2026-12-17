@@ -63,6 +63,11 @@ export interface GitCliOptions {
    * another machine whatever the clone's config says.
    */
   readonly localRemoteOnly?: boolean;
+  /**
+   * Only `resolve` and `listFiles` work, and nothing is written: no worktree root is made, no `pbm-tmp` in the clone. The
+   * clone's config is checked all the same. `worktreeRoot` is not used.
+   */
+  readonly readOnly?: boolean;
 }
 
 /** An absolute path of a folder that exists, and nothing git could read as a host, a scheme or a remote helper. */
@@ -242,6 +247,7 @@ export class GitCli implements GitPort {
   readonly #worktreeRoot: string;
   readonly #remote: string;
   readonly #localOnly: boolean;
+  readonly #readOnly: boolean;
   readonly #git: string;
   /** `<clone>/.git/pbm-tmp`, set by the first `#guardClone`. */
   #tmp: string | undefined;
@@ -249,11 +255,14 @@ export class GitCli implements GitPort {
   constructor(options: GitCliOptions) {
     const repoPath = assertAbsolutePath("repo path", options.repoPath);
     const root = assertAbsolutePath("worktree root", options.worktreeRoot);
-    mkdirSync(root, { recursive: true });
-    const realRoot = realpathSync(root);
-    const realRepo = realpathSync(repoPath);
-    if (realRepo === realRoot || realRepo.startsWith(`${realRoot}/`)) {
-      throw new UnsafeGitInputError("worktree root", "it contains the repository");
+    this.#readOnly = options.readOnly === true;
+    if (!this.#readOnly) {
+      mkdirSync(root, { recursive: true });
+      const realRoot = realpathSync(root);
+      const realRepo = realpathSync(repoPath);
+      if (realRepo === realRoot || realRepo.startsWith(`${realRoot}/`)) {
+        throw new UnsafeGitInputError("worktree root", "it contains the repository");
+      }
     }
     const remote = options.remote ?? "origin";
     assertRemoteName(remote);
@@ -304,7 +313,10 @@ export class GitCli implements GitPort {
    * the allow-list (SPEC 12.6). Git reads that config for every command, including `worktree add`
    * (checkout runs smudge filters) and `push`/`ls-remote` (ssh, credential helpers).
    */
-  async #guardClone(): Promise<string> {
+  async #guardClone(write = true): Promise<string> {
+    if (write && this.#readOnly) {
+      throw new UntrustedWorktreeError(this.#repoPath, "this adapter was made read-only");
+    }
     const gitDir = join(this.#repoPath, ".git");
     let stat: Stats;
     try {
@@ -315,9 +327,11 @@ export class GitCli implements GitPort {
     if (!stat.isDirectory()) {
       throw new UntrustedWorktreeError(this.#repoPath, "the clone's .git is not a plain folder");
     }
-    this.#tmp = this.#privateTmp(realpathSync(gitDir));
+    if (!this.#readOnly) {
+      this.#tmp = this.#privateTmp(realpathSync(gitDir));
+    }
     // Run from our own worktree root with an explicit file: no repository is discovered or read for this.
-    const listing = await this.#run(this.#worktreeRoot, ["config", "--file", join(gitDir, "config"), "--list", "-z"]);
+    const listing = await this.#run(this.#readOnly ? dirname(this.#repoPath) : this.#worktreeRoot, ["config", "--file", join(gitDir, "config"), "--list", "-z"]);
     const bad = firstDisallowedConfigKey(parseConfigList(listing.stdout.toString("utf8")));
     if (bad !== undefined) {
       throw new UntrustedCloneConfigError(bad);
@@ -413,7 +427,7 @@ export class GitCli implements GitPort {
 
   async resolve(ref: string): Promise<string> {
     assertRefName(ref);
-    await this.#guardClone();
+    await this.#guardClone(false);
     const sha = await this.#text(this.#repoPath, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
     assertSha(sha);
     return sha;
@@ -421,7 +435,7 @@ export class GitCli implements GitPort {
 
   async listFiles(sha: string): Promise<readonly string[]> {
     assertSha(sha);
-    await this.#guardClone();
+    await this.#guardClone(false);
     const listing = await this.#run(this.#repoPath, ["ls-tree", "-r", "--name-only", "-z", sha]);
     return listing.stdout.toString("utf8").split("\0").filter((path) => path !== "");
   }

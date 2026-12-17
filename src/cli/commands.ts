@@ -1,13 +1,19 @@
 import { existsSync, readFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { GitCli } from "../adapters/git-cli.js";
 import { loadConfig } from "../config/load.js";
+import type { PbmConfig } from "../config/schema.js";
 import { prepareFakePorts } from "../fakes/index.js";
 import { redactorFor } from "../log/redact.js";
 import { runNight, summaryLines } from "../night/driver.js";
 import { classifyFailure, describeError } from "../night/failures.js";
+import { realSources } from "../night/sources.js";
+import { rankCandidates } from "../roles/triage.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { LedgerStore } from "../state/ledger.js";
 import { parseArgs } from "./args.js";
+
+type Sources = ReturnType<typeof realSources>;
 
 /** Where `main` prints. One call is one line. */
 export interface Io {
@@ -72,12 +78,18 @@ export function joinNewlineRuns(text: string): string {
   return out;
 }
 
+/** `sources` replaces the real GitHub and SonarQube clients of `pbm triage`; a disabled source has none. */
+export interface MainOptions {
+  readonly signal?: AbortSignal;
+  readonly sources?: Sources;
+}
+
 /**
- * `pbm run` and `pbm status` (docs/SPEC.md 6.5). Returns the exit code: 0 done, 1 any other error (one line on stderr, no stack,
+ * `pbm run`, `pbm status` and `pbm triage` (docs/SPEC.md 6.5). Returns the exit code: 0 done, 1 any other error (one line on stderr, no stack,
  * never a secret), 3 already running, 4 config or base commit changed, 5 stopped by an unrecoverable failure, 130 interrupted by
  * SIGINT or SIGTERM (`options.signal` was aborted).
  */
-export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: Io, options: { readonly signal?: AbortSignal } = {}): Promise<number> {
+export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: Io, options: MainOptions = {}): Promise<number> {
   const redact = redactorFor(env);
   try {
     const command = parseArgs(argv);
@@ -85,6 +97,9 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const loaded = loadConfig(configPath);
     if (command.name === "status") {
       return await status(loaded.config.paths.state, loaded.config, io, redact);
+    }
+    if (command.name === "triage") {
+      return await triage(loaded.config, options.sources ?? realSources(loaded.config, env), io, redact);
     }
     if (!command.fake) {
       io.err(`pbm: running without --fake is not possible yet: ${NOT_BUILT.join(", ")} are not built. Nothing was started and nothing was written; a fake run needs --fake.`);
@@ -106,6 +121,44 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const kind = classifyFailure(error);
     return kind === "disk" || kind === "auth" ? 5 : 1;
   }
+}
+
+const TRIAGE_TITLE_LENGTH = 80;
+
+/** `pbm triage` (SPEC 6.5): reads the sources and ranks by the code's rules; nothing is written and no agent runs. */
+async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text: string) => string): Promise<number> {
+  const out = (line: string): void => io.out(safeLine(redact, line));
+  const settings = config.sources;
+  const github = settings.github.enabled && sources.github !== undefined ? await sources.github.listOpenIssues({ labels: settings.github.labels, max: settings.github.max }) : undefined;
+  const sonar = settings.sonar.enabled && sources.sonar !== undefined ? await sources.sonar.listOpenIssues({ types: settings.sonar.types, severities: settings.sonar.severities, max: settings.sonar.max }) : undefined;
+
+  let repoFiles: ReadonlySet<string> = new Set();
+  const clone = config.target.repoPath;
+  if (existsSync(join(clone, ".git"))) {
+    const git = new GitCli({ repoPath: clone, worktreeRoot: clone, readOnly: true });
+    repoFiles = new Set(await git.listFiles(await git.resolve(config.target.baseBranch)));
+  } else {
+    out(`the clone ${clone} is missing: ranking without the file bonus`);
+  }
+
+  const maxBugs = config.night.maxBugs;
+  const all = rankCandidates([...(github ?? []), ...(sonar ?? [])], { limit: Number.MAX_SAFE_INTEGER, labelWeights: config.triage.labelWeights, penaltyLabels: config.triage.penaltyLabels, repoFiles });
+  const shown = all.slice(0, maxBugs * 2);
+  const counted = (reports: readonly unknown[] | undefined, name: string): string => (reports === undefined ? `${name} disabled` : `${reports.length} ${name} issue(s)`);
+  out(`read ${counted(github, "GitHub")} and ${counted(sonar, "SonarQube")}; ${all.length} bug(s) after merging; the night would work on the first ${Math.min(maxBugs, all.length)}`);
+  shown.forEach((bug, index) => {
+    const others = bug.members.filter((key) => key !== bug.key);
+    const title = safeLine(redact, bug.title.text).slice(0, TRIAGE_TITLE_LENGTH);
+    out(`${bug.rank}  score ${bug.score}  ${bug.key}${others.length === 0 ? "" : ` (+ ${others.join(", ")})`}  ${title}`);
+    for (const reason of bug.reasons) {
+      io.out(`    ${safeLine(redact, reason)}`);
+    }
+    if (index + 1 === maxBugs && index + 1 < shown.length) {
+      out(`---- night.maxBugs = ${maxBugs}: the night stops here ----`);
+    }
+  });
+  out("The Triage agent may still reorder this list; nothing was written.");
+  return 0;
 }
 
 async function status(stateDir: string, config: Parameters<typeof summaryLines>[1], io: Io, redact: (text: string) => string): Promise<number> {

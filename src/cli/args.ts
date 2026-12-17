@@ -6,18 +6,19 @@ export class UsageError extends Error {
   }
 }
 
-export const USAGE = "usage: pbm run [--config <path>] [--fake] [--new]  |  pbm status [--config <path>]";
+export const USAGE = "usage: pbm run [--config <path>] [--fake] [--new]  |  pbm status [--config <path>]  |  pbm triage [--config <path>]";
 
 export type Command =
   | { readonly name: "run"; readonly config: string; readonly fake: boolean; readonly newNight: boolean }
-  | { readonly name: "status"; readonly config: string };
+  | { readonly name: "status"; readonly config: string }
+  | { readonly name: "triage"; readonly config: string };
 
 export const DEFAULT_CONFIG = "pbm.config.json";
 
 /** Reads `argv` (without `node` and the script). Throws `UsageError` for anything it does not know. */
 export function parseArgs(argv: readonly string[]): Command {
   const [name, ...rest] = argv;
-  if (name !== "run" && name !== "status") {
+  if (name !== "run" && name !== "status" && name !== "triage") {
     throw new UsageError(name === undefined ? `no command given; ${USAGE}` : `unknown command ${JSON.stringify(name.slice(0, 40))}; ${USAGE}`);
   }
   let config = DEFAULT_CONFIG;

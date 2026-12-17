@@ -8,6 +8,13 @@ describe("parseArgs", () => {
     expect(parseArgs(["run", "--config=x.json", "--fake"])).toEqual({ name: "run", config: "x.json", fake: true, newNight: false });
   });
 
+  it("reads triage with --config only", () => {
+    expect(parseArgs(["triage"])).toEqual({ name: "triage", config: DEFAULT_CONFIG });
+    expect(parseArgs(["triage", "--config=p.json"])).toEqual({ name: "triage", config: "p.json" });
+    expect(() => parseArgs(["triage", "--fake"])).toThrow(UsageError);
+    expect(() => parseArgs(["triage", "--new"])).toThrow(UsageError);
+  });
+
   it("reads status with --config only", () => {
     expect(parseArgs(["status"])).toEqual({ name: "status", config: DEFAULT_CONFIG });
     expect(parseArgs(["status", "--config", "p.json"])).toEqual({ name: "status", config: "p.json" });
