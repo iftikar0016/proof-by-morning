@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ProviderAuthError, TransientOutageError } from "../../../src/agents/provider.js";
 import { classifyFailure, describeError, FailureTap, NoTerminalStepError } from "../../../src/night/failures.js";
 import { GitError, PatchDoesNotApplyError } from "../../../src/ports/git.js";
+import { SourceAuthError, SourceConfigError, SourceUnavailableError } from "../../../src/ports/source-errors.js";
 import { SonarUnavailableError } from "../../../src/ports/sonar.js";
 import { TestBoxError } from "../../../src/ports/testbox.js";
 import { BaselineNotGreenError } from "../../../src/roles/errors.js";
@@ -32,6 +33,13 @@ describe("classifyFailure", () => {
     for (const error of infra) {
       expect(classifyFailure(error), error.name).toBe("infra");
     }
+  });
+
+  it("calls an issue source that cannot be asked infrastructure, and a refused token or a missing project auth", () => {
+    expect(classifyFailure(new SourceUnavailableError("GitHub /x answered 503"))).toBe("infra");
+    expect(classifyFailure(new SourceAuthError("GitHub /x refused the token (401)"))).toBe("auth");
+    expect(classifyFailure(new SourceConfigError("GitHub /x was not found (404)"))).toBe("auth");
+    expect(classifyFailure(new Error("step failed", { cause: new SourceAuthError("Sonar refused") }))).toBe("auth");
   });
 
   it("calls a connection fault infrastructure, by code, anywhere in the cause chain", () => {

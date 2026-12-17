@@ -1,5 +1,6 @@
 import { ProviderAuthError, TransientOutageError } from "../agents/provider.js";
 import { GitError, PatchDoesNotApplyError } from "../ports/git.js";
+import { SourceAuthError, SourceConfigError, SourceUnavailableError } from "../ports/source-errors.js";
 import { SonarUnavailableError } from "../ports/sonar.js";
 import { TestBoxError } from "../ports/testbox.js";
 import { BaselineNotGreenError } from "../roles/errors.js";
@@ -14,7 +15,8 @@ export class NoTerminalStepError extends Error {
 }
 
 /**
- * - `auth`: the model API refused the key. Stops the night: it will not fix itself (SPEC 9.3).
+ * - `auth`: the model API or an issue source refused the key, or the issue source's repository or project does not exist.
+ *   Stops the night: it will not fix itself (SPEC 9.3).
  * - `disk`: the disk is full. Stops the night.
  * - `infra`: a tool of the machine or the network is broken, or an outage outlasted its budget. Says nothing about the bug.
  * - `bug`: anything else a tool threw.
@@ -56,7 +58,7 @@ function isConnectionFault(error: unknown): boolean {
 
 export function classifyFailure(error: unknown): FailureKind {
   const chain = causeChain(error);
-  if (chain.some((e) => e instanceof ProviderAuthError)) {
+  if (chain.some((e) => e instanceof ProviderAuthError || e instanceof SourceAuthError || e instanceof SourceConfigError)) {
     return "auth";
   }
   if (chain.some((e) => (e as { code?: unknown } | null)?.code === "ENOSPC" || (e instanceof Error && NO_SPACE.test(e.message)))) {
@@ -67,6 +69,7 @@ export function classifyFailure(error: unknown): FailureKind {
       isConnectionFault(e) ||
       e instanceof TestBoxError ||
       e instanceof SonarUnavailableError ||
+      e instanceof SourceUnavailableError ||
       (e instanceof GitError && !(e instanceof PatchDoesNotApplyError)) ||
       e instanceof BaselineNotGreenError ||
       e instanceof TirionOutageError ||
