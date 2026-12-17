@@ -263,9 +263,9 @@ reviewer calls=2
 - A template that names a node that has not run in this run (`{{nodes.review.content}}` on pass 1) resolves to `null`, not an error.
 - On a later pass where the rules fail, `nodes.review` still holds the **previous** pass's answer. The `verdict` tool therefore reads the review only when this attempt's rules passed (then the review is from this pass), and checks that the answer echoes the attempt number.
 
-### 3.11 Tirion 0.5.0.983: what its help and `doctor` settle [verified from help text; no model call]
+### 3.11 Tirion 0.5.0.983: what its help, `doctor` and real runs settle [verified from help text; the run facts below were seen in real runs reported by the maintainer]
 
-Read from `tirion --help`, `tirion help <topic>`, `tirion config schema` and `tirion doctor`, all run with `TIRION_HOME` and `HOME` pointed at a scratch folder so the user's `~/.tirion` was not read or changed. No provider key was available, so nothing here comes from a real model run.
+Read from `tirion --help`, `tirion help <topic>`, `tirion config schema` and `tirion doctor`, all run with `TIRION_HOME` and `HOME` pointed at a scratch folder so the user's `~/.tirion` was not read or changed. No provider key was available for that, so the help-text rows come from no model run. The rows and notes marked "seen in real runs" come from real headless runs of 0.5.0.983 that the maintainer reported while task 05 was built; task 02 has not been run yet, and it still has to confirm them on this machine.
 
 | Question | Answer |
 |---|---|
@@ -277,9 +277,12 @@ Read from `tirion --help`, `tirion help <topic>`, `tirion config schema` and `ti
 | Cost caps | No per-run cost flag. Setting `limits.session_cost_cap_usd`, env `TIRION_SESSION_COST_CAP_USD`: "Stop any request to the model that could take spending past this cap". `--max-model-requests <N>` limits model requests per turn. `limits.max_tool_calls_per_turn` (`TIRION_MAX_TOOL_CALLS_PER_TURN`). |
 | Isolation | `TIRION_HOME` holds settings, auth, state and every workspace's data; `tirion storage paths` honoured a scratch `TIRION_HOME`. It is the better isolation handle; also override `HOME` so `$HOME` does not lead to `~/.ssh`. `permissions.shell_sandbox.hide_credentials_from_commands = true` keeps credential variables away from commands Tirion runs (default "Automatic": shared while the sandbox keeps commands offline). `TIRION_DISABLE_TELEMETRY`, `TIRION_DISABLE_UPDATE_CHECK`, `TIRION_DISABLE_SELF_UPDATE` are honoured (doctor lists them as overrides). |
 | Background service | Help for sessions: interactive sessions run in a background service that outlives the terminal; `--in-process` keeps the session in the launching process. Whether a `--prompt` run uses the service by default is not stated; **always pass `--in-process`**, or our process-group kill and guard would not reach the real work. |
-| `result-json` shape | From a run that failed before any model call (no provider configured), exit 1: `{"schema_version":1,"outcome":{"status":"failed"},"exit_code":1,"exit_classification":"failure","tools":{...},"permissions":{"mode":"fail-on-ask",...},"usage":{},"model_steps":0,"sandbox_degraded":false,"approval_bypass":false,"error":"..."}`. Fields of a successful run (answer text, cost) are not seen yet; read the answer from `--output-last-message`. |
+| `result-json` shape (seen in real runs) | A successful run exits 0 with `outcome.status` `"completed"`, `exit_code` 0 and `exit_classification` `"success"`. A failed provider call exits 1 with `outcome.status` `"failed"`, `exit_classification` `"failure"` and an `error` string. Other fields: `schema_version` 1, `tools`, `permissions`, `usage`, `model_steps`, `sandbox_degraded`, `approval_bypass`. The answer text is read from `--output-last-message`. |
+| Cost (seen in real runs) | `usage.session.estimated_usd_micros`, in millionths of a dollar, **and it can be `null`** (not measured). For a resumed session it covers the **whole session**, not just that run, so the adapter never resumes: every try has a new `--session-id` and its cost is its own. A `null` is counted as an unmeasured call (9.1), not as zero. |
+| `ANTHROPIC_BASE_URL` (seen in real runs) | If it is set in the environment Tirion starts with, Tirion uses it, and the request can fail with a 404. The environment allowlist (12.2) therefore never includes it, and a test checks that it is dropped. |
+| Network in headless runs (seen in real runs) | A command that needs the network works only if the host is named in the command (for example `npm install --registry=https://registry.npmjs.org/`) **and** in `--allow-network=<host>`. The adapter passes `--allow-network=<host>[,<host>...]` for the hosts it is given (none by default); the comma as the separator for several hosts is an assumption until task 02. |
 
-Still unverified until a provider key exists (task 02): a successful run's JSON, whether `usage` carries cost, whether the session cap stops a run cleanly and with which exit code, whether `--in-process` leaves no service process behind, Vortex in headless mode, and whether `fail-on-ask` trips on running the tests.
+Still unverified until task 02 runs on this machine: the "seen in real runs" rows above, whether the session cap stops a run cleanly and with which exit code, whether `--in-process` leaves no service process behind, Vortex in headless mode, and whether `fail-on-ask` trips on running the tests.
 
 ### 3.12 Omega's Anthropic provider: request shape and failure modes [verified with `fetch` replaced; nothing sent]
 
@@ -432,6 +435,8 @@ export interface TirionRequest {
   readonly worktree: string;                // absolute path; Tirion runs with --cd <worktree>
   readonly prompt: string;                  // built by roles/*.ts (12.3)
   readonly timeoutMs: number;
+  readonly firstTry?: number;               // try number of the first try, from the ledger counter (default 1); retries count up from it
+  readonly deadlineAt?: number;             // epoch ms; outage waits never run past it (9.3)
 }
 export interface TirionResult {
   readonly status: "ok" | "failed" | "retryable" | "timed_out" | "cancelled";
@@ -440,7 +445,11 @@ export interface TirionResult {
   readonly finalText: Untrusted;            // from --output-last-message
   readonly outcome?: string;                // result-json .outcome.status
   readonly sessionId: string;               // the --session-id we passed
-  readonly costUsd?: number;                // if the JSON reports cost [unverified]; otherwise undefined
+  readonly costUsd?: number;                // sum over tries of usage.session.estimated_usd_micros / 1e6; undefined if no try reported one (3.11)
+  readonly unmeasuredTries: number;         // tries whose cost was null or missing
+  readonly tries: number;                   // 1 + exit-75 tries waited out
+  readonly reason?: string;                 // why failed or retryable, redacted
+  readonly waitedMs: number;                // time spent waiting for an outage to end
   readonly durationMs: number;
   readonly stderrTail: string;              // last 4 KB, redacted (10.4)
 }
@@ -613,7 +622,7 @@ const profile = createShellSubagentProfile({
          "--max-model-requests", String(config.tirion.maxModelRequestsPerTurn),
          "--session-id", `pbm-${nightId}-${bugKey}-${role}-a${attempt}-t${tryNo}`,   // tryNo from the ledger counter, so always new
          "--session-storage-dir", `${stateDir}/nights/${nightId}/tirion-sessions`],
-  env: tirionEnv(),                                                  // allowlist only, 12.2; includes TIRION_SESSION_COST_CAP_USD (9.1)
+  env: tirionEnv(process.env, config, remainingUsd, { guardPidfile }), // allowlist only, 12.2; includes TIRION_SESSION_COST_CAP_USD (9.1)
   timeoutMs: timeoutMs + 30_000,                                     // Omega's limit is the backstop; Tirion's own --timeout fires first
 });
 const sandbox = new LocalSandbox({ mode: "local", root: worktree, inheritEnv: false });
@@ -622,19 +631,22 @@ const session = await supervisor.start({ task: req.prompt, profile, sandbox, sig
 const done = await supervisor.wait(session.id);
 ```
 
+`tirionArgs(...)` builds the argv and `tirionEnv(...)` the environment; both are pure and exported. When hosts are given, `--allow-network=<hosts>` goes in after `--prompt-permission-mode` (3.11). Omega allows one live supervisor per `supervisorId` in a process, so the adapter has `dispose()`; a restarted process builds a new one with the same id and calls `sweepStaleSessions()`.
+
 All flags above appear in Tirion 0.5.0.983's help (3.11). Which of them a real run needs (for example whether `fail-on-ask` trips when Tirion runs the tests, and the allow rules that avoid it) is settled in task 02.
 
 - **Status mapping:** `done.status === "timed_out"` → `timed_out`; `"cancelled"` → `cancelled`; else by `done.result.exitCode`: 0 → `ok`, 75 → `retryable`, 143 → `timed_out` (Tirion's own `--timeout`), 130 → `cancelled`, else `failed`. Exit codes from Tirion's help (3.11).
-- **Retry:** on `retryable` (exit 75: the provider was unreachable after Tirion's own retries; Tirion's help says the same command is safe to run again), follow the outage policy of 9.3: wait 30 s, 60 s, 120 s, then every 5 min, within `config.outage.budgetMinutes` and the night deadline, then report `retryable` to the step. A try that exits 75 is **not** counted against the Tirion call caps (it got no model answer), but each try still runs under the per-call `TIRION_SESSION_COST_CAP_USD`, and any cost its result reports is added to `spendUsd.tirion`. Each try uses a new `--session-id` (`-t<try>`).
-- **Parsing:** read `--result-file` (`schema_version` 1; `outcome.status`, `exit_code`, `exit_classification`, `usage`, `error` seen in 3.11) and the answer text from `--output-last-message`. Unknown fields are ignored; a missing or unparseable file gives `failed` with reason `unparseable tirion result`, and the step still diffs the worktree: the Skeptic, not Tirion's word, decides. Cost is read from `usage` if a real run shows it there [unverified].
+- **Retry:** on `retryable` (exit 75: the provider was unreachable after Tirion's own retries; Tirion's help says the same command is safe to run again), follow the outage policy of 9.3: wait 30 s, 60 s, 120 s, then every 5 min, within `config.outage.budgetMinutes` and the night deadline, then report `retryable` to the step. A try that exits 75 is **not** counted against the Tirion call caps (it got no model answer), but each try still runs under the per-call `TIRION_SESSION_COST_CAP_USD`, and any cost its result reports is added to `spendUsd.tirion`. Each try uses a new `--session-id` (`-t<try>`), counting up from the request's `firstTry` (the ledger counter), so a restart never reuses an id. The budget is measured from the first exit 75 of the call: a wait that would end after `outage.budgetMinutes` is not started, and neither is one that would end after the request's `deadlineAt`; the call then returns `retryable` with the reason. The waits and the clock are injectable, and `onWaiting` reports each wait for the `provider.waiting` event (9.3).
+- **Parsing:** read `--result-file` (`schema_version` 1; `outcome.status`, `exit_code`, `exit_classification`, `usage`, `error` seen in 3.11) and the answer text from `--output-last-message`. Unknown fields are ignored; a missing or unparseable file after exit 0 gives `failed` with reason `unparseable tirion result`, and so does an exit 0 whose result says `outcome.status` `failed` or `exit_classification` `failure` (the reason is then Tirion's `error`). The step still diffs the worktree: the Skeptic, not Tirion's word, decides. Cost is `usage.session.estimated_usd_micros` / 1,000,000 (3.11); `null` or missing means unmeasured, and the result counts it in `unmeasuredTries`. The cost of every try is summed into `costUsd`, a try that exited 75 included.
 - **Dependencies in the worktree:** Tirion runs the tests while it works, so `freshWorktree` links `node_modules` from the night's dependency cache (12.4) into each worktree.
 
 **`bin/pbm-guard.mjs`** (plain JS, about 40 lines, reviewed by hand because it runs at the edge of the crash path):
 
 1. Usage: `pbm-guard <command> [args...]`. Reads `PBM_GUARD_PIDFILE` from its env.
-2. Writes `{ pid, pgid: pid, startedAt, command: basename }` to the pidfile with an atomic rename.
+2. Writes `{ pid, pgid: pid, startedAt, command: basename }` to the pidfile with an atomic rename (`startedAt` is written right after the process started, which is what lets `killOrphans` tell a recycled pid from the guard, 6.5).
+   The pidfile is `<state>/nights/<night>/guards/<sessionId>.json`.
 3. Spawns the command with `stdio: "inherit"` and **without** `detached`, so it stays in the guard's process group (Omega made the guard the group leader).
-4. Every 250 ms, if `process.ppid` differs from its value at start, sends SIGTERM to `-pid` (the group), then SIGKILL after 1.5 s, and exits 137.
+4. Every 250 ms, if `process.ppid` differs from its value at start, sends SIGTERM to `-pid` (the group), then SIGKILL to the group after 1.5 s (the guard is in the group, so it ends too), removing its pidfile first, and exits 137. A command that exits during those 1.5 s does not end the wait: the SIGKILL still goes to the group, so a grandchild that ignored SIGTERM is not left behind. If the guard is not a group leader (started by hand), it signals the child instead.
 5. Forwards SIGTERM, SIGINT and SIGHUP to the child; exits with the child's code (or 128 + signal number); removes its pidfile on a normal exit.
 
 ### 5.7 The three Omega agents (`src/agents/`)
@@ -793,7 +805,7 @@ Order inside `publish`: check cap → build commit → check remote branch → p
 ### 6.5 Startup and resume algorithm (`pbm run`)
 
 1. **Lock.** Create `.pbm/lock` with `O_EXCL`. If it exists and its pid is alive and is a `pbm` process (checked with `ps -o command= -p <pid>`), exit with code 3 `already running`. Otherwise take it over and log the stale lock.
-2. **Orphans.** For every pidfile in `.pbm/nights/*/guards/`: if the pid is alive and `ps -o command=` contains `pbm-guard`, SIGTERM its group, wait up to 2 s, SIGKILL the group. Delete the pidfile. Then `supervisor.sweepStaleSessions("orchestrator restarted")`. Log `orphan.killed` for each group killed. The guard (5.6) normally exits within 2 s of the parent dying; this step covers the case where it could not.
+2. **Orphans.** For every pidfile in `.pbm/nights/*/guards/` (`killOrphans`, `src/night/orphans.ts`): if the pid is alive **and `isPbmGuard` confirms it is the guard the pidfile describes**, SIGTERM its group, wait up to 2 s, SIGKILL the group. Pids are reused, so a command line containing `pbm-guard` is not enough: the process must also have a `pbm-guard.mjs` argument, be the leader of the group the pidfile names (`ps -o pgid=`), and have started no later than the pidfile's `startedAt` (from `ps -o etime=`, 3 s tolerance), since a process that took the pid after the guard died started after the pidfile was written. Anything else is never signalled. Every pidfile is deleted afterwards, also a stale one or one that cannot be parsed. Then `supervisor.sweepStaleSessions("orchestrator restarted")`. Log `orphan.killed` for each group killed. The guard (5.6) normally exits within 2 s of the parent dying; this step covers the case where it could not.
 3. **Pick the night.** Read `.pbm/current-night`. If that night's ledger exists and `phase !== "done"`: resume it (event `night.resumed`, with the last `seq` seen and the time since the last event). Else, if `--new` is given or no night exists for today: start a new night (event `night.started`). Else print the summary and exit 0.
 4. **Config check.** If the config hash differs from the ledger's, exit with code 4 unless `--accept-config-change` is given (then log `config.changed`).
 5. **Phase `triage`**: run or resume `pbm-triage`; write the backlog to the ledger with every bug `queued`; set phase `bugs`.
@@ -953,7 +965,7 @@ Checked by `src/night/caps.ts`, a pure function of the ledger, the config and th
 | `tirion.maxCallsPerNight` | before each Tirion call (the counter is incremented and saved **before** the call, so a crash cannot under-count) | Step returns `capped: true`; remaining bugs → `skipped_cap`. |
 | `tirion.maxCallsPerBug` | same | Step returns `capped: true`; bug → `gave_up`. |
 | `agents.maxCallsPerNight` | in the provider wrapper, before each model call (5.7) | The wrapper returns the `capped` unusable marker: triage falls back to the deterministic ranking, the reporter to the template, and a bug waiting for review ends `unreviewed` (never published). |
-| `spend.maxUsdPerNight` | before each Tirion or agent call, against `spendUsd.agents + spendUsd.tirion` | Same as the night call caps. Agent spend is counted from usage × `agents.pricing`. Tirion spend is counted from its result if it reports cost [unverified]; each Tirion call is also capped inside Tirion by `TIRION_SESSION_COST_CAP_USD` = min(`tirion.maxUsdPerCall`, what the night has left) (3.11), so even unmeasured Tirion spend is bounded by calls × that cap, and the report says which calls were unmeasured. |
+| `spend.maxUsdPerNight` | before each Tirion or agent call, against `spendUsd.agents + spendUsd.tirion` | Same as the night call caps. Agent spend is counted from usage × `agents.pricing`. Tirion spend is counted from `usage.session.estimated_usd_micros` of its result, and a `null` there counts the call as unmeasured (3.11); each Tirion call is also capped inside Tirion by `TIRION_SESSION_COST_CAP_USD` = min(`tirion.maxUsdPerCall`, what the night has left) (3.11), so even unmeasured Tirion spend is bounded by calls × that cap, and the report says which calls were unmeasured. |
 | `night.maxDraftPrs` | in `publish` | Bug → `publish_skipped_cap`; its proven patches stay in `.pbm` and are listed in the report. |
 
 ### 9.2 Timeouts
@@ -1121,7 +1133,7 @@ GitHub issue text (and, to a lesser degree, SonarQube messages and the target re
 | Anthropic key for Omega agents (`ANTHROPIC_API_KEY`) | orchestrator, used only by Omega's provider inside the agent wrapper | Tirion, tests, the guard, logs |
 | Model provider key for Tirion (`PBM_TIRION_PROVIDER_KEY`; may hold the same Anthropic key) | Tirion only; its settings name this variable as the key source; `hide_credentials_from_commands = true` keeps it from commands Tirion runs (3.11) | tests, GitHub, logs |
 
-- Tirion runs with `inheritEnv: false` [verified: a parent secret was not visible, 3.5] and an explicit `env` allowlist: `PBM_TIRION_PROVIDER_KEY`, `TIRION_VORTEX_*`, `TIRION_HOME` and `HOME` (next point), `TIRION_SESSION_COST_CAP_USD`, `TIRION_DISABLE_TELEMETRY=1`, `TIRION_DISABLE_UPDATE_CHECK=1`, `TIRION_DISABLE_SELF_UPDATE=1`, `PBM_GUARD_PIDFILE`, `TERM=dumb`, `NO_COLOR=1`. `ANTHROPIC_API_KEY` is not on the list unless it is the variable Tirion's settings name.
+- Tirion runs with `inheritEnv: false` [verified: a parent secret was not visible, 3.5] and an explicit `env` allowlist: `PBM_TIRION_PROVIDER_KEY`, `TIRION_VORTEX_*`, `TIRION_HOME` and `HOME` (next point), `TIRION_SESSION_COST_CAP_USD`, `TIRION_DISABLE_TELEMETRY=1`, `TIRION_DISABLE_UPDATE_CHECK=1`, `TIRION_DISABLE_SELF_UPDATE=1`, `PBM_GUARD_PIDFILE`, `TERM=dumb`, `NO_COLOR=1`. `ANTHROPIC_API_KEY` is not on the list unless it is the variable Tirion's settings name. `ANTHROPIC_BASE_URL` is never passed: Tirion would use it and the request can fail with a 404 (3.11). `tirionEnv` refuses to build an environment when the night has no money left, rather than send a cap of 0, which Tirion might read as no cap.
 - `TIRION_HOME` for Tirion is `config.tirion.home` (`.pbm/tirion-home`), and `HOME` is `<that>/home`. Tirion keeps settings, auth and state under `TIRION_HOME` (3.11, honoured by `tirion storage paths`), so the user's `~/.tirion` is never read or changed, and `$HOME` does not lead to `~/.ssh` or `~/.config/gh`. A profile `env.HOME` overrides the sandbox's `HOME` [verified, 3.9]. `pbm setup` writes `<home>/config/user-settings.toml` with: the provider profile reading `PBM_TIRION_PROVIDER_KEY` from the environment [syntax unverified, task 02], `permissions.shell_sandbox.hide_credentials_from_commands = true`, no MCP servers, telemetry off, and the Vortex connection. Tirion's own shell sandbox runs with `--shell-sandbox required` (deny-default Seatbelt profile on macOS, per `doctor`). None of this stops Tirion's own process from opening absolute paths; see 12.5.
 - The target clone at `target.repoPath` is dedicated to pbm: its `origin` URL has no credentials and it has no credential helper configured (`pbm setup` checks with `git config --get-regexp credential` and refuses if one is set). Worktrees share this clone's `.git/config`, so this matters.
 - The orchestrator never logs its environment; redaction (10.4) covers accidents.
@@ -1209,7 +1221,7 @@ Goal: SonarQube's default gate ("Sonar way") on new code: coverage ≥ 80%, dupl
 
 ### 15.1 What is still unverified about Tirion
 
-The flags, exit codes, access levels, sandbox modes, session cost cap and `TIRION_HOME` isolation are settled from Tirion's own help (3.11). Still unknown until a provider key exists: a successful run's `result-json` fields (answer, cost), whether the session cost cap ends a run cleanly, whether `--in-process` leaves no service process behind, whether `fail-on-ask` trips on running the tests, the settings syntax for an environment-sourced key, and Vortex in headless mode. Task 02 runs these checks right after project setup and updates section 3.11.
+The flags, exit codes, access levels, sandbox modes, session cost cap and `TIRION_HOME` isolation are settled from Tirion's own help (3.11). Still unknown until task 02 runs here: whether the session cost cap ends a run cleanly (the `result-json` fields and where cost lives are known from real runs, 3.11), whether `--in-process` leaves no service process behind, whether `fail-on-ask` trips on running the tests, the settings syntax for an environment-sourced key, and Vortex in headless mode. Task 02 runs these checks right after project setup and updates section 3.11.
 
 ### 15.2 How P5 is checked
 
