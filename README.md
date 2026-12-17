@@ -2,7 +2,7 @@
 
 Overnight agents that take a bug backlog and leave behind fixes that are already proven.
 
-> **Status: early.** This repository holds the design and the build plan. The product code has not been written yet.
+> **Status: early.** This repository holds the design and the build plan. The project setup (build, lint, typecheck, tests, CI) is in place; the product code is still being written, task by task.
 
 ## What it will do
 
@@ -34,7 +34,14 @@ The agents will run on [Omega](https://github.com/future-agi/omega). The Triage,
 
 ## How to run
 
-Not runnable yet. Setup and run instructions will be added once the first end-to-end slice works.
+`pbm` itself is not runnable yet. To run the project checks (lint, typecheck, tests with coverage thresholds), use Node 22.18 or later:
+
+```
+npm ci
+npm run check
+```
+
+`npm run build` compiles to `dist/`. Run instructions for `pbm` will be added once the first end-to-end slice works.
 
 ## License
 
