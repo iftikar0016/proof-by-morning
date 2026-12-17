@@ -208,3 +208,72 @@ describe("produce after a kill that left a finished Tirion call", () => {
     expect((await w.readLedger()).counters.tirionPaid).toEqual([tirionSessionId(NIGHT, { bugKey: KEY, role: "reproducer", attempt: 0 }, 101)]);
   });
 });
+
+describe("the reservation of a Tirion call", () => {
+  it("is saved with the count, at the cost cap the call is given, and replaced by the measured cost", async () => {
+    const w = await world([{ ...REPRODUCER, result: PAID }]);
+    const ctx = ctxOf(w);
+    const seen: Record<string, number>[] = [];
+    const watching = {
+      ...ctx,
+      tirion: {
+        ...ctx.tirion,
+        run: async (...args: Parameters<StepContext["tirion"]["run"]>) => {
+          seen.push({ ...(await w.readLedger()).counters.tirionReserved });
+          return ctx.tirion.run(...args);
+        },
+      },
+    } as StepContext;
+    await produce(watching, specOf(ctx, w));
+    expect(seen).toEqual([{ "101": 2 }]);
+    const ledger = await w.readLedger();
+    expect(ledger.counters.tirionReserved).toEqual({});
+    expect(ledger.counters.spendUsd.tirion).toBe(DOLLARS);
+  });
+
+  it("settles a call adopted after a resume at its recorded cost", async () => {
+    const w = await world([{ ...REPRODUCER, result: PAID }]);
+    const ctx = ctxOf(w);
+    const spec = specOf(ctx, w);
+    await firstProcess(ctx, w, spec.worktree);
+    await ctx.ledger.update((ledger) => ({ ...ledger, counters: { ...ledger.counters, tirionReserved: { "101": 2 } } }));
+    await produce(ctx, spec);
+    const ledger = await w.readLedger();
+    expect(ledger.counters.tirionReserved).toEqual({});
+    expect(ledger.counters.spendUsd.tirion).toBe(DOLLARS);
+  });
+
+  it("stays counted at its cap when the cost was not measured", async () => {
+    const w = await world([REPRODUCER]);
+    const ctx = ctxOf(w);
+    await produce(ctx, specOf(ctx, w));
+    const ledger = await w.readLedger();
+    expect(ledger.counters.tirionReserved).toEqual({ "101": 2 });
+    expect(ledger.counters.spendUsd.tirionUnmeasuredCalls).toBe(1);
+  });
+
+  it("keeps kills in a row under spend.maxUsdPerNight, and logs the cap once", async () => {
+    const w = await world([]);
+    const ctx = ctxOf(w);
+    // $10 are spent already: $5 are left for the night, and every killed call keeps its cap ($2, then what is left).
+    await ctx.ledger.update((ledger) => ({ ...ledger, counters: { ...ledger.counters, spendUsd: { ...ledger.counters.spendUsd, agents: 10 } } }));
+    const killed = { ...ctx, tirion: { run: () => Promise.reject(new Error("killed")) } } as unknown as StepContext;
+    let capped = 0;
+    for (let i = 0; i < 8; i += 1) {
+      try {
+        const outcome = await produce(killed, specOf(ctx, w));
+        capped += outcome.kind === "capped" ? 1 : 0;
+      } catch {
+        // the kill
+      }
+    }
+    const ledger = await w.readLedger();
+    const reserved = Object.values(ledger.counters.tirionReserved ?? {}).reduce((sum, usd) => sum + usd, 0);
+    expect(reserved).toBeLessThanOrEqual(5);
+    expect(reserved + 10).toBeGreaterThanOrEqual(14.99);
+    expect(capped).toBeGreaterThan(0);
+    const hits = w.events().filter((event) => event.type === "cap.hit");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.data).toMatchObject({ cap: "tirion", detail: expect.stringContaining("spend cap") as unknown });
+  });
+});

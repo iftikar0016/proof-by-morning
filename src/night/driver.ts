@@ -9,7 +9,7 @@ import { agentSettings } from "../agents/models.js";
 import { MeteredMemoProvider } from "../agents/provider.js";
 import { reporterAgent, reviewerAgent, triageAgent } from "../agents/specs.js";
 import type { PbmConfig } from "../config/schema.js";
-import { EventLog, readEvents } from "../log/events.js";
+import { EventLog, logCapOnce, readEvents } from "../log/events.js";
 import { redactorFor, secretValues } from "../log/redact.js";
 import { recoveredData, recoverMissingEvents } from "../log/recover.js";
 import type { TestRun } from "../ports/testbox.js";
@@ -576,7 +576,7 @@ class Night {
 
   async #skipRemaining(reason: string): Promise<void> {
     const text = this.#redact(reason);
-    this.#events.append("cap.hit", { cap: "night", detail: text });
+    logCapOnce(this.#events, "night", text);
     await this.#changeStates(["queued"], "skipped_cap", text);
   }
 

@@ -97,7 +97,7 @@ export async function prepareFakePorts(config: PbmConfig, env: NodeJS.ProcessEnv
       // The command is the fake Tirion whatever the config says.
       config: { tirion: { ...config.tirion, command: FAKE_TIRION_PATH }, outage: config.outage },
       processEnv: {},
-      remainingUsd: () => remainingUsd(request.ledger.latest(), config),
+      remainingUsd: (req) => remainingUsd(request.ledger.latest(), config, req.firstTry === undefined ? undefined : String(req.firstTry)),
       extraEnv: { FAKE_TIRION_SCRIPT: tirionScript, FAKE_TIRION_CALLS: calls },
       clock: {
         now: () => clock.now(),

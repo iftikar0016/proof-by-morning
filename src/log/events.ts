@@ -55,6 +55,15 @@ export function readEvents(file: string): PbmEvent[] {
   return events;
 }
 
+/** `cap.hit` for `cap`, unless this night's log has one for it already (also from before a restart). True when it was written. */
+export function logCapOnce(events: EventLog, cap: string, detail: string, extra: { readonly bugKey?: BugKey; readonly attempt?: number; readonly data?: Record<string, unknown> } = {}): boolean {
+  if (readEvents(events.file).some((event) => event.type === "cap.hit" && (event.data as { cap?: unknown }).cap === cap)) {
+    return false;
+  }
+  events.append("cap.hit", { cap, detail, ...extra.data }, { ...(extra.bugKey === undefined ? {} : { bugKey: extra.bugKey }), ...(extra.attempt === undefined ? {} : { attempt: extra.attempt }) });
+  return true;
+}
+
 /**
  * Append-only run log of one night (SPEC 10.2): one JSON line per event, written with
  * `O_APPEND`. `seq` continues across restarts.

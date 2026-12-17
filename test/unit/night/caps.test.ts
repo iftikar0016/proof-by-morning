@@ -49,6 +49,17 @@ describe("remainingUsd", () => {
   });
 });
 
+describe("Tirion reservations", () => {
+  it("are counted by the night cap and by what is left, and a ledger without the field still counts", () => {
+    const held = ledger({ tirionReserved: { "101": 2, "201": 3 }, spendUsd: { agents: 5, tirion: 5, tirionUnmeasuredCalls: 0 } });
+    expect(nightCapReason(held, config, START)).toMatch(/spend cap: \$15\.00/);
+    expect(remainingUsd(held, config)).toBe(0.0001);
+    expect(remainingUsd(held, config, "201")).toBe(3);
+    expect(remainingUsd(ledger({ spendUsd: { agents: 5, tirion: 5, tirionUnmeasuredCalls: 0 } }), config)).toBe(5);
+    expect(nightCapReason(ledger({ tirionReserved: { "101": Number.NaN } }), config, START)).toMatch(/spend cap/);
+  });
+});
+
 describe("nextLocalTime", () => {
   it("is the next time the local clock reads that time, today or tomorrow", () => {
     const from = new Date(2026, 11, 18, 22, 0, 0);

@@ -1,4 +1,4 @@
-import { reservedAgentUsd } from "../agents/provider.js";
+import { committedUsd } from "../agents/provider.js";
 import type { PbmConfig } from "../config/schema.js";
 import type { Ledger } from "../types.js";
 
@@ -17,7 +17,7 @@ export function nightCapReason(ledger: Ledger, config: Pick<PbmConfig, "night" |
   if (ledger.counters.tirionCalls >= config.tirion.maxCallsPerNight) {
     return `${ledger.counters.tirionCalls} of ${config.tirion.maxCallsPerNight} Tirion calls for the night are used`;
   }
-  const spent = ledger.counters.spendUsd.agents + ledger.counters.spendUsd.tirion + reservedAgentUsd(ledger);
+  const spent = committedUsd(ledger);
   if (!(spent < config.spend.maxUsdPerNight)) {
     return `spend cap: $${spent.toFixed(2)} of $${config.spend.maxUsdPerNight}`;
   }
@@ -25,11 +25,11 @@ export function nightCapReason(ledger: Ledger, config: Pick<PbmConfig, "night" |
 }
 
 /** Dollars the night has left, never zero (a cap of 0 might mean "no cap" to Tirion): what Tirion's own cost cap is lowered to. */
-export function remainingUsd(ledger: Ledger | undefined, config: Pick<PbmConfig, "spend">): number {
+export function remainingUsd(ledger: Ledger | undefined, config: Pick<PbmConfig, "spend">, exceptTirionKey?: string): number {
   if (ledger === undefined) {
     return config.spend.maxUsdPerNight;
   }
-  const spent = ledger.counters.spendUsd.agents + ledger.counters.spendUsd.tirion + reservedAgentUsd(ledger);
+  const spent = committedUsd(ledger, exceptTirionKey === undefined ? {} : { exceptTirionKey });
   const left = config.spend.maxUsdPerNight - spent;
   return Number.isFinite(left) && left > 0.0001 ? left : 0.0001;
 }

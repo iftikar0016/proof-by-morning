@@ -142,6 +142,12 @@ export interface Ledger {
      * (the record of a finished call is written first, then the ledger) is never counted twice (SPEC 6.3).
      */
     readonly tirionPaid?: readonly string[];
+    /**
+     * Tirion calls that were started and not yet settled, by the first session number of the call (`calls * 100 + 1`): the
+     * cost cap each was given (USD). Written in the same update as `tirionCalls`, replaced by the measured cost when the
+     * call is settled. What a kill leaves here stays counted at its cap against the spend cap. Absent in older ledgers.
+     */
+    readonly tirionReserved?: Readonly<Record<string, number>>;
     readonly spendUsd: {
       readonly agents: number;
       readonly tirion: number;

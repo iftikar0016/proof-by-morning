@@ -1,5 +1,5 @@
 import { decideVerdict } from "./skeptic.js";
-import { readEvents } from "../log/events.js";
+import { logCapOnce, readEvents } from "../log/events.js";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { holdsSecret, redact as redactPatterns } from "../log/redact.js";
@@ -300,8 +300,9 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
     }
     pr = { number: existing.number, url: existing.url, headSha: existing.headSha };
   } else if (ledger.counters.prsOpened >= ctx.config.night.maxDraftPrs) {
-    ctx.events.append("cap.hit", { cap: "night.maxDraftPrs" }, { bugKey: ctx.key });
-    return skip(`the night already opened ${ctx.config.night.maxDraftPrs} draft PRs`);
+    const detail = `the night already opened ${ctx.config.night.maxDraftPrs} draft PRs`;
+    logCapOnce(ctx.events, "night.maxDraftPrs", detail, { bugKey: ctx.key });
+    return skip(detail);
   }
   const remote = await ctx.git.remoteBranchSha(branch);
   if (remote !== undefined && remote !== sha) {

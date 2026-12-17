@@ -288,7 +288,8 @@ export interface OmegaTirionOptions {
   /** What Tirion's own environment is built from. Default: `process.env`. */
   readonly processEnv?: NodeJS.ProcessEnv;
   /** Dollars the night has left, read before every try. */
-  readonly remainingUsd: () => number;
+  /** Given the request, so that the reservation the caller saved for this very call is not held against it (`firstTry`). */
+  readonly remainingUsd: (req: TirionRequest) => number;
   readonly guardPath?: string;
   readonly baseDir?: string;
   readonly allowNetwork?: readonly string[];
@@ -497,7 +498,7 @@ export class OmegaTirionAdapter implements TirionPort {
 
     const baseEnvInput = { guardPidfile: pidfile, guardParentPid: process.pid, ...(options.baseDir !== undefined ? { baseDir: options.baseDir } : {}) };
     const env = {
-      ...tirionEnv(options.processEnv ?? process.env, config, options.remainingUsd(), baseEnvInput),
+      ...tirionEnv(options.processEnv ?? process.env, config, options.remainingUsd(req), baseEnvInput),
       ...options.extraEnv,
     };
     mkdirSync(env.HOME ?? "", { recursive: true });

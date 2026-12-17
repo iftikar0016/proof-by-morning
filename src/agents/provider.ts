@@ -3,6 +3,7 @@ import { setTimeout as sleepFor } from "node:timers/promises";
 import { isTransientModelError, modelErrorHttpStatus } from "@future-agi/omega-core";
 import type { ModelProvider, ModelRequest, ModelResponse, ModelUsage } from "@future-agi/omega-core";
 import type { PbmConfig } from "../config/schema.js";
+import { logCapOnce } from "../log/events.js";
 import type { EventLog } from "../log/events.js";
 import { readMemo, writeMemo } from "../state/memo.js";
 import { hashCanonical } from "../state/hash.js";
@@ -82,7 +83,7 @@ export function defaultCheckCaps(config: Pick<PbmConfig, "agents" | "spend">): C
     if (ledger.counters.agentCalls >= config.agents.maxCallsPerNight) {
       return { hit: true, cap: "agents.maxCallsPerNight", detail: `${ledger.counters.agentCalls} of ${config.agents.maxCallsPerNight} model calls used` };
     }
-    const spent = ledger.counters.spendUsd.agents + ledger.counters.spendUsd.tirion;
+    const spent = committedUsd(ledger, { withAgentReservations: false });
     if (!(spent + call.worstCaseUsd <= config.spend.maxUsdPerNight)) {
       return { hit: true, cap: "spend.maxUsdPerNight", detail: `$${spent.toFixed(4)} spent, calls under way could cost $${call.worstCaseUsd.toFixed(4)} more` };
     }
@@ -99,6 +100,27 @@ export function reservedAgentUsd(ledger: Ledger, exceptCallId?: string): number 
     }
   }
   return sum;
+}
+
+/** The sum of the saved Tirion reservations (USD), not counting the one under `exceptKey`. A damaged entry counts as unbounded. */
+export function reservedTirionUsd(ledger: Ledger, exceptKey?: string): number {
+  let sum = 0;
+  for (const [id, value] of Object.entries(ledger.counters.tirionReserved ?? {})) {
+    if (id !== exceptKey) {
+      sum += typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : Infinity;
+    }
+  }
+  return sum;
+}
+
+/**
+ * What the night has spent or may still have to pay (USD): agents and Tirion as measured, plus every saved reservation of a
+ * Tirion call, and, unless `withAgentReservations` is false (the provider adds the call under way itself), those of model calls.
+ * The one place that adds money up for every cap check.
+ */
+export function committedUsd(ledger: Ledger, options: { readonly withAgentReservations?: boolean; readonly exceptTirionKey?: string } = {}): number {
+  const agents = options.withAgentReservations === false ? 0 : reservedAgentUsd(ledger);
+  return ledger.counters.spendUsd.agents + ledger.counters.spendUsd.tirion + agents + reservedTirionUsd(ledger, options.exceptTirionKey);
 }
 
 /** `ok`, or why an answer text cannot be used. `stale`: a reviewer answer for another attempt. */
@@ -306,7 +328,7 @@ export class MeteredMemoProvider implements ModelProvider {
         tries += 1;
         const attempt = await this.attempt(request, agentId, tally);
         if (attempt.kind === "capped") {
-          this.options.events.append("cap.hit", { cap: attempt.cap, detail: attempt.detail, agent: agentId });
+          logCapOnce(this.options.events, attempt.cap, attempt.detail, { data: { agent: agentId } });
           if (tally.requests > 0) {
             // Something was sent and billed before the cap stopped the call (the first try, or a request that timed out):
             // it is reported even though the call did not finish.

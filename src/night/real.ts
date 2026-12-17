@@ -215,7 +215,7 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
       stateDir: request.stateDir,
       config,
       processEnv: env,
-      remainingUsd: () => remainingUsd(request.ledger.latest(), config),
+      remainingUsd: (req) => remainingUsd(request.ledger.latest(), config, req.firstTry === undefined ? undefined : String(req.firstTry)),
       redact: request.redact,
       // The Docker box's cache is made at the start of the night, after this adapter; without Docker it is the clone's own. With Docker it is the host's folder (`dependencies` of the box), not the container's.
       ...(docker !== undefined ? { dependencies: () => docker.dependencies } : existsSync(dependencies) ? { dependencies: realpathSync(dependencies) } : {}),
