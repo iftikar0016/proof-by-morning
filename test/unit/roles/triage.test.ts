@@ -1,23 +1,99 @@
 import { describe, expect, it } from "vitest";
 import { unusableMarker } from "../../../src/agents/marker.js";
-import { finalizeTriage, rankCandidates } from "../../../src/roles/triage.js";
+import { finalizeTriage, rankCandidates, type RankOptions } from "../../../src/roles/triage.js";
 import type { BugKey, BugReport } from "../../../src/types.js";
 
-function report(key: BugKey, source: "github" | "sonar" = "github"): BugReport {
-  return { key, source, url: `https://example.invalid/${key}`, title: { text: `title ${key}`, untrusted: true }, body: { text: "body", untrusted: true }, labels: [], createdAt: "2026-12-17T00:00:00Z" };
+const OPTIONS: RankOptions = { limit: 10, labelWeights: {}, penaltyLabels: [], repoFiles: new Set<string>() };
+
+function report(key: BugKey, overrides: Partial<BugReport> = {}): BugReport {
+  const source = key.startsWith("sq-") ? "sonar" : "github";
+  return { key, source, url: `https://example.invalid/${key}`, title: { text: `title ${key}`, untrusted: true }, body: { text: "body", untrusted: true }, labels: [], createdAt: "2026-12-17T00:00:00Z", ...overrides };
 }
 
-const candidates = rankCandidates([report("gh-3"), report("gh-9"), report("sq-a", "sonar"), report("gh-3")], 10);
+const rank = (reports: readonly BugReport[], options: Partial<RankOptions> = {}): ReturnType<typeof rankCandidates> => rankCandidates(reports, { ...OPTIONS, ...options });
+const candidates = rank([report("gh-3"), report("gh-9"), report("sq-a"), report("gh-3")]);
 const answer = (value: unknown): string => JSON.stringify(value);
 
 describe("rankCandidates", () => {
-  it("keeps the order of the sources, drops a repeated key and cuts at the limit", () => {
-    expect(candidates.map((c) => [c.key, c.rank])).toEqual([["gh-3", 1], ["gh-9", 2], ["sq-a", 3]]);
-    expect(rankCandidates([report("gh-1"), report("gh-2")], 1).map((c) => c.key)).toEqual(["gh-1"]);
+  it("keeps one place for each key and cuts at the limit", () => {
+    expect(rank([report("gh-3"), report("gh-9"), report("gh-3")]).map((b) => b.key)).toEqual(["gh-3", "gh-9"]);
+    expect(rank([report("gh-1"), report("gh-2")], { limit: 1 }).map((b) => b.key)).toEqual(["gh-1"]);
   });
 
-  it("writes the reasons itself", () => {
-    expect(candidates[0]?.reasons).toEqual(["position 1 in the github list"]);
+  it("scores Sonar severity, label weights and penalty labels, and writes the reasons itself", () => {
+    const bugs = rank([report("gh-6", { labels: ["wontfix"] }), report("gh-5", { labels: ["Priority:High"] }), report("sq-a", { sonar: { rule: "S1", severity: "BLOCKER", file: "src/x.ts" } })], {
+      labelWeights: { "priority:high": 30 },
+      penaltyLabels: ["wontfix"],
+    });
+    expect(bugs.map((b) => [b.key, b.score])).toEqual([
+      ["sq-a", 50],
+      ["gh-5", 30],
+      ["gh-6", -20],
+    ]);
+    expect(bugs[0]?.reasons).toEqual(["SonarQube severity BLOCKER (+50)"]);
+  });
+
+  it("adds 15 for a code block or stack trace and 10 for a named file of the repository", () => {
+    const bugs = rank([report("gh-2", { title: { text: "crash in src/app.ts", untrusted: true } }), report("gh-1", { body: { text: "```\nboom\n```", untrusted: true } })], {
+      repoFiles: new Set(["src/app.ts"]),
+    });
+    expect(bugs.map((b) => [b.key, b.score])).toEqual([
+      ["gh-1", 15],
+      ["gh-2", 10],
+    ]);
+  });
+
+  it("merges Sonar reports of one rule in one file, adding five for each further report", () => {
+    const sonar = (key: BugKey): BugReport => report(key, { sonar: { rule: "S1", severity: "MAJOR", file: "src/a.ts" } });
+    const bugs = rank([sonar("sq-b"), sonar("sq-a")]);
+    expect(bugs).toHaveLength(1);
+    expect(bugs[0]).toMatchObject({ key: "sq-a", members: ["sq-a", "sq-b"], score: 25 + 5 });
+    expect(bugs[0]?.reasons).toContain("1 duplicate report (+5)");
+  });
+
+  it("caps the duplicate bonus at fifteen", () => {
+    const keys = ["sq-a", "sq-b", "sq-c", "sq-d", "sq-e", "sq-f"] as BugKey[];
+    const bugs = rank(keys.map((key) => report(key, { sonar: { rule: "S1", severity: "MAJOR", file: "src/a.ts" } })));
+    expect(bugs[0]).toMatchObject({ members: keys, score: 25 + 15 });
+  });
+
+  it("merges a GitHub report that names exactly one other, a duplicate with the first it names, and chains transitively", () => {
+    const bugs = rank([
+      report("gh-40", { body: { text: "same as gh-41", untrusted: true } }),
+      report("gh-41", { body: { text: "see gh-42.", untrusted: true } }),
+      report("gh-42"),
+      report("gh-30", { labels: ["duplicate"], body: { text: "gh-31 or gh-32", untrusted: true } }),
+      report("gh-31"),
+      report("gh-32"),
+    ]);
+    expect(bugs.map((b) => b.members)).toEqual([
+      ["gh-40", "gh-41", "gh-42"],
+      ["gh-30", "gh-31"],
+      ["gh-32"],
+    ]);
+  });
+
+  it("does not merge a tracking issue that names ten others", () => {
+    const others = Array.from({ length: 10 }, (_, index) => report(`gh-${index + 2}` as BugKey));
+    const tracker = report("gh-1", { body: { text: others.map((other) => other.key).join(" "), untrusted: true } });
+    const bugs = rank([tracker, ...others], { limit: 20 });
+    expect(bugs).toHaveLength(11);
+    expect(bugs.find((b) => b.key === "gh-1")?.members).toEqual(["gh-1"]);
+  });
+
+  it("orders by score, then the oldest report, then the key", () => {
+    const bugs = rank(
+      [
+        report("gh-7", { createdAt: "2026-01-02T00:00:00Z" }),
+        report("gh-8", { createdAt: "2026-01-01T00:00:00Z" }),
+        report("gh-6", { createdAt: "2026-01-01T00:00:00Z" }),
+        report("gh-5", { createdAt: "2026-01-01T00:00:00Z" }),
+        report("gh-9", { labels: ["priority:high"] }),
+      ],
+      { labelWeights: { "priority:high": 30 } },
+    );
+    expect(bugs.map((b) => b.key)).toEqual(["gh-9", "gh-5", "gh-6", "gh-8", "gh-7"]);
+    expect(bugs.map((b) => b.rank)).toEqual([1, 2, 3, 4, 5]);
   });
 });
 
@@ -56,8 +132,8 @@ describe("finalizeTriage", () => {
     expect(result.backlog.map((b) => b.key)).toEqual(["sq-a", "gh-9", "gh-3"]);
     expect(result.backlog.map((b) => b.rank)).toEqual([1, 2, 3]);
     const score = (key: string): number => result.backlog.find((b) => b.key === key)?.score ?? NaN;
-    expect(score("sq-a")).toBe(1 + 20);
-    expect(score("gh-3")).toBe(3 - 20);
+    expect(score("sq-a")).toBe(0 + 20);
+    expect(score("gh-3")).toBe(0 - 20);
   });
 
   it("never copies the agent's notes into the backlog", () => {

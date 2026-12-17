@@ -2,20 +2,101 @@ import { readUnusableMarker } from "../agents/marker.js";
 import { parseAgentJson, triageOutputSchema } from "../agents/schemas.js";
 import type { TriageOutput } from "../agents/schemas.js";
 import { compareCodeUnits } from "../util/compare.js";
-import type { BugKey, BugReport, TriagedBug } from "../types.js";
+import type { BugKey, BugReport, SonarSeverity, TriagedBug } from "../types.js";
+import { codeItems, hasCodeOrStack, pathsNamed, referenceTokens, sharesItem, similarWords, wordSet } from "./report-text.js";
 
 /** How far the agent's severity band may move a bug's score (SPEC 5.4). */
 export const SEVERITY_SHIFT: Readonly<Record<"high" | "medium" | "low", number>> = { high: 20, medium: 0, low: -20 };
-/** A merged duplicate adds this to the score, at most three times (SPEC 5.4). */
-const DUPLICATE_BONUS = 5;
-const MAX_DUPLICATE_BONUSES = 3;
+/** The points of each score term (SPEC 5.4). Every one is a rule of the ranking, never a finding about a report. */
+export const SEVERITY_POINTS: Readonly<Record<SonarSeverity, number>> = { BLOCKER: 50, CRITICAL: 40, MAJOR: 25, MINOR: 10, INFO: 0 };
+const CODE_OR_STACK_POINTS = 15;
+const REPO_FILE_POINTS = 10;
+const PENALTY_POINTS = -20;
+const DUPLICATE_POINTS = 5;
+const MAX_DUPLICATE_POINTS = 15;
+
+/** The bonus for the reports merged into one bug: 5 for each further report, at most 15 (SPEC 5.4). */
+export function duplicateBonus(reports: number): number {
+  return Math.min(Math.max(reports - 1, 0) * DUPLICATE_POINTS, MAX_DUPLICATE_POINTS);
+}
+
+export interface RankOptions {
+  /** At most this many bugs are returned. */
+  readonly limit: number;
+  /** Points for each label, matched without case. */
+  readonly labelWeights: Readonly<Record<string, number>>;
+  /** Labels that cost a penalty, once, matched without case. */
+  readonly penaltyLabels: readonly string[];
+  /** The files of the target repository at the base commit. */
+  readonly repoFiles: ReadonlySet<string>;
+}
+
+/** What the rules need from one report, computed once. */
+interface Analysis {
+  readonly report: BugReport;
+  readonly titleWords: ReadonlySet<string>;
+  readonly codeItems: ReadonlySet<string>;
+  /** The words of a GitHub body that could name a report, in the order they appear. */
+  readonly references: readonly string[];
+  readonly points: number;
+  readonly reasons: readonly string[];
+}
+
+function analyse(report: BugReport, options: RankOptions, weights: ReadonlyMap<string, number>, penalties: ReadonlySet<string>): Analysis {
+  const title = report.title.text;
+  const body = report.body.text;
+  const reasons: string[] = [];
+  let points = 0;
+  const add = (value: number, reason: string): void => {
+    if (value !== 0) {
+      points += value;
+      reasons.push(`${reason} (${value > 0 ? `+${value}` : String(value)})`);
+    }
+  };
+  if (report.sonar !== undefined) {
+    add(SEVERITY_POINTS[report.sonar.severity], `SonarQube severity ${report.sonar.severity}`);
+  }
+  const labels = new Set(report.labels.map((label) => label.toLowerCase()));
+  let weight = 0;
+  for (const label of labels) {
+    weight += weights.get(label) ?? 0;
+  }
+  add(weight, "label weight");
+  if (hasCodeOrStack(body)) {
+    add(CODE_OR_STACK_POINTS, "has a code block or stack trace");
+  }
+  const namesFile = pathsNamed(`${title}\n${body}`, options.repoFiles).length > 0 || (report.sonar !== undefined && options.repoFiles.has(report.sonar.file));
+  if (namesFile) {
+    add(REPO_FILE_POINTS, "names a file of the repository");
+  }
+  if ([...labels].some((label) => penalties.has(label))) {
+    add(PENALTY_POINTS, "penalty label");
+  }
+  const items = codeItems(`${title}\n${body}`);
+  if (report.sonar !== undefined) {
+    items.add(report.sonar.file.toLowerCase());
+  }
+  return {
+    report,
+    titleWords: wordSet(title),
+    codeItems: items,
+    references: report.source === "github" ? referenceTokens(body) : [],
+    points,
+    reasons,
+  };
+}
+
+function timeOf(iso: string): number {
+  const time = Date.parse(iso);
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+}
 
 /**
- * The deterministic candidates (SPEC 5.4), at most `limit`, ranked 1.. in the order the sources gave them: GitHub first,
- * then SonarQube, a key that appears twice only once. The real ranking rules (merging, labels, severities) are task 11's.
- * The reasons are written here and say nothing taken from a report.
+ * The deterministic candidates (SPEC 5.4): the reports are scored and merged by the rules of the ranking, then ordered by score,
+ * the oldest report of the bug, and its key. A key that appears twice counts once, at its first place. The reasons are written
+ * here and say nothing taken from a report.
  */
-export function rankCandidates(reports: readonly BugReport[], limit: number): TriagedBug[] {
+export function rankCandidates(reports: readonly BugReport[], options: RankOptions): TriagedBug[] {
   const seen = new Set<BugKey>();
   const unique: BugReport[] = [];
   for (const report of reports) {
@@ -24,16 +105,122 @@ export function rankCandidates(reports: readonly BugReport[], limit: number): Tr
       unique.push(report);
     }
   }
-  const kept = unique.slice(0, limit);
-  return kept.map((report, index) => ({
-    key: report.key,
-    members: [report.key],
-    title: report.title,
-    rank: index + 1,
-    score: kept.length - index,
-    reasons: [`position ${index + 1} in the ${report.source} list`],
-    reports: [report],
-  }));
+  const weights = new Map(Object.entries(options.labelWeights).map(([label, weight]) => [label.toLowerCase(), weight] as const));
+  const penalties = new Set(options.penaltyLabels.map((label) => label.toLowerCase()));
+  const items = unique.map((report) => analyse(report, options, weights, penalties));
+
+  // Merging: union-find over the positions in `unique`.
+  const parent: number[] = unique.map((_, index) => index);
+  const find = (index: number): number => {
+    let root = index;
+    while ((parent[root] ?? root) !== root) {
+      root = parent[root] ?? root;
+    }
+    return root;
+  };
+  const join = (a: number, b: number): void => {
+    parent[find(a)] = find(b);
+  };
+  const byKey = new Map<string, number>();
+  const byUrl = new Map<string, number>();
+  const byNumber = new Map<string, number>();
+  unique.forEach((report, index) => {
+    byKey.set(report.key, index);
+    byUrl.set(report.url, index);
+    if (report.key.startsWith("gh-")) {
+      byNumber.set(`#${report.key.slice(3)}`, index);
+    }
+  });
+  // (a) the same Sonar rule in the same file.
+  const sonarGroups = new Map<string, number>();
+  unique.forEach((report, index) => {
+    if (report.sonar === undefined) {
+      return;
+    }
+    const group = `${report.sonar.rule}\n${report.sonar.file}`;
+    const first = sonarGroups.get(group);
+    if (first === undefined) {
+      sonarGroups.set(group, index);
+    } else {
+      join(first, index);
+    }
+  });
+  // (b) a GitHub body that names exactly one other report; (c) a `duplicate` issue, merged with the first report it names.
+  items.forEach((item, index) => {
+    if (item.report.source !== "github") {
+      return;
+    }
+    const named: number[] = [];
+    for (const token of item.references) {
+      const target = byKey.get(token) ?? byNumber.get(token) ?? byUrl.get(token);
+      if (target !== undefined && target !== index && !named.includes(target)) {
+        named.push(target);
+      }
+    }
+    const first = named[0];
+    if (first === undefined) {
+      return;
+    }
+    const duplicate = item.report.labels.some((label) => label.toLowerCase() === "duplicate");
+    if (named.length === 1 || duplicate) {
+      join(index, first);
+    }
+  });
+  // (d) similar titles that share a file path or identifier in code.
+  for (let i = 0; i < items.length; i += 1) {
+    for (let j = i + 1; j < items.length; j += 1) {
+      const a = items[i];
+      const b = items[j];
+      if (a !== undefined && b !== undefined && find(i) !== find(j) && similarWords(a.titleWords, b.titleWords) && sharesItem(a.codeItems, b.codeItems)) {
+        join(i, j);
+      }
+    }
+  }
+
+  const groups = new Map<number, Analysis[]>();
+  items.forEach((item, index) => {
+    const root = find(index);
+    const list = groups.get(root);
+    if (list === undefined) {
+      groups.set(root, [item]);
+    } else {
+      list.push(item);
+    }
+  });
+  const rows = [...groups.values()].flatMap((group) => {
+    const ordered = [...group].sort((a, b) => compareCodeUnits(a.report.key, b.report.key));
+    const canonical = ordered[0];
+    if (canonical === undefined) {
+      return [];
+    }
+    // The top member is the first of the highest score, so the canonical report wins a tie.
+    const top = ordered.reduce((best, item) => (item.points > best.points ? item : best), canonical);
+    const bonus = duplicateBonus(ordered.length);
+    const reasons = top.reasons.length === 0 ? ["no score terms"] : [...top.reasons];
+    if (ordered.length > 1) {
+      reasons.push(`${ordered.length - 1} duplicate report${ordered.length === 2 ? "" : "s"} (+${bonus})`);
+    }
+    const bug: TriagedBug = {
+      key: canonical.report.key,
+      members: ordered.map((item) => item.report.key),
+      title: canonical.report.title,
+      rank: 0,
+      score: top.points + bonus,
+      reasons,
+      reports: ordered.map((item) => item.report),
+    };
+    return [{ bug, oldest: Math.min(...ordered.map((item) => timeOf(item.report.createdAt))) }];
+  });
+  rows.sort((a, b) => {
+    if (a.bug.score !== b.bug.score) {
+      return b.bug.score - a.bug.score;
+    }
+    if (a.oldest !== b.oldest) {
+      return a.oldest < b.oldest ? -1 : 1;
+    }
+    return compareCodeUnits(a.bug.key, b.bug.key);
+  });
+  return rows.slice(0, options.limit).map((row, index) => ({ ...row.bug, rank: index + 1 }));
 }
 
 export interface TriageResult {
@@ -118,13 +305,15 @@ export function finalizeTriage(candidates: readonly TriagedBug[], answer: string
     for (const key of ordered) {
       merged.add(key);
     }
-    const bonus = Math.min(ordered.length - 1, MAX_DUPLICATE_BONUSES) * DUPLICATE_BONUS;
+    // The bonus of the code's own merges is taken off each part and given again for the whole: at most 15 in total.
+    const reports = parts.reduce((sum, bug) => sum + bug.members.length, 0);
+    const base = Math.max(...parts.map((bug) => bug.score - duplicateBonus(bug.members.length)));
     results.push({
       key: canonical.key,
       members: ordered,
       title: canonical.title,
       rank: 0,
-      score: Math.max(...parts.map((bug) => bug.score)) + bonus,
+      score: base + duplicateBonus(reports),
       reasons: [...canonical.reasons, `merged with ${ordered.length - 1} duplicate report(s) found by the triage agent`],
       reports: parts.flatMap((bug) => bug.reports),
     });

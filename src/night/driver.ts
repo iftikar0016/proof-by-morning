@@ -353,13 +353,14 @@ class Night {
     const dir = triageDir(this.#stateDir, this.#nightId);
     const agent = triageAgent(this.#config.agents.model);
     const workflow = triageWorkflow(agent.spec);
+    const { baseSha } = await this.#ledgerNow();
     const result = await this.#stage("triage", async () => {
       mkdirSync(dir, { recursive: true });
       const runner = createRunner({
         workflowId: TRIAGE_WORKFLOW_ID,
         workflowVersion: TRIAGE_WORKFLOW_VERSION,
         checkpointFile: join(dir, "checkpoint.json"),
-        tools: triageTools({ nightId: this.#nightId, config: this.#config, stateDir: this.#stateDir, github: this.#ports.github, sonar: this.#ports.sonar }, this.#tap.record),
+        tools: triageTools({ nightId: this.#nightId, config: this.#config, stateDir: this.#stateDir, github: this.#ports.github, sonar: this.#ports.sonar, git: this.#ports.git, baseSha }, this.#tap.record),
         agents: [agent.spec],
         providers: this.#providers,
         traceFile: join(dir, "trace.json"),

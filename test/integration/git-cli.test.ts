@@ -92,6 +92,37 @@ describe("resolve", () => {
   });
 });
 
+describe("listFiles", () => {
+  it("lists the tracked paths of a commit with names that have spaces, quotes and non-ASCII letters intact", async () => {
+    const s = setup();
+    const before = await s.cli.listFiles(s.base);
+    const names = ["plain.txt", "with space.txt", 'quote"s.txt', "caf\u00e9 \u00fc.md", "dir x/nested \u00e9.ts"];
+    mkdirSync(join(s.repo, "dir x"));
+    for (const name of names) {
+      writeFileSync(join(s.repo, name), "x\n");
+    }
+    git(s.repo, ["add", "--", ...names]);
+    git(s.repo, ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "odd names"]);
+    const sha = git(s.repo, ["rev-parse", "HEAD"]);
+    const after = await s.cli.listFiles(sha);
+    expect(after).toEqual(expect.arrayContaining(names));
+    expect(after.length).toBe(before.length + names.length);
+    expect(after.filter((path) => !before.includes(path)).sort()).toEqual([...names].sort());
+  });
+
+  it("refuses a ref or any text that is not a full sha before git sees it", async () => {
+    const s = setup();
+    for (const bad of ["HEAD", "main", "--output=/tmp/x", s.base.slice(0, 12), `${s.base}:src`, ""]) {
+      await expect(s.cli.listFiles(bad)).rejects.toBeInstanceOf(UnsafeGitInputError);
+    }
+  });
+
+  it("fails with a git error for a well-formed sha that is not in the clone", async () => {
+    const s = setup();
+    await expect(s.cli.listFiles("0".repeat(40))).rejects.toBeInstanceOf(GitError);
+  });
+});
+
 describe("freshWorktree", () => {
   it("makes a clean detached worktree at the base sha", async () => {
     const s = setup();

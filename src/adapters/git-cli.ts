@@ -419,6 +419,13 @@ export class GitCli implements GitPort {
     return sha;
   }
 
+  async listFiles(sha: string): Promise<readonly string[]> {
+    assertSha(sha);
+    await this.#guardClone();
+    const listing = await this.#run(this.#repoPath, ["ls-tree", "-r", "--name-only", "-z", sha]);
+    return listing.stdout.toString("utf8").split("\0").filter((path) => path !== "");
+  }
+
   async freshWorktree(path: string, baseSha: string): Promise<void> {
     const dir = this.#worktree(path);
     assertSha(baseSha);

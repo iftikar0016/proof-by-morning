@@ -4,6 +4,7 @@ import type { AgentWorkflow, JsonObject, OmegaAgentLike } from "@future-agi/omeg
 import { z } from "zod";
 import { triageInput } from "../agents/input.js";
 import type { PbmConfig } from "../config/schema.js";
+import type { GitPort } from "../ports/git.js";
 import type { GitHubPort } from "../ports/github.js";
 import type { SonarPort } from "../ports/sonar.js";
 import { finalizeTriage, rankCandidates } from "../roles/triage.js";
@@ -27,6 +28,9 @@ export interface TriageDeps {
   readonly stateDir: string;
   readonly github: GitHubPort;
   readonly sonar: SonarPort;
+  readonly git: GitPort;
+  /** The base commit the night works from; its files are the repository files the ranking looks for. */
+  readonly baseSha: string;
 }
 
 export function triageDir(stateDir: string, nightId: NightId): string {
@@ -156,7 +160,13 @@ export function triageTools(deps: TriageDeps, tap?: FailureTap): ToolRegistry {
       run: async (input) => {
         checkNight(deps, input);
         const { github, sonar } = await collected(deps);
-        const candidates = rankCandidates([...github, ...sonar], deps.config.night.maxBugs * 2);
+        const repoFiles = new Set(await deps.git.listFiles(deps.baseSha));
+        const candidates = rankCandidates([...github, ...sonar], {
+          limit: deps.config.night.maxBugs * 2,
+          labelWeights: deps.config.triage.labelWeights,
+          penaltyLabels: deps.config.triage.penaltyLabels,
+          repoFiles,
+        });
         await atomicWriteJson(candidatesFile(deps), { candidates });
         const reports = candidates.flatMap((bug) => bug.reports);
         return { count: candidates.length, hasCandidates: candidates.length > 0, agentInput: triageInput(reports) };

@@ -39,6 +39,8 @@ export class PatchDoesNotApplyError extends GitError {
 export interface GitPort {
   /** The commit sha a ref points to. */
   resolve(ref: string): Promise<string>;
+  /** Every file of a commit, as `git ls-tree -r --name-only` names them from the root (SPEC 5.4: the repository files for ranking). */
+  listFiles(sha: string): Promise<readonly string[]>;
   /** Removes any existing worktree at `path` first, then adds a clean detached one at `baseSha`. */
   freshWorktree(path: string, baseSha: string): Promise<void>;
   /** Throws `PatchDoesNotApplyError` when the patch is wrong for these files; any other failure is a different error. */
