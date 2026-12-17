@@ -24,10 +24,17 @@ export const API_KEY_VARIABLE = "ANTHROPIC_API_KEY";
 
 const scriptSchema = z.record(
   z.string(),
-  z.array(z.union([z.strictObject({ text: z.string() }), z.strictObject({ hangMs: z.number().int().min(0) })])),
+  z.array(
+    z.union([
+      z.strictObject({ text: z.string() }),
+      z.strictObject({ hangMs: z.number().int().min(0) }),
+      // The API answers with this error status (401 for a bad key, 503 for an outage); nothing is generated or billed.
+      z.strictObject({ status: z.number().int().min(400).max(599) }),
+    ]),
+  ),
 );
 
-type ScriptEntry = { readonly text: string } | { readonly hangMs: number };
+type ScriptEntry = { readonly text: string } | { readonly hangMs: number } | { readonly status: number };
 
 function readScript(env: NodeJS.ProcessEnv): Readonly<Record<string, readonly ScriptEntry[]>> {
   const file = env["FAKE_AGENT_SCRIPT"];
@@ -42,7 +49,7 @@ function readScript(env: NodeJS.ProcessEnv): Readonly<Record<string, readonly Sc
   }
   const parsed = scriptSchema.safeParse(raw);
   if (!parsed.success) {
-    throw new Error(`FAKE_AGENT_SCRIPT ${file} is not { "<agent id>": [ { "text": "..." } | { "hangMs": n } ] }`);
+    throw new Error(`FAKE_AGENT_SCRIPT ${file} is not { "<agent id>": [ { "text": "..." } | { "hangMs": n } | { "status": n } ] }`);
   }
   return parsed.data;
 }
@@ -68,6 +75,9 @@ function fakeModel(config: Pick<PbmConfig, "agents">, env: NodeJS.ProcessEnv): M
         throw new Error(`FAKE_AGENT_SCRIPT has no answer number ${index + 1} for agent "${agentId}"`);
       }
       used.set(agentId, index + 1);
+      if ("status" in entry) {
+        throw Object.assign(new Error(`HTTP ${entry.status}`), { status: entry.status });
+      }
       if ("hangMs" in entry) {
         await sleepFor(entry.hangMs, undefined, request.signal === undefined ? undefined : { signal: request.signal });
         return { content: "" };

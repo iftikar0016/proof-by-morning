@@ -1,0 +1,11 @@
+{
+  "triage-agent": [
+    { "text": "{\"duplicates\":[],\"severity\":{\"gh-1\":\"high\"},\"notes\":{\"gh-1\":\"Wrong total for a discounted item.\"}}" }
+  ],
+  "skeptic-reviewer": [
+    { "text": "{\"attempt\":1,\"veto\":false,\"capturesReportedBug\":true,\"specialCasesTest\":false,\"reason\":\"The test uses the numbers from the report and the fix changes the logic.\"}" }
+  ],
+  "reporter-agent": [
+    { "text": "{\"summary\":\"The one reported bug was reproduced, fixed and proven by a test that failed before and passes after.\",\"questions\":[]}" }
+  ]
+}

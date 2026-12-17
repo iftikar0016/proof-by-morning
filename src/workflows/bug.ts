@@ -6,6 +6,7 @@ import { fixStep } from "../roles/fixer.js";
 import { disputeStep, giveupStep, publishStep, questionStep, unreviewedStep } from "../roles/reporter.js";
 import { reproduceStep } from "../roles/reproducer.js";
 import { skepticStep, verdictStep } from "../roles/skeptic-step.js";
+import type { FailureTap } from "./tools.js";
 
 /** The per-bug graph of SPEC 5.2: workflow id `pbm-bug`, version `1`. */
 export const BUG_WORKFLOW_ID = "pbm-bug";
@@ -109,7 +110,7 @@ const TOOLS: readonly ToolSpec[] = [
  * bugKey }` (the verdict also the review text) and reads everything else from disk; a call for another night or a bug
  * key of another shape fails. `context.signal` reaches Tirion, so aborting the run cancels it.
  */
-export function bugTools(deps: BugDeps): ToolRegistry {
+export function bugTools(deps: BugDeps, tap?: FailureTap): ToolRegistry {
   const registry = new ToolRegistry();
   for (const spec of TOOLS) {
     registry.register({
@@ -122,8 +123,14 @@ export function bugTools(deps: BugDeps): ToolRegistry {
       },
       annotations: { idempotent: true },
       execute: async (input: JsonObject, context: ToolExecutionContext): Promise<JsonValue> => {
-        const ctx = stepContext(deps, { nightId: input["nightId"], bugKey: input["bugKey"] }, context.signal);
-        return asJson(await spec.run(ctx, input));
+        try {
+          const ctx = stepContext(deps, { nightId: input["nightId"], bugKey: input["bugKey"] }, context.signal);
+          return asJson(await spec.run(ctx, input));
+        } catch (error) {
+          // The driver reads the type of the error from here: the failed step Omega reports holds only its text.
+          tap?.(error);
+          throw error;
+        }
       },
     });
   }

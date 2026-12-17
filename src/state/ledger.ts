@@ -102,6 +102,7 @@ function parseLedger(raw: unknown): Ledger {
 export class LedgerStore {
   private current: { nightId: NightId; path: string } | undefined;
   private chain: Promise<unknown> = Promise.resolve();
+  private last: Ledger | undefined;
   private readonly stateDir: string;
 
   constructor(stateDir: string) {
@@ -118,8 +119,14 @@ export class LedgerStore {
     const ledger = await readJsonIfExists(path, parseLedger);
     if (ledger !== undefined) {
       this.current = { nightId, path };
+      this.last = ledger;
     }
     return ledger;
+  }
+
+  /** The ledger as this store last read or wrote it, for code that cannot wait (a synchronous callback). */
+  latest(): Ledger | undefined {
+    return this.last;
   }
 
   /** Write a new night's first ledger. Refuses to overwrite an existing one. */
@@ -130,6 +137,7 @@ export class LedgerStore {
     }
     await atomicWriteJson(path, initial);
     this.current = { nightId: initial.nightId, path };
+    this.last = initial;
     return initial;
   }
 
@@ -153,6 +161,7 @@ export class LedgerStore {
         throw new Error("update must not change nightId");
       }
       await atomicWriteJson(current.path, next);
+      this.last = next;
       return next;
     };
     const result = this.chain.then(run, run);

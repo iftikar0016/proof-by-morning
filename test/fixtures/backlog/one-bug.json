@@ -1,0 +1,14 @@
+{
+  "note": "One GitHub issue describing the cart bug of test/fixtures/target-ts (see its BUGS.md). The Sonar list is empty.",
+  "github": [
+    {
+      "key": "gh-1",
+      "url": "https://example.invalid/issues/1",
+      "title": "Cart total ignores the quantity of a discounted item",
+      "body": "A cart with 3 books at 1000 cents each and 20% off should cost 2400, but total() returns 800.",
+      "labels": ["bug"],
+      "createdAt": "2026-12-17T00:00:00Z"
+    }
+  ],
+  "sonar": []
+}

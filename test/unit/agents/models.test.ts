@@ -94,6 +94,11 @@ describe("createAgentModel in fake mode", () => {
     await expect(model.generate(requestFor(reviewerAgent("m"), "x"))).rejects.toThrow(/no answer number 1 for agent "skeptic-reviewer"/);
   });
 
+  it("a status entry throws an error with that HTTP status, as the API would answer", async () => {
+    const model = createAgentModel(config, "fake", { env: { FAKE_AGENT_SCRIPT: script({ "triage-agent": [{ status: 401 }] }) } });
+    await expect(model.generate({ ...request })).rejects.toMatchObject({ status: 401 });
+  });
+
   it("hangMs waits, and an abort ends the wait", async () => {
     const model = createAgentModel(config, "fake", { env: { FAKE_AGENT_SCRIPT: script({ "triage-agent": [{ hangMs: 60_000 }, { hangMs: 5 }] }) } });
     const controller = new AbortController();

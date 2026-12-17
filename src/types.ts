@@ -99,6 +99,11 @@ export interface BugLedgerEntry {
   readonly tirionCalls?: number;
   /** When the first Tirion call for this bug was started, for `night.maxMinutesPerBug`. */
   readonly startedAt?: string;
+  /**
+   * The driver's count of failed runs of this bug's workflow at one step, with no step finishing in between (SPEC 9.3).
+   * `progress` is the number of steps that had finished when it failed. Kept in the ledger so a restart does not reset it.
+   */
+  readonly failures?: { readonly step: string; readonly count: number; readonly progress: number };
   readonly updatedAt: string;
 }
 
@@ -111,6 +116,10 @@ export interface Ledger {
   /** Target repo commit every worktree starts from. */
   readonly baseSha: string;
   readonly phase: "triage" | "bugs" | "report" | "done";
+  /** `fake` when the night was started with `--fake`: nothing in it is real. Absent in a ledger written before the driver existed. */
+  readonly mode?: "fake" | "real";
+  /** Set when the night was stopped by an unrecoverable failure (SPEC 9.3); cleared when a later run resumes it. */
+  readonly stop?: { readonly reason: string; readonly at: string };
   readonly startedAt: string;
   /** Absolute, fixed when the night starts. */
   readonly deadlineAt: string;
