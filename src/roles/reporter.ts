@@ -222,7 +222,8 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
     const opened = await ctx.github.openDraftPr({
       branch,
       base: base.baseBranch,
-      title: redact(prTitle(ctx.key, bug.title.text)),
+      // Redacted before it is cut and before `@` is changed, and once more after: a key is never cut in two first.
+      title: redact(prTitle(ctx.key, redact(bug.title.text))),
       body: redact(prBody(ctx, marker, proven.record, report.url)),
       labels: [ctx.config.publish.label],
       headSha: sha,

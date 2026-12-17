@@ -8,6 +8,8 @@ export interface EventLogOptions {
   readonly pid?: number;
   /** Clock for `ts`; tests inject one. */
   readonly now?: () => Date;
+  /** Applied to every string of every event before it is written. */
+  readonly redact?: (text: string) => string;
 }
 
 export interface EventExtra {
@@ -101,6 +103,19 @@ export class EventLog {
     data: EventData[T],
     extra: EventExtra = {},
   ): PbmEvent<T> {
+    const redact = this.options.redact;
+    const clean = (value: unknown): unknown => {
+      if (typeof value === "string") {
+        return redact === undefined ? value : redact(value);
+      }
+      if (Array.isArray(value)) {
+        return value.map(clean);
+      }
+      if (typeof value === "object" && value !== null) {
+        return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clean(v)]));
+      }
+      return value;
+    };
     const event: PbmEvent<T> = {
       v: 1,
       seq: this.lastSeq + 1,
@@ -110,7 +125,8 @@ export class EventLog {
       type,
       ...(extra.bugKey === undefined ? {} : { bugKey: extra.bugKey }),
       ...(extra.attempt === undefined ? {} : { attempt: extra.attempt }),
-      data,
+      // Every string of every event is redacted whole, before it is written (and so before anything could cut it).
+      data: redact === undefined ? data : (clean(data) as EventData[T]),
     };
     const fd = openSync(this.file, "a");
     try {

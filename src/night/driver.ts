@@ -718,7 +718,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
   }
   const resuming = existing !== undefined && existing.phase !== "done" && !options.newNight;
   const nightId = resuming ? existing.nightId : pickNightId(config, new Date());
-  const events = EventLog.open(eventsFile(config, nightId), { nightId });
+  const events = EventLog.open(eventsFile(config, nightId), { nightId, redact });
   const ports = deps.makePorts({ nightId, config, stateDir, ledger, events, redact });
   try {
     let baseSha: string;

@@ -36,6 +36,11 @@ export const NOT_BUILT: readonly string[] = [
   "the health check of the real services (task 12)",
 ];
 
+/** Redacted whole first, then made one line and cut, then redacted again at the edge: a secret is never cut in two before it is looked for. */
+function safeLine(redact: (text: string) => string, text: string): string {
+  return redact(oneLine(redact(text)));
+}
+
 function oneLine(text: string): string {
   return cleanText(text).replace(/\s*\n\s*/g, "; ").trim().slice(0, 600);
 }
@@ -60,15 +65,15 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const makePorts = await prepareFakePorts(loaded.config, env);
     const result = await runNight({ config: loaded.config, configHash: loaded.hash, makePorts, env }, { mode: "fake", newNight: command.newNight });
     for (const line of result.lines) {
-      io.out(redact(oneLine(line)));
+      io.out(safeLine(redact, line));
     }
     if (result.error !== undefined) {
-      io.err(redact(oneLine(result.error)));
+      io.err(safeLine(redact, result.error));
     }
     return result.exitCode;
   } catch (error) {
     const message = error instanceof Error ? error.message : describeError(error);
-    io.err(redact(`pbm: ${oneLine(message)}`));
+    io.err(`pbm: ${safeLine(redact, message)}`);
     // A full disk or a refused key stops the night for good (SPEC 9.3), also when it is found outside a workflow.
     const kind = classifyFailure(error);
     return kind === "disk" || kind === "auth" ? 5 : 1;
@@ -84,14 +89,14 @@ async function status(stateDir: string, config: Parameters<typeof summaryLines>[
     return 0;
   }
   for (const line of summaryLines(ledger, config)) {
-    io.out(redact(oneLine(line)));
+    io.out(safeLine(redact, line));
   }
   for (const bug of ledger.backlog) {
     const entry = ledger.bugs[bug.key];
     if (entry !== undefined) {
       const pr = entry.pr === undefined ? "" : ` PR #${entry.pr.number} ${entry.pr.url}`;
       const reason = entry.reason === undefined ? "" : ` (${entry.reason})`;
-      io.out(redact(oneLine(`  ${bug.key}  ${entry.state}${pr}${reason}`)));
+      io.out(safeLine(redact, `  ${bug.key}  ${entry.state}${pr}${reason}`));
     }
   }
   return 0;

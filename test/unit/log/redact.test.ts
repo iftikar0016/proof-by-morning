@@ -21,6 +21,18 @@ describe("redact", () => {
     expect(redact("a secretvalue1 and secretvalue12 and 1", ["secretvalue12", "secretvalue1", "1"])).toBe("a [redacted] and [redacted] and 1");
   });
 
+  it("removes a fragment of a secret of 8 or more characters, wherever the secret was cut or changed", () => {
+    const secret = `${"k".repeat(12)}0123456789${"m".repeat(14)}@end`;
+    const changed = secret.replace("@", "\uff20");
+    for (const text of [secret.slice(0, 20), secret.slice(5, 30), changed, `title ${changed.slice(0, 15)}`, `${secret.slice(10)} tail`]) {
+      const out = redact(text, [secret]);
+      for (let start = 0; start + 8 <= secret.length; start += 1) {
+        expect(out.includes(secret.slice(start, start + 8)), `${text} -> ${out}`).toBe(false);
+      }
+    }
+    expect(redact("plain text 12345", [secret])).toBe("plain text 12345");
+  });
+
   it("takes the listed variables and any variable named like a secret from an environment", () => {
     const env = { ANTHROPIC_API_KEY: "key-value-123", MY_SERVICE_TOKEN: "tokenvalue-456", HARMLESS: "plain-value-789", SHORT_KEY: "abc" };
     expect(secretValues(env).sort()).toEqual(["key-value-123", "tokenvalue-456"]);

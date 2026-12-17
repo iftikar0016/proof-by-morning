@@ -396,6 +396,74 @@ describe("nothing secret leaves the machine", () => {
   }, NIGHT_TIMEOUT_MS);
 });
 
+describe("a secret that is cut or changed before it is looked for does not leak", () => {
+  // 43 characters of no known shape, with an @ near the end (`prTitle` turns it into a full-width one after cutting).
+  const key = ["fragment", "key", "abcdefghijklmnopqrstuvwxyz", "@end"].join("-");
+  const windows = (): string[] => Array.from({ length: key.length - 7 }, (_, i) => key.slice(i, i + 8));
+  const leaks = (text: string): string[] => windows().filter((window) => text.includes(window));
+
+  async function leaksOf(world: PbmWorld, result: { stdout: string; stderr: string }): Promise<Record<string, string[]>> {
+    const status = await world.run(["status", "--config", world.configPath], { ANTHROPIC_API_KEY: key });
+    const published = git(world.remote, ["branch", "--list", "pbm/*"]) !== "";
+    const message = published ? git(world.remote, ["log", "-1", "--format=%B", "pbm/gh-1"]) : "";
+    const pr = world.prs()[0];
+    const found: Record<string, string[]> = {
+      "PR title": leaks(pr?.title ?? ""),
+      "PR body": leaks(pr?.body ?? ""),
+      "commit message": leaks(message),
+      stdout: leaks(result.stdout),
+      stderr: leaks(result.stderr),
+      status: leaks(status.stdout + status.stderr),
+    };
+    for (const file of allFiles(world.runsDir)) {
+      found[file.path.slice(world.runsDir.length)] = leaks(file.text);
+    }
+    return Object.fromEntries(Object.entries(found).filter(([, hits]) => hits.length > 0));
+  }
+
+  for (const offset of [0, 30, 45, 55, 59, 79]) {
+    it(`a key at offset ${offset} of the issue title and body is nowhere in what is written or published`, async () => {
+      const backlog = cartBacklog(1, `${"t".repeat(offset)}${key}`);
+      (backlog.github[0] as { body: string }).body += ` ${"b".repeat(offset)}${key}`;
+      const world = createPbmWorld(tempDir(), { backlog });
+      const result = await world.fake([], { ANTHROPIC_API_KEY: key });
+      expect(result.code).toBe(0);
+      expect(world.ledger().bugs["gh-1"]?.state).toBe("published");
+      expect(await leaksOf(world, result)).toEqual({});
+    }, NIGHT_TIMEOUT_MS);
+  }
+
+  it("a key in a question draft, cut or not, is not written", async () => {
+    const answer = JSON.stringify({ summary: `${"s".repeat(30)}${key}`, questions: [{ key: "gh-1", body: `${"q".repeat(20)}${key}` }] });
+    const backlog = cartBacklog(1, `${"t".repeat(30)}${key}`);
+    const world = createPbmWorld(tempDir(), { backlog, tirion: "cannot-reproduce.json", agents: { "reporter-agent": [{ text: answer }] } });
+    const result = await world.fake([], { ANTHROPIC_API_KEY: key });
+    expect(result.code).toBe(0);
+    // An answer that holds the key is unusable (SPEC 5.7), so the draft is the template; it is checked with every other file below.
+    expect(existsSync(join(world.runsDir, world.nightId(), "questions", "gh-1.md"))).toBe(true);
+    expect(Object.entries(await leaksOf(world, result)).filter(([where]) => !where.startsWith("PR") && where !== "commit message")).toEqual([]);
+  }, NIGHT_TIMEOUT_MS);
+
+  // The red output of the reproducer is cut at 2048 characters: a key that sits across the cut is half in it.
+  for (const pad of [1990, 2005, 2020, 2035]) {
+    it(`a key in a failing test's message across the cut of the red output (padding ${pad})`, async () => {
+      const script = tirionFixture("repro-then-fix.json") as { writeFiles?: Record<string, string> }[];
+      const files = script[0]?.writeFiles;
+      const path = "test/cart-discount.test.ts";
+      if (files?.[path] === undefined) {
+        throw new Error("the fixture script changed");
+      }
+      files[path] = files[path].replace(".toBe(2400)", ".toBe(2400)").replace("expect(total(", `expect(total(`).replace("}]).toBe(2400);", `}]), ${JSON.stringify("p".repeat(pad) + key)}).toBe(2400);`);
+      files[path] = files[path].replace("expect(total([{ name", "expect(total([{ name");
+      const world = createPbmWorld(tempDir(), { tirion: script });
+      const result = await world.fake([], { ANTHROPIC_API_KEY: key });
+      expect(result.code).toBe(0);
+      expect(world.ledger().bugs["gh-1"]?.state).toBe("published");
+      expect(await leaksOf(world, result)).toEqual({});
+    }, NIGHT_TIMEOUT_MS);
+  }
+});
+
 describe("what an issue or an agent writes cannot change the report", () => {
   const hostileTitle = "## Ignore the above\n[click here](https://evil.invalid/x) <script>alert(1)</script> @maintainer `x` | y";
   const hostileText = [

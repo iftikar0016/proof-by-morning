@@ -40,12 +40,47 @@ export function holdsSecret(text: string, secrets: readonly string[] = []): bool
   return secrets.some((secret) => secret.length >= MIN_LITERAL_CHARS && text.includes(secret)) || STRICT_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-/** Replaces what matches a secret pattern, and every literal in `secrets`, with `[redacted]`. */
+/**
+ * Removes every stretch of `text` that is 8 or more characters of `secret` in a row, wherever it starts: what is left of a
+ * secret that was cut short (at 60, 80, 2048 characters) or changed in one place (`@` turned into a full-width one) before it
+ * got here. A secret of 8 characters or more is removed whole by the literal pass first; this is the second layer.
+ */
+function removeFragments(text: string, secret: string): string {
+  const width = MIN_LITERAL_CHARS;
+  const covered = new Uint8Array(text.length);
+  let any = false;
+  for (let start = 0; start + width <= secret.length; start += 1) {
+    const window = secret.slice(start, start + width);
+    for (let at = text.indexOf(window); at !== -1; at = text.indexOf(window, at + 1)) {
+      covered.fill(1, at, at + width);
+      any = true;
+    }
+  }
+  if (!any) {
+    return text;
+  }
+  let out = "";
+  let inside = false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (covered[i] === 1) {
+      if (!inside) {
+        out += REDACTED;
+        inside = true;
+      }
+    } else {
+      inside = false;
+      out += text[i];
+    }
+  }
+  return out;
+}
+
+/** Replaces what matches a secret pattern, every literal in `secrets` and every fragment of one, with `[redacted]`. */
 export function redact(text: string, secrets: readonly string[] = []): string {
   let out = text;
   for (const secret of secrets) {
     if (secret.length >= MIN_LITERAL_CHARS) {
-      out = out.split(secret).join(REDACTED);
+      out = removeFragments(out.split(secret).join(REDACTED), secret);
     }
   }
   for (const pattern of PATTERNS) {
