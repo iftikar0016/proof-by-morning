@@ -4,15 +4,21 @@
     "github": { "owner": "pbm-fixtures", "repo": "target-ts" },
     "baseBranch": "main",
     "testCommand": ["npx", "vitest", "run"],
-    "testGlobs": ["test/**/*.test.ts", "src/**/*.test.ts"],
+    "testGlobs": ["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     "protectedGlobs": [
       "package.json",
       "package-lock.json",
       "pnpm-lock.yaml",
       "yarn.lock",
       "vitest.config.*",
+      "vite.config.*",
       "tsconfig*.json",
-      ".github/**"
+      ".github/**",
+      ".husky/**",
+      ".npmrc",
+      ".pbm/**",
+      "pbm.config.json",
+      "sonar-project.properties"
     ]
   },
   "sources": {

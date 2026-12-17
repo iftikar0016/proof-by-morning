@@ -1,0 +1,45 @@
+{
+  "vitest": "5.1.2",
+  "scenarios": {
+    "passing-suite": {
+      "description": "two files, all tests pass",
+      "exitCode": 0,
+      "report": true
+    },
+    "assertion-failure": {
+      "description": "a test fails on expect() against a source function",
+      "exitCode": 1,
+      "report": true
+    },
+    "load-error": {
+      "description": "one test file imports a module that does not exist; another file is fine",
+      "exitCode": 1,
+      "report": true
+    },
+    "thrown-from-source": {
+      "description": "a test fails because the function under test throws an Error",
+      "exitCode": 1,
+      "report": true
+    },
+    "thrown-from-test-file": {
+      "description": "a test fails with a TypeError raised in the test file itself",
+      "exitCode": 1,
+      "report": true
+    },
+    "timeout": {
+      "description": "a test takes longer than its own timeout",
+      "exitCode": 1,
+      "report": true
+    },
+    "spec-layout": {
+      "description": "tests beside the source as *.spec.ts; one passes, one fails, one is skipped, one is todo, nested describes",
+      "exitCode": 1,
+      "report": true
+    },
+    "same-name-in-two-files": {
+      "description": "two files hold a test with the same name; one passes, one fails",
+      "exitCode": 1,
+      "report": true
+    }
+  }
+}

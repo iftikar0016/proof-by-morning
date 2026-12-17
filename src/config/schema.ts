@@ -19,15 +19,23 @@ const target = z.strictObject({
   github: z.strictObject({ owner: nonEmptyString, repo: nonEmptyString }),
   baseBranch: nonEmptyString.default("main"),
   testCommand: z.array(nonEmptyString).min(1).default(["npx", "vitest", "run"]),
-  testGlobs: strings.default(["test/**/*.test.ts", "src/**/*.test.ts"]),
+  // Any file named *.test.* or *.spec.* anywhere: some projects (cheerio) keep specs beside the source.
+  testGlobs: strings.default(["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]),
+  // SPEC 7.2. The proof also protects a fixed list of its own (src/proof/tamper.ts), whatever is written here.
   protectedGlobs: strings.default([
     "package.json",
     "package-lock.json",
     "pnpm-lock.yaml",
     "yarn.lock",
     "vitest.config.*",
+    "vite.config.*",
     "tsconfig*.json",
     ".github/**",
+    ".husky/**",
+    ".npmrc",
+    ".pbm/**",
+    "pbm.config.json",
+    "sonar-project.properties",
   ]),
 });
 
