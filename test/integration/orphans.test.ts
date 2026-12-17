@@ -10,6 +10,9 @@ import { spawnGuardTree } from "../helpers/guard-tree.js";
 import type { GuardTree } from "../helpers/guard-tree.js";
 import { isAlive, killIfOurs, trackProcess, useReaper, waitDead, waitFor } from "../helpers/procs.js";
 import { useTempDirs } from "../helpers/tmp.js";
+import { useRealProcessTimeout } from "../helpers/timeouts.js";
+
+useRealProcessTimeout();
 
 const tempDir = useTempDirs();
 useReaper(); // first, so that it runs last

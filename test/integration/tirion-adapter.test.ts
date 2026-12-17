@@ -6,6 +6,9 @@ import { configSchema } from "../../src/config/schema.js";
 import { makeRig, expectNoFakeTirionLeftBehind, NIGHT, VirtualClock } from "../helpers/adapter-setup.js";
 import { isAlive, waitDead, waitFor } from "../helpers/procs.js";
 import { useTempDirs } from "../helpers/tmp.js";
+import { useRealProcessTimeout } from "../helpers/timeouts.js";
+
+useRealProcessTimeout();
 
 const tempDir = useTempDirs();
 expectNoFakeTirionLeftBehind();

@@ -13,6 +13,9 @@ import { expectNoFakeTirionLeftBehind, NIGHT, trackedCalls } from "../helpers/ad
 import { FAKE_TIRION, writeScript } from "../helpers/fake-tirion.js";
 import { isAlive, killIfOurs, trackProcess, useReaper, waitDead } from "../helpers/procs.js";
 import { useTempDirs } from "../helpers/tmp.js";
+import { useRealProcessTimeout } from "../helpers/timeouts.js";
+
+useRealProcessTimeout();
 
 const tempDir = useTempDirs();
 useReaper(); // first, so that it runs last
