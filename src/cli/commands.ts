@@ -60,12 +60,10 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
     const makePorts = prepareFakePorts(loaded.config, env);
     const result = await runNight({ config: loaded.config, configHash: loaded.hash, makePorts, env }, { mode: "fake", newNight: command.newNight });
     for (const line of result.lines) {
-      const text = redact(oneLine(line));
-      if (result.exitCode === 0) {
-        io.out(text);
-      } else {
-        io.err(text);
-      }
+      io.out(redact(oneLine(line)));
+    }
+    if (result.error !== undefined) {
+      io.err(redact(oneLine(result.error)));
     }
     return result.exitCode;
   } catch (error) {

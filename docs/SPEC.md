@@ -326,16 +326,17 @@ TypeScript, ESM, Node 22.18 or later, strict mode. Runtime dependencies are kept
 
 ```
 src/
-  cli/            pbm.ts (entry: run, status), args.ts
+  cli/            pbm.ts (entry), commands.ts (main: run, status, exit codes), args.ts
   config/         schema.ts, load.ts                         section 8
   state/          atomic.ts, ledger.ts, memo.ts, lock.ts       section 6
-  log/            events.ts, render.ts, redact.ts             section 10
-  night/          driver.ts, caps.ts, orphans.ts              sections 6.5, 9
-  workflows/      bug.ts, triage.ts, report.ts, runner.ts     sections 5.2, 6.2
+  log/            events.ts, redact.ts (render.ts: task 14)    section 10
+  night/          driver.ts, caps.ts, failures.ts, ports.ts, process.ts, orphans.ts   sections 6.5, 9
+  report/         render.ts (facts and the report, pure)       section 10.5
+  workflows/      bug.ts, triage.ts, report.ts, runner.ts, tools.ts   sections 5.2, 6.2
   agents/         specs.ts (the three AgentSpecs), schemas.ts (zod output schemas), provider.ts (metering + memo wrapper)   section 5.7
-  roles/          triage.ts, reproducer.ts, fixer.ts, skeptic.ts, reporter.ts
+  roles/          triage.ts (pure: candidates, finalize), reproducer.ts, fixer.ts, skeptic.ts, reporter.ts
   proof/          rules.ts, tamper.ts, vitest-json.ts          section 7
-  ports/          github.ts, sonar.ts, tirion.ts, git.ts, testbox.ts, clock.ts
+  ports/          github.ts, sonar.ts, tirion.ts, git.ts, testbox.ts, clock.ts, health.ts
   adapters/       github-rest.ts, sonar-rest.ts, tirion-omega.ts, git-cli.ts,
                   testbox-local.ts, testbox-docker.ts
   fakes/          in-memory and file-backed fakes of every port (used by tests and `--fake` mode)
@@ -402,6 +403,7 @@ export interface BugLedgerEntry {
   readonly questionPath?: string;           // runs/<night>/questions/<key>.md
   readonly tirionCalls?: number;            // Tirion calls made for this bug, for tirion.maxCallsPerBug (9.1)
   readonly startedAt?: string;              // first Tirion call of this bug, for night.maxMinutesPerBug
+  readonly failures?: { readonly step: string; readonly count: number; readonly progress: number };   // failed runs of the workflow at one step with no step finishing between (9.3); progress = steps finished when it failed
   readonly updatedAt: string;
 }
 
@@ -412,6 +414,8 @@ export interface Ledger {
   readonly configHash: string;              // sha256 of the normalised config; a resume with a different hash refuses (9.4)
   readonly baseSha: string;                 // target repo commit every worktree starts from
   readonly phase: "triage" | "bugs" | "report" | "done";
+  readonly mode?: "fake" | "real";         // "fake" when started with --fake; a resume must be the same kind of run (6.5)
+  readonly stop?: { readonly reason: string; readonly at: string };   // set when the night was stopped by an unrecoverable failure (9.3); cleared when a later run resumes it
   readonly startedAt: string;
   readonly deadlineAt: string;              // absolute, fixed when the night starts
   readonly backlog: readonly TriagedBug[];  // empty until triage finishes
@@ -604,6 +608,8 @@ Id `pbm-triage`. Steps: `collect_github` → `collect_sonar` → `candidates` �
 
 `finalize` validates the answer and applies it within bounds: merges only between keys that are in the candidate list (unknown keys are dropped); a severity band moves a bug's score by at most ±20; ranks are recomputed by code; the first `maxBugs` are kept. If the answer is missing or invalid, `finalize` returns the `candidates` ranking unchanged and logs `triage.fallback`. The ledger records which happened.
 
+**As built (task 09).** `src/roles/triage.ts` holds the two pure functions (`rankCandidates`, `finalizeTriage`); `src/workflows/triage.ts` the graph and the tools. Until task 11 `candidates` ranks in the order the sources gave the reports (GitHub, then SonarQube, a repeated key once) and its `reasons` say only that; the agent's merges, bands and cut to `maxBugs` are applied as above, and the agent's `notes` are not copied anywhere. `candidates` has a fallback edge to `finalize`, so with no report no model call is made (and `triage.fallback` is logged, `finalize` having no answer). `collect_github` and `collect_sonar` keep their answers in `triage/<step>.json` (a memo, read back only if it was made for the same source settings and is still a list of well-formed reports), so a restart works on the reports it started with and the model's memo, keyed on the prompt, still fits. `finalize` writes `triage/finalize.json` (`{ backlog, fellBack, reason? }`); the driver reads that file to write the backlog into the ledger and logs `triage.finished` and `triage.fallback` itself, each once: a kill between the ledger write and the log is repaired on the next run from the same file. The tools take only `{ nightId }` (and `answer` for `finalize`).
+
 ### 5.5 Report workflow (`src/workflows/report.ts`)
 
 Id `pbm-report`. Steps: `facts` → `reporter_agent` → `render` → `out`.
@@ -611,6 +617,8 @@ Id `pbm-report`. Steps: `facts` → `reporter_agent` → `render` → `out`.
 - `facts` (tool) builds `ReportFacts` from the ledger and events: counts, per-bug states, attempts, first failing rules, PR links, caps hit, resumes. Pure.
 - `reporter_agent` (**Reporter agent**, 5.7) gets the facts and, for each `not_reproduced` bug, the framed issue text and the reproducer's reason. It answers `ReporterOutput`: one summary paragraph and one question draft per such bug.
 - `render` (tool) validates the answer and writes `runs/<nightId>/morning-report.md` and `runs/<nightId>/questions/<key>.md`. Every number, state, key and link in the report is rendered by code from `facts`; the agent's prose is inserted as text only (redacted, mentions neutralised, links not rendered). If the answer is missing or invalid, a fixed template fills the summary and the question drafts. Rewriting is idempotent. Contents in 10.5.
+
+**As built (task 09).** `src/report/render.ts` (pure) builds the facts from the ledger and the event log, so no number comes from an agent's text, and renders the report; `src/workflows/report.ts` has the graph, the tools and `writeReport`. What outside text can do to the report: an agent's summary and question bodies are shown only inside a code fence that is longer than any run of backticks in the text (nothing in a fence is a heading, a link, HTML or a mention), after control, invisible and direction-changing characters are removed and `@` is made a full-width `＠`; an issue's title and every `reason` are shown only inside one code span on one line (cut, backticks and pipes replaced), so they cannot end a table cell; a link is made only to an address of a plain shape (`https://` and a short list of characters) and otherwise the key is shown without one. The whole text is passed through redaction (10.4) before it is written. The agent's note comes after the counts and is labelled as written by a model and not checked. A question draft is written only for a bug that is `not_reproduced` in the ledger and only from the answer entry with that very key; `question.drafted` is logged when the file is new or changed, and the ledger's `questionPath` is set. The night's end is the time of the last event that is not the report's own (`agent.call`, `question.drafted`, `night.finished`, `night.stopped`, `heartbeat`), so writing the report again gives the same file. A night that was stopped (9.3) gets its report from the template, with no model call, and the report names the stop reason in a banner. Parts 1 and 2 of 10.5 are built; the rest is task 14.
 
 ### 5.6 The Tirion adapter (`src/adapters/tirion-omega.ts`) and `pbm-guard`
 

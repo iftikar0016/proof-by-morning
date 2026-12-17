@@ -55,6 +55,8 @@ export interface NightResult {
   readonly exitCode: NightExit;
   /** What to print, one line each; never a secret. */
   readonly lines: readonly string[];
+  /** Set when the run did not end well (exit code other than 0): the one line for stderr. */
+  readonly error?: string;
   readonly nightId?: NightId;
 }
 
@@ -636,7 +638,7 @@ export async function runNight(deps: NightDeps, options: RunOptions): Promise<Ni
     lock = await acquireLock(join(stateDir, "lock"), deps.isOurProcess ?? isPbmProcess);
   } catch (error) {
     if (error instanceof LockHeldError) {
-      return { exitCode: 3, lines: [`pbm is already running (process ${error.holder.pid}); this run changed nothing`] };
+      return { exitCode: 3, lines: [], error: `pbm is already running (process ${error.holder.pid}); this run changed nothing` };
     }
     throw error;
   }
@@ -656,7 +658,10 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
   const existing = NIGHT_ID.test(current) ? await ledger.load(current) : undefined;
 
   if (existing !== undefined && existing.phase === "done" && !options.newNight) {
-    return { exitCode: existing.stop === undefined ? 0 : 5, lines: [...summaryLines(existing, config), "this night is finished: nothing was done; start another with --new"], nightId: existing.nightId };
+    const lines = [...summaryLines(existing, config), "this night is finished: nothing was done; start another with --new"];
+    return existing.stop === undefined
+      ? { exitCode: 0, lines, nightId: existing.nightId }
+      : { exitCode: 5, lines, error: `night ${existing.nightId} was stopped and is finished, nothing was done: ${redact(existing.stop.reason)}`, nightId: existing.nightId };
   }
   const resuming = existing !== undefined && existing.phase !== "done" && !options.newNight;
   const nightId = resuming ? existing.nightId : pickNightId(config, new Date());
@@ -668,7 +673,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
       baseSha = await ports.git.resolve(config.target.baseBranch);
       const refusal = refuseChanged(existing, deps.configHash, baseSha, options.mode);
       if (refusal !== undefined) {
-        return { exitCode: 4, lines: [refusal], nightId };
+        return { exitCode: 4, lines: [], error: refusal, nightId };
       }
     } else {
       baseSha = await ports.git.resolve(config.target.baseBranch);
@@ -713,7 +718,7 @@ async function withLock(deps: NightDeps, options: RunOptions, stateDir: string):
         await night.closeAfterRedBaseline();
       }
       const after = await readLedgerOnDisk(stateDir, nightId);
-      return { exitCode: 5, lines: [`pbm stopped: ${redact(error.reason)}`, ...(after === undefined ? [] : summaryLines(after, config))], nightId };
+      return { exitCode: 5, lines: after === undefined ? [] : summaryLines(after, config), error: `pbm stopped: ${redact(error.reason)}`, nightId };
     }
     const done = await readLedgerOnDisk(stateDir, nightId);
     return { exitCode: 0, lines: done === undefined ? [] : summaryLines(done, config), nightId };

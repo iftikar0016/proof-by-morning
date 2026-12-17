@@ -104,7 +104,10 @@ describe("pbm run --fake: one bug through all five roles", () => {
     const result = await world.fake();
     expect(result.code).toBe(5);
     expect(result.stderr).toContain("refused the key");
-    expect(result.stderr.trim().split("\n").filter((line) => line.startsWith("pbm stopped"))).toHaveLength(1);
+    expect(result.stderr.trim().split("\n")).toHaveLength(1);
+    expect(result.stderr).toMatch(/^pbm stopped: /);
+    expect(result.stdout).toContain("phase triage");
+    expect(result.stdout).toContain("stopped: the model API refused the key");
     const stopped = world.events().filter((event) => event.type === "night.stopped");
     expect(stopped).toHaveLength(1);
     expect(stopped[0]?.data).toMatchObject({ unrecoverable: true });

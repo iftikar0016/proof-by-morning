@@ -96,7 +96,7 @@ describe("failures of a bug's steps", () => {
     const world = createPbmWorld(tempDir());
     const result = await nightIn(world, tirionFailing(1, () => Object.assign(new Error("write failed"), { code: "ENOSPC" })));
     expect(result.exitCode).toBe(5);
-    expect(result.lines[0]).toMatch(/^pbm stopped: the disk is full: /);
+    expect(result.error).toMatch(/^pbm stopped: the disk is full: /);
     expect(world.ledger().stop?.reason).toContain("the disk is full");
     expect(world.calls()).toEqual([]);
   }, NIGHT_TIMEOUT_MS);
@@ -143,14 +143,14 @@ describe("triage", () => {
     }));
     expect(result.exitCode).toBe(5);
     expect(asked).toBe(3);
-    expect(result.lines[0]).toMatch(/^pbm stopped: triage failed 3 times in a row: GitError/);
+    expect(result.error).toMatch(/^pbm stopped: triage failed 3 times in a row: GitError/);
   }, NIGHT_TIMEOUT_MS);
 
   it("that fails while the service is down waits, and stops the night at the deadline", async () => {
     const world = createPbmWorld(tempDir(), { health: Array.from({ length: 5000 }, () => false) });
     const result = await nightIn(world, (ports) => ({ ...ports, github: { ...ports.github, listOpenIssues: () => Promise.reject(new GitError(["ls-remote"], 128, "fatal: broken")) } }));
     expect(result.exitCode).toBe(5);
-    expect(result.lines[0]).toContain("the night deadline passed while triage was waiting for an outage to end");
+    expect(result.error).toContain("the night deadline passed while triage was waiting for an outage to end");
     expect(world.types().filter((type) => type === "night.paused")).toHaveLength(1);
   }, NIGHT_TIMEOUT_MS);
 });
@@ -170,7 +170,7 @@ describe("the baseline run (P0)", () => {
     }));
     expect(result.exitCode).toBe(5);
     expect(asked).toBe(3);
-    expect(result.lines[0]).toMatch(/^pbm stopped: baseline run failed 3 times in a row: TestBoxError/);
+    expect(result.error).toMatch(/^pbm stopped: baseline run failed 3 times in a row: TestBoxError/);
     expect(world.ledger().bugs["gh-1"]?.state).toBe("queued");
     expect(world.calls()).toEqual([]);
   }, NIGHT_TIMEOUT_MS);

@@ -205,6 +205,7 @@ describe("an infrastructure problem is not a verdict, and does not run forever",
     const result = await world.fake();
     expect(result.code).toBe(5);
     expect(result.stderr).toContain("the tests are not green at the base commit");
+    expect(result.stderr.trim().split("\n")).toHaveLength(1);
     const ledger = world.ledger();
     expect(ledger.bugs["gh-1"]?.state).toBe("errored");
     expect(ledger.bugs["gh-2"]?.state).toBe("errored");
@@ -221,6 +222,8 @@ describe("an infrastructure problem is not a verdict, and does not run forever",
     // A night that was stopped is not "done" for a script: running again says so, with the same exit code.
     const again = await world.fake();
     expect(again.code).toBe(5);
+    expect(again.stderr.trim().split("\n")).toHaveLength(1);
+    expect(again.stderr).toContain("was stopped and is finished, nothing was done");
     expect(world.calls()).toEqual([]);
   }, NIGHT_TIMEOUT_MS);
 });
