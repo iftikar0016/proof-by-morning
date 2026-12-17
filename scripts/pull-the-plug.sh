@@ -135,6 +135,7 @@ KILLED_PID=$PBM_PID
 echo "kill -9 pbm pid $KILLED_PID (fix running)"
 kill -9 "$KILLED_PID" 2>/dev/null || true
 wait "$KILLED_PID" 2>/dev/null || true
+PBM_PID=""
 
 # Within 3 s the fake Tirion and its guard must be gone.
 GONE=0
@@ -161,6 +162,7 @@ echo "restart pbm run"
 PBM_PID=$!
 RESTART_STATUS=0
 wait "$PBM_PID" || RESTART_STATUS=$?
+PBM_PID=""
 echo "restart exit $RESTART_STATUS"
 
 echo "resumed run log:"
