@@ -233,7 +233,7 @@ describe("GitHubRest.listOpenIssues: failures", () => {
     const { origin } = await serve((_req, res) => json(res, 404, { message: "Not Found" }));
     const error = await adapter(origin).listOpenIssues({ labels: ["bug"], max: 5 }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SourceConfigError);
-    expect((error as Error).message).toBe("GitHub /repos/o/r/issues was not found (404): the repository or project does not exist");
+    expect((error as Error).message).toBe("GitHub /repos/o/r/issues was not found (404): the repository or project does not exist, or the token cannot see it");
   });
 
   it("follows a same-origin redirect for a renamed repository, with the token", async () => {
