@@ -321,7 +321,7 @@ export interface VerdictInfo {
   readonly newTests?: number;
 }
 
-const REQUIRED: readonly RuleId[] = ["P0", "P1", "P2", "P3", "P4", "P5"];
+export const REQUIRED: readonly RuleId[] = ["P0", "P1", "P2", "P3", "P4", "P5"];
 
 /**
  * Builds the verdict. Accepted only when every rule P0 to P5 has a result, exactly one each, and all pass:

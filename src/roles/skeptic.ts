@@ -7,7 +7,7 @@ import type { PbmConfig } from "../config/schema.js";
 import type { GitPort } from "../ports/git.js";
 import type { SonarPort } from "../ports/sonar.js";
 import type { TestBoxPort, TestCaseResult, TestRun } from "../ports/testbox.js";
-import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, verdict } from "../proof/rules.js";
+import { mergeP1, newTests, p0, p1, p1Control, p2, p3, p4, REQUIRED, verdict } from "../proof/rules.js";
 import type { ProofVerdict, RuleResult } from "../proof/rules.js";
 import { checkFixPatch, checkTestPatch, patchPaths } from "../proof/tamper.js";
 import type { TamperConfig, Violation } from "../proof/tamper.js";
@@ -179,6 +179,9 @@ export function decideVerdict(
     skeptic.rulesPassed === true &&
     skeptic.verdict.accepted === true &&
     skeptic.verdict.attempt === attempt &&
+    // Exactly one result for each rule of `verdict` (P0 to P5), and every one of them a pass: an empty list, a missing
+    // P5 or a repeated rule is a damaged or hand-made output, not a proof.
+    REQUIRED.every((id) => skeptic.verdict.rules.filter((rule) => rule.id === id).length === 1) &&
     skeptic.verdict.rules.every((rule) => rule.pass);
   if (!rulesOk) {
     const reason = skeptic.verdict.accepted === true || skeptic.verdict.reason === "proven" ? "the rules and the step output disagree" : skeptic.verdict.reason;

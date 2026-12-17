@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { unusableMarker, UNUSABLE_REASONS } from "../../../src/agents/marker.js";
 import { configSchema } from "../../../src/config/schema.js";
+import { REQUIRED } from "../../../src/proof/rules.js";
 import type { ProofVerdict, RuleResult } from "../../../src/proof/rules.js";
 import { decideVerdict } from "../../../src/roles/skeptic.js";
 import type { SkepticStepOutput } from "../../../src/roles/skeptic.js";
@@ -62,6 +63,31 @@ describe("decideVerdict: rules failed", () => {
       expect(decision.accepted).toBe(false);
       expect(decision.unreviewed).toBe(false);
     }
+  });
+
+  const damaged: [string, (all: RuleResult[]) => RuleResult[]][] = [
+    ["an empty rule list", () => []],
+    ["P5 missing", (all) => all.filter((r) => r.id !== "P5")],
+    ["P0 missing", (all) => all.filter((r) => r.id !== "P0")],
+    ["every rule but P1 and P2", (all) => all.filter((r) => r.id === "P0" || r.id === "P3" || r.id === "P4" || r.id === "P5")],
+    ["a rule twice and another missing", (all) => [...all.filter((r) => r.id !== "P5"), { id: "P0" as const, pass: true, detail: "again" }]],
+    ["every rule twice", (all) => [...all, ...all]],
+  ];
+  it.each(damaged)("a verdict that says accepted but has %s is not a proof: the review is not read", (_name, change) => {
+    const out = step();
+    const hand = { ...out, verdict: { ...out.verdict, rules: change([...out.verdict.rules]) } };
+    for (const text of [review(), null, review({ veto: true })]) {
+      expect(decideVerdict(hand, text, fresh, config)).toMatchObject({ accepted: false, unreviewed: false, vetoed: false, disputed: false, vetoes: 0 });
+    }
+  });
+
+  it("the full list of six passing rules is accepted", () => {
+    expect(step().verdict.rules.map((r) => r.id)).toEqual(["P0", "P1", "P2", "P3", "P4", "P5"]);
+    expect(decideVerdict(step(), review(), fresh, config).accepted).toBe(true);
+  });
+
+  it("agrees with the rules module on which rules are required", () => {
+    expect([...REQUIRED]).toEqual(["P0", "P1", "P2", "P3", "P4", "P5"]);
   });
 
   it("a capped step ends the loop and is never accepted", () => {
