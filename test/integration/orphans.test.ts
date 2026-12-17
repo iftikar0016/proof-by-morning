@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { join } from "node:path";
 import { once } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isPbmGuard, killOrphans, recoverOrphans } from "../../src/night/orphans.js";
+import { isPbmGuard, killOrphans, psAvailable, recoverNightOrphans, recoverOrphans } from "../../src/night/orphans.js";
 import type { GuardRecord } from "../../src/night/orphans.js";
 import { spawnGuardTree } from "../helpers/guard-tree.js";
 import type { GuardTree } from "../helpers/guard-tree.js";
@@ -278,5 +278,42 @@ describe("recoverOrphans", () => {
     expect(result.killed).toHaveLength(1);
     expect(result.swept).toBe(2);
     expect(order).toEqual(["sweep:orchestrator restarted:guard dead"]);
+  });
+});
+
+describe("recoverNightOrphans with the real check", () => {
+  it("reports that ps works, kills a guard of an earlier night and leaves a process of another program alone", async () => {
+    expect(await psAvailable()).toBe(true);
+    const state = tempDir();
+    const tree = guard(join(state, "nights", "2026-12-17"), "old");
+    await tree.pids();
+    await waitFor(() => (existsSync(tree.pidfile) ? true : undefined), 5000, "pidfile");
+    const other = bystander("pbm-test-bystander-night");
+    const stale = writePidfile(join(state, "nights", "2026-12-18", "guards"), "stale", { pid: other.pid, pgid: other.pid, startedAt: new Date().toISOString(), command: "pbm-guard.mjs" });
+    const told: number[] = [];
+
+    const result = await recoverNightOrphans(state, { onKilled: (killed) => void told.push(killed.pid) });
+
+    expect(result.unchecked).toBeUndefined();
+    expect(result.killed.map((killed) => killed.pid)).toEqual([tree.guardPid]);
+    expect(told).toEqual([tree.guardPid]);
+    expect(await waitDead(tree.guardPid, 2000)).toBe(true);
+    expect(isAlive(other.pid)).toBe(true);
+    expect(existsSync(stale)).toBe(false);
+  });
+
+  it("signals a process that has no guard only if its command line holds the marker its pidfile names", async () => {
+    const dir = tempDir();
+    const marked = bystander("pbm-marker-1a2b3c4d");
+    const unmarked = bystander("pbm-test-other-process");
+    const at = new Date().toISOString();
+    writePidfile(join(dir, "guards"), "marked", { pid: marked.pid, pgid: marked.pid, startedAt: at, command: "x", marker: "pbm-marker-1a2b3c4d" });
+    writePidfile(join(dir, "guards"), "wrong", { pid: unmarked.pid, pgid: unmarked.pid, startedAt: at, command: "x", marker: "pbm-marker-1a2b3c4d" });
+
+    const killed = await killOrphans(join(dir, "guards"), realGuard);
+
+    expect(killed.map((entry) => entry.pid)).toEqual([marked.pid]);
+    expect(await waitDead(marked.pid, 3000)).toBe(true);
+    expect(isAlive(unmarked.pid)).toBe(true);
   });
 });
