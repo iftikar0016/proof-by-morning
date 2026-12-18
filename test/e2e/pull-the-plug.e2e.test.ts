@@ -128,6 +128,11 @@ function lockPid(world: PbmWorld): number {
   return (JSON.parse(readFileSync(join(world.stateDir, "lock"), "utf8")) as { pid: number }).pid;
 }
 
+/** Exit code 0; when it is not, the failure shows what the program printed, so a failure on a slower machine can be read. */
+function expectEndedWell(result: { readonly code: number | null; readonly stdout: string; readonly stderr: string }): void {
+  expect(result.code, `stderr: ${result.stderr.slice(-1500)}\nstdout: ${result.stdout.slice(-500)}`).toBe(0);
+}
+
 describe("pull the plug", () => {
   it("kill -9 while the fixer hangs: the Tirion process ends within 3 s, the lock names the dead pid, and a restart finishes the night without repeating the reproduce call", async () => {
     const world = newWorld({ tirion: "hang-on-fix.json" });
@@ -166,7 +171,7 @@ describe("pull the plug", () => {
     await kill9(first);
     expect(await waitDead(hanging.pid, DEAD_MS)).toBe(true);
 
-    expect((await world.fake()).code).toBe(0);
+    expectEndedWell(await world.fake());
 
     expect(world.calls()).toHaveLength(3);
     expect(world.calls()[1]?.cwd).toBe(hanging.cwd);
@@ -188,7 +193,7 @@ describe("pull the plug", () => {
     await kill9(second);
     expect(await waitDead(fixing.pid, DEAD_MS)).toBe(true);
 
-    expect((await world.fake()).code).toBe(0);
+    expectEndedWell(await world.fake());
 
     expect(world.calls()).toHaveLength(4);
     expect(world.events().filter((event) => event.type === "night.resumed")).toHaveLength(2);
@@ -204,7 +209,7 @@ describe("pull the plug", () => {
     await kill9(first);
     world.setAgents({});
 
-    expect((await world.fake()).code).toBe(0);
+    expectEndedWell(await world.fake());
 
     expect(world.calls()).toHaveLength(2);
     expectSeqIncreasing(world);
@@ -217,7 +222,7 @@ describe("pull the plug", () => {
     const waiting = await waitForEvent(world, (event) => event.type === "provider.waiting", "the first outage wait");
     await kill9(first);
 
-    expect((await world.fake()).code).toBe(0);
+    expectEndedWell(await world.fake());
 
     const waits = world.events().filter((event) => event.type === "provider.waiting");
     expect(waits.length).toBeGreaterThanOrEqual(2);
@@ -235,7 +240,7 @@ describe("pull the plug", () => {
     await waitForEvent(world, (event) => event.type === "watch.waiting", "the first wait on watch");
     await kill9(first);
 
-    expect((await world.fake()).code).toBe(0);
+    expectEndedWell(await world.fake());
 
     const waits = world.events().filter((event) => event.type === "watch.waiting");
     expect(waits.filter((event) => event.data["round"] === 1)).toHaveLength(1);
@@ -285,7 +290,7 @@ describe("pull the plug", () => {
     expect(await waitDead(fixer.pid, 3000)).toBe(true);
     expect(world.ledger().bugs["gh-1"]?.state).not.toBe("errored");
 
-    expect((await world.fake()).code).toBe(0);
+    expectEndedWell(await world.fake());
     expect(world.calls()).toHaveLength(3);
     expectSeqIncreasing(world);
     expectOnePublishedPr(world);
@@ -305,7 +310,7 @@ describe("pull the plug", () => {
     expect(world.events().filter((event) => event.type === "night.interrupted").length).toBeLessThanOrEqual(1);
     expect(await waitDead(fixer.pid, DEAD_MS)).toBe(true);
 
-    expect((await world.fake()).code).toBe(0);
+    expectEndedWell(await world.fake());
     expect(world.calls()).toHaveLength(3);
     expectSeqIncreasing(world);
     expectOnePublishedPr(world);
