@@ -1,5 +1,7 @@
 // The human log (SPEC 10.1): one line per event, for a person reading `run.log` at 7 in the morning. Pure; never throws.
 
+import { leftOutText } from "../roles/drafts.js";
+
 export interface RenderOptions {
   /** IANA time zone of the time column; the machine's own when absent (tests give one). */
   readonly timeZone?: string;
@@ -334,7 +336,7 @@ function textOf(type: string, d: Data, timeZone?: string): string {
     case "cap.hit":
       return `cap reached: ${str(d.cap) ?? "?"}${str(d.detail ?? d.reason) === undefined ? "" : `: ${str(d.detail ?? d.reason)}`}`;
     case "triage.finished":
-      return `triage ranked ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "bug", "bugs")}${putLastText(d.putLast)}`;
+      return `triage ranked ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "bug", "bugs")}${putLastText(d.putLast)}${Array.isArray(d.leftOut) && d.leftOut.length > 0 ? `; ${leftOutText(d.leftOut.length)}` : ""}`;
     case "triage.added":
       return `triage added ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "new bug", "new bugs")} while on watch`;
     case "watch.waiting":

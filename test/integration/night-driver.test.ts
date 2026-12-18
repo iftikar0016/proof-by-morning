@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ProviderAuthError } from "../../src/agents/provider.js";
@@ -33,7 +33,7 @@ describe("main, in this process", () => {
     const first = await mainIn(world, ["run", "--config", world.configPath, "--fake"]);
     expect(first.code).toBe(0);
     expect(first.out[0]).toMatch(/^night \S+ \(FAKE RUN: .*\): phase done$/);
-    expect(first.out.join("\n")).toContain("1 bug(s): published 1");
+    expect(first.out.join("\n")).toContain("1 bug(s): 1 proven and published");
     expect(first.err).toEqual([]);
     const again = await mainIn(world, ["run", "--config", world.configPath, "--fake"]);
     expect(again.code).toBe(0);
@@ -57,6 +57,40 @@ describe("main, in this process", () => {
     const result = await mainIn(world, ["run", "--config", world.configPath, "--fake"]);
     expect(result.code).toBe(4);
     expect(result.err[0]).toContain("was started as a real run and this is a fake run");
+  }, NIGHT_TIMEOUT_MS);
+});
+
+describe("a draft pull request from an earlier night", () => {
+  const seed = (world: ReturnType<typeof createPbmWorld>, body: string): void => {
+    mkdirSync(join(world.stateDir, "fake"), { recursive: true });
+    const pr = { number: 1, url: "https://github.invalid/fake/pull/1", branch: "pbm/gh-1", base: "main", title: "t", body, labels: ["proof-by-morning"], headSha: "abc", draft: true, open: true };
+    writeFileSync(join(world.stateDir, "fake", "github.json"), JSON.stringify({ prs: [pr] }));
+  };
+
+  it("leaves the bug out of the night, and the log and the report say so with the link", async () => {
+    const world = createPbmWorld(tempDir());
+    seed(world, "<!-- pbm:key=gh-1 night=2026-12-17 -->\n\nbody");
+    expect((await mainIn(world, ["run", "--config", world.configPath, "--fake"])).code).toBe(0);
+    expect(world.ledger().backlog).toHaveLength(0);
+    const finished = world.events().find((event) => event.type === "triage.finished");
+    expect(finished?.data["leftOut"]).toEqual([{ key: "gh-1", url: "https://github.invalid/fake/pull/1" }]);
+    expect(world.report()).toContain("1 bug(s) left out: a draft pull request from an earlier night is still open");
+    expect(world.prs()).toHaveLength(1);
+  }, NIGHT_TIMEOUT_MS);
+
+  it("keeps a bug whose branch holds a pull request without our marker, and it ends as before", async () => {
+    const world = createPbmWorld(tempDir());
+    seed(world, "somebody else's work");
+    expect((await mainIn(world, ["run", "--config", world.configPath, "--fake"])).code).toBe(0);
+    expect(world.ledger().backlog).toHaveLength(1);
+    expect(world.ledger().bugs["gh-1"]?.state).toBe("publish_skipped_cap");
+  }, NIGHT_TIMEOUT_MS);
+
+  it("is not asked about in dry-run", async () => {
+    const world = createPbmWorld(tempDir(), { config: { publish: { mode: "dry-run" } } });
+    seed(world, "<!-- pbm:key=gh-1 night=2026-12-17 -->");
+    expect((await mainIn(world, ["run", "--config", world.configPath, "--fake"])).code).toBe(0);
+    expect(world.ledger().backlog).toHaveLength(1);
   }, NIGHT_TIMEOUT_MS);
 });
 
@@ -209,7 +243,7 @@ describe("retries of counted infrastructure failures wait between them", () => {
     let asked = 0;
     const result = await nightIn(world, (ports) => ({
       ...ports,
-      github: { ...ports.github, listOpenIssues: (q) => (++asked <= 2 ? Promise.reject(new GitError(["ls-remote"], 128, "fatal: blink")) : ports.github.listOpenIssues(q)) },
+      github: { ...ports.github, listOpenPrs: (q) => ports.github.listOpenPrs(q), listOpenIssues: (q) => (++asked <= 2 ? Promise.reject(new GitError(["ls-remote"], 128, "fatal: blink")) : ports.github.listOpenIssues(q)) },
     }));
     expect(result.exitCode).toBe(0);
     expect(asked).toBe(3);
@@ -227,6 +261,7 @@ describe("a dropped connection at publish", () => {
       github: {
         listOpenIssues: (q) => ports.github.listOpenIssues(q),
         findOpenPrByHead: (branch) => ports.github.findOpenPrByHead(branch),
+        listOpenPrs: (q) => ports.github.listOpenPrs(q),
         openDraftPr: (p) => (++calls <= times ? Promise.reject(dropped()) : ports.github.openDraftPr(p)),
       },
     };

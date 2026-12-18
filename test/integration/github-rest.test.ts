@@ -196,6 +196,31 @@ describe("GitHubRest.listOpenIssues: mapping", () => {
   });
 });
 
+function listedPull(n: number, labels: readonly string[], repo = "o/r", ref = `pbm/gh-${n}`): Record<string, unknown> {
+  return { number: n, html_url: `https://github.com/o/r/pull/${n}`, body: `<!-- pbm:key=gh-${n} night=x -->`, labels: labels.map((name) => ({ name })), head: { ref, sha: "abc", repo: { full_name: repo } } };
+}
+
+describe("GitHubRest.listOpenPrs", () => {
+  it("lists the open pull requests with the label in one paged request, with branch and body", async () => {
+    const items = [listedPull(3, ["proof-by-morning"]), listedPull(2, ["other"]), listedPull(1, ["Proof by Morning"], "someone/fork")];
+    const { origin, seen } = await serve(github(items));
+    const prs = await adapter(origin).listOpenPrs({ label: "proof-by-morning" });
+    expect(prs.map((p) => [p.number, p.branch])).toEqual([[3, "pbm/gh-3"]]);
+    expect(prs[0]?.body).toContain("pbm:key=gh-3");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.url).toBe("/repos/o/r/pulls?state=open&sort=created&direction=desc&per_page=100&page=1");
+  });
+
+  it("stops after ten pages and fails when the answer is not a list", async () => {
+    const full = Array.from({ length: 100 }, (_, i) => listedPull(i + 1, ["x"]));
+    const { origin, seen } = await serve(github(Array.from({ length: 12 }, () => full).flat()));
+    await adapter(origin).listOpenPrs({ label: "x" });
+    expect(seen).toHaveLength(10);
+    const bad = await serve((_req, res) => json(res, 200, { nope: true }));
+    await expect(adapter(bad.origin).listOpenPrs({ label: "x" })).rejects.toBeInstanceOf(SourceUnavailableError);
+  });
+});
+
 describe("GitHubRest.listOpenIssues: failures", () => {
   it("retries a 503 once and then succeeds, waiting 1 s", async () => {
     const rec = recorder();

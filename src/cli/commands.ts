@@ -12,6 +12,7 @@ import type { PortsFactory } from "../night/ports.js";
 import { prepareRealPorts, RealPreflightError, realRunWarnings } from "../night/real.js";
 import type { RealOptions } from "../night/real.js";
 import { runSetup, TIRION_PROVIDER_KEY_VARIABLE } from "../night/tirion-settings.js";
+import { leftOutText, openDrafts, withoutOpenDrafts } from "../roles/drafts.js";
 import { rankCandidates } from "../roles/triage.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { LedgerStore } from "../state/ledger.js";
@@ -121,7 +122,7 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv, io: 
       return done.exitCode;
     }
     if (command.name === "triage") {
-      return await triage(loaded.config, options.sources ?? realSources(loaded.config, env), io, redact);
+      return await triage(loaded.config, options.sources ?? realSources(loaded.config, env), io, redact, (env.GITHUB_TOKEN ?? "") !== "");
     }
     let makePorts: PortsFactory;
     let warnings: string[] = [];
@@ -189,7 +190,7 @@ async function city(command: Extract<Command, { name: "city" }>, config: PbmConf
 const TRIAGE_TITLE_LENGTH = 80;
 
 /** `pbm triage` (SPEC 6.5): reads the sources and ranks by the code's rules; nothing is written and no agent runs. */
-async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text: string) => string): Promise<number> {
+async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text: string) => string, hasToken: boolean): Promise<number> {
   const out = (line: string): void => io.out(safeLine(redact, line));
   const settings = config.sources;
   const github = settings.github.enabled && sources.github !== undefined ? await sources.github.listOpenIssues({ labels: settings.github.labels, max: settings.github.max }) : undefined;
@@ -204,11 +205,26 @@ async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text
     out(`the clone ${clone} is missing: ranking without the file bonus`);
   }
 
+  let drafts: Awaited<ReturnType<typeof openDrafts>>;
+  let notLooked = false;
+  if (config.publish.mode === "draft-pr") {
+    if (!hasToken || sources.github === undefined) {
+      notLooked = true;
+    } else {
+      drafts = await openDrafts(config, sources.github);
+    }
+  }
   const maxBugs = config.night.maxBugs;
-  const all = rankCandidates([...(github ?? []), ...(sonar ?? [])], { limit: Number.MAX_SAFE_INTEGER, labelWeights: config.triage.labelWeights, penaltyLabels: config.triage.penaltyLabels, repoFiles });
+  const ranked = rankCandidates([...(github ?? []), ...(sonar ?? [])], { limit: Number.MAX_SAFE_INTEGER, labelWeights: config.triage.labelWeights, penaltyLabels: config.triage.penaltyLabels, repoFiles });
+  const { kept, leftOut } = withoutOpenDrafts(ranked, drafts);
+  const all = kept.map((bug, index) => ({ ...bug, rank: index + 1 }));
+
   const shown = all.slice(0, maxBugs * 2);
   const counted = (reports: readonly unknown[] | undefined, name: string, why = "disabled"): string => (reports === undefined ? `${name} ${why}` : `${reports.length} ${name} issue(s)`);
   out(`read ${counted(github, "GitHub")} and ${counted(sonar, "SonarQube", settings.sonar.enabled ? "not read" : "disabled")}; ${all.length} bug(s) after merging; the night would work on the first ${Math.min(maxBugs, all.length)}`);
+  if (leftOut.length > 0) {
+    out(`${leftOutText(leftOut.length)}: ${leftOut.map((bug) => `${bug.key} ${bug.url}`).join(", ")}`);
+  }
   shown.forEach((bug, index) => {
     const others = bug.members.filter((key) => key !== bug.key);
     const title = safeLine(redact, bug.title.text).slice(0, TRIAGE_TITLE_LENGTH);
@@ -220,6 +236,9 @@ async function triage(config: PbmConfig, sources: Sources, io: Io, redact: (text
       out(`---- night.maxBugs = ${maxBugs}: the night stops here ----`);
     }
   });
+  if (notLooked) {
+    out("could not look for draft pull requests from an earlier night: no GitHub token is set");
+  }
   out("The Triage agent may still reorder this list; nothing was written.");
   return 0;
 }

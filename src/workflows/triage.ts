@@ -7,6 +7,8 @@ import type { PbmConfig } from "../config/schema.js";
 import type { GitPort } from "../ports/git.js";
 import type { GitHubPort } from "../ports/github.js";
 import type { SonarPort } from "../ports/sonar.js";
+import { openDrafts, withoutOpenDrafts } from "../roles/drafts.js";
+import type { LeftOut } from "../roles/drafts.js";
 import { finalizeTriage, mentionHints, rankCandidates } from "../roles/triage.js";
 import { atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
 import { hashCanonical } from "../state/hash.js";
@@ -138,6 +140,8 @@ export interface FinalizeRecord {
   readonly fellBack: boolean;
   readonly reason?: string;
   readonly putLast?: PutLast;
+  /** The bugs left out because a draft pull request of ours for them is still open. */
+  readonly leftOut?: readonly LeftOut[];
 }
 
 function checkNight(deps: TriageDeps, input: JsonObject): void {
@@ -183,13 +187,17 @@ export function triageTools(deps: TriageDeps, tap?: FailureTap): ToolRegistry {
         checkNight(deps, input);
         const { github, sonar } = await collected(deps);
         const repoFiles = new Set(await deps.git.listFiles(deps.baseSha));
-        const candidates = rankCandidates([...github, ...sonar], {
-          limit: candidateLimit(deps.config.night.maxBugs),
+        const drafts = await openDrafts(deps.config, deps.github);
+        const ranked = rankCandidates([...github, ...sonar], {
+          limit: Number.MAX_SAFE_INTEGER,
           labelWeights: deps.config.triage.labelWeights,
           penaltyLabels: deps.config.triage.penaltyLabels,
           repoFiles,
         });
-        await atomicWriteJson(candidatesFile(deps), { candidates });
+        // Before the list is cut: a bug with a draft of ours still open takes no place.
+        const { kept, leftOut } = withoutOpenDrafts(ranked, drafts);
+        const candidates = kept.slice(0, candidateLimit(deps.config.night.maxBugs)).map((bug, index) => ({ ...bug, rank: index + 1 }));
+        await atomicWriteJson(candidatesFile(deps), { candidates, leftOut });
         const shown = candidates.slice(0, MOST_CANDIDATES);
         const reports = shown.flatMap((bug) => bug.reports);
         return { count: candidates.length, hasCandidates: candidates.length > 0, agentInput: triageInput(reports, mentionHints(shown)) };
@@ -205,13 +213,13 @@ export function triageTools(deps: TriageDeps, tap?: FailureTap): ToolRegistry {
       properties: { answer: { type: ["string", "null"] } },
       run: async (input) => {
         checkNight(deps, input);
-        const stored = await readJsonIfExists<{ candidates: TriagedBug[] }>(candidatesFile(deps));
+        const stored = await readJsonIfExists<{ candidates: TriagedBug[]; leftOut?: LeftOut[] }>(candidatesFile(deps));
         if (stored === undefined || !Array.isArray(stored.candidates)) {
           throw new Error("finalize: there is no list of candidates on disk");
         }
         const answer = typeof input["answer"] === "string" ? input["answer"] : null;
         const result = finalizeTriage(stored.candidates, answer, deps.config.night.maxBugs);
-        const record: FinalizeRecord = { backlog: result.backlog, fellBack: result.fellBack, ...(result.reason === undefined ? {} : { reason: result.reason }), ...(result.putLast === undefined ? {} : { putLast: result.putLast }) };
+        const record: FinalizeRecord = { backlog: result.backlog, fellBack: result.fellBack, ...(result.reason === undefined ? {} : { reason: result.reason }), ...(result.putLast === undefined ? {} : { putLast: result.putLast }), ...(stored.leftOut === undefined || stored.leftOut.length === 0 ? {} : { leftOut: stored.leftOut }) };
         await atomicWriteJson(finalizeFile(deps.stateDir, deps.nightId), record);
         return { count: record.backlog.length, fellBack: record.fellBack };
       },

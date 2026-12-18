@@ -18,6 +18,7 @@ export function realSources(config: PbmConfig, env: NodeJS.ProcessEnv): { readon
     ? new GitHubRest({
         owner: config.target.github.owner,
         repo: config.target.github.repo,
+        ...(config.publish.github === undefined ? {} : { publish: config.publish.github }),
         ...(githubToken === undefined ? {} : { token: githubToken }),
       })
     : undefined;

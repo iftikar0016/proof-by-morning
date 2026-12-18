@@ -14,7 +14,7 @@ describe("summaryLines", () => {
         "gh-3": { key: "gh-3", state: "gave_up" },
       },
     } as unknown as Ledger;
-    const text = summaryLines(ledger, { paths: { state: "/s", runs: "/r" } } as never).join("\n");
+    const text = summaryLines(ledger, { paths: { state: "/s", runs: "/r" } }).join("\n");
     expect(text).toContain("2 proven, not published");
     expect(text).not.toContain("publish_skipped_cap");
     expect(text).not.toContain("gave_up");

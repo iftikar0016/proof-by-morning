@@ -226,6 +226,7 @@ describe("the bug workflow with fake-tirion, the real git adapter and the real t
       wrapGitHub: (gh) => ({
         listOpenIssues: (q) => gh.listOpenIssues(q),
         findOpenPrByHead: (b) => gh.findOpenPrByHead(b),
+        listOpenPrs: (q) => gh.listOpenPrs(q),
         openDraftPr: async (p) => {
           const pr = await gh.openDraftPr(p);
           opened += 1;

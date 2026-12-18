@@ -8,11 +8,15 @@ export interface OpenPr {
   readonly headSha: string;
   /** The PR body, to look for our marker (`<!-- pbm:key=<bugKey> night=<nightId> -->`). */
   readonly body: string;
+  /** The head branch; set by a listing of open pull requests. */
+  readonly branch?: string;
 }
 
 export interface GitHubPort {
   listOpenIssues(q: { readonly labels: readonly string[]; readonly max: number }): Promise<readonly BugReport[]>;
   findOpenPrByHead(branch: string): Promise<OpenPr | undefined>;
+  /** The open pull requests of the publish repository that carry `label`: one paged, bounded listing, not one call per bug. */
+  listOpenPrs(q: { readonly label: string }): Promise<readonly OpenPr[]>;
   openDraftPr(p: {
     readonly branch: string;
     readonly base: string;

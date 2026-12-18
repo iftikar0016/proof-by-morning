@@ -3,6 +3,8 @@
 // wrote is shown only in two ways: inside a code span or fence (nothing in it is rendered as markup, a link, a heading or a
 // mention), or not at all.
 import { reservedAgentUsd, reservedTirionUsd } from "../agents/provider.js";
+import { leftOutText } from "../roles/drafts.js";
+import type { LeftOut } from "../roles/drafts.js";
 import { P5_DISABLED_DETAIL } from "../proof/rules.js";
 import { cleanText } from "../proof/vitest-json.js";
 import type { BugKey, BugReport, BugState, Ledger, PbmEvent } from "../types.js";
@@ -91,6 +93,8 @@ export interface ReportFacts {
   /** A fork night (`publish.github`): where the pull requests were opened, and the project nothing was sent to. */
   readonly fork?: { readonly publish: string; readonly target: string };
   /** A night that kept watch (`night.watch`): for how long, how many times it looked, and the bugs that came in. */
+  /** Bugs left out of the night because a draft pull request from an earlier night is still open. */
+  readonly leftOut?: readonly LeftOut[];
   readonly watch?: { readonly ms: number; readonly checks: number; readonly added: readonly { readonly key: BugKey; readonly title: string }[] };
 }
 
@@ -179,6 +183,16 @@ function proofFactsOf(proof: ProofEvent): ProofFacts {
   };
 }
 
+function leftOutOf(value: unknown): LeftOut[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return (value as unknown[]).flatMap((item) => {
+    const row = item as { key?: unknown; url?: unknown };
+    return typeof row.key === "string" && typeof row.url === "string" ? [{ key: row.key, url: row.url }] : [];
+  });
+}
+
 export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string, options: { readonly sonarDisabled?: boolean; readonly testCommand?: readonly string[]; readonly fork?: { readonly publish: string; readonly target: string } } = {}): ReportFacts {
   const proofs = new Map<string, ProofEvent[]>();
   const capDetails: CapFact[] = [];
@@ -207,6 +221,7 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
       waitMap.set(`${who}\0${status}`, { ...slot, times: slot.times + 1, ms: slot.ms + asNumber(data["delayMs"]) });
     }
   }
+  const leftOut = events.flatMap((event) => (event.type === "triage.finished" ? leftOutOf(event.data["leftOut"]) : []));
   const reservedUsd = reservedAgentUsd(ledger) + reservedTirionUsd(ledger);
   const warnings: string[] = [];
   for (const event of events) {
@@ -283,6 +298,7 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
     warnings,
     sonarDisabled: options.sonarDisabled === true,
     ...(options.fork === undefined ? {} : { fork: options.fork }),
+    ...(leftOut.length === 0 ? {} : { leftOut }),
     ...(watched === undefined
       ? {}
       : {
@@ -470,6 +486,9 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
       `Caps hit: ${facts.capsHit.length}.`,
     "",
   );
+  if (facts.leftOut !== undefined) {
+    lines.push(`${leftOutText(facts.leftOut.length)}: ${facts.leftOut.map((bug) => link(bug.key, bug.url)).join(", ")}.`, "");
+  }
   if (facts.watch !== undefined) {
     const came = facts.watch.added.map((bug) => `${bug.key} ${inlineCode(bug.title, 80)}`);
     lines.push(

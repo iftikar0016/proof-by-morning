@@ -37,6 +37,8 @@ const pullSchema = z.object({
   head: z.object({ ref: z.string(), sha: z.string().min(1), repo: z.object({ full_name: z.string() }).nullable() }),
 });
 
+const listedPullSchema = pullSchema.extend({ labels: z.array(z.object({ name: z.string() })) });
+
 const createdSchema = z.object({
   number: z.number().int().positive(),
   html_url: z.string().optional(),
@@ -166,6 +168,44 @@ export class GitHubRest implements GitHubPort {
     }
     if (entries.data.length > 0 && fit === 0) {
       throw new SourceUnavailableError(`GitHub ${this.#pullsPath} answered with no pull request that fits the expected shape`);
+    }
+    return found;
+  }
+
+  /**
+   * The open PRs of the publish repository that carry `label` (compared by letters and digits, as issue labels are), newest first, in
+   * at most `MAX_PAGES` pages. The listing answers with the head branch and body, so one listing serves every bug.
+   */
+  async listOpenPrs(q: { readonly label: string }): Promise<readonly OpenPr[]> {
+    const wanted = labelForm(q.label);
+    const repo = `${this.#owner}/${this.#repo}`.toLowerCase();
+    const found: OpenPr[] = [];
+    let page = 1;
+    let full = true;
+    while (full && page <= MAX_PAGES) {
+      const body = await getJson(this.#source, this.#pullsPath, { state: "open", sort: "created", direction: "desc", per_page: PAGE_SIZE, page });
+      const entries = pageSchema.safeParse(body);
+      if (!entries.success) {
+        throw new SourceUnavailableError(`GitHub ${this.#pullsPath} answered with something unexpected`);
+      }
+      let fit = 0;
+      for (const raw of entries.data) {
+        const parsed = listedPullSchema.safeParse(raw);
+        if (!parsed.success) {
+          continue;
+        }
+        fit += 1;
+        const { head } = parsed.data;
+        const carries = parsed.data.labels.some((label) => labelForm(label.name) === wanted);
+        if (carries && head.repo !== null && head.repo.full_name.toLowerCase() === repo) {
+          found.push({ number: parsed.data.number, url: this.#prUrl(parsed.data.html_url, parsed.data.number), headSha: head.sha, body: parsed.data.body ?? "", branch: head.ref });
+        }
+      }
+      if (entries.data.length > 0 && fit === 0) {
+        throw new SourceUnavailableError(`GitHub ${this.#pullsPath} answered with no pull request that fits the expected shape`);
+      }
+      full = entries.data.length === PAGE_SIZE;
+      page += 1;
     }
     return found;
   }

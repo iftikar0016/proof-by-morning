@@ -63,6 +63,11 @@ export class FakeGitHub implements GitHubPort {
     return Promise.resolve(found === undefined ? undefined : { number: found.number, url: found.url, headSha: found.headSha, body: found.body });
   }
 
+  listOpenPrs(q: { readonly label: string }): Promise<readonly OpenPr[]> {
+    const open = this.#read().prs.filter((pr) => pr.open && pr.labels.includes(q.label));
+    return Promise.resolve(open.map((pr) => ({ number: pr.number, url: pr.url, headSha: pr.headSha, body: pr.body, branch: pr.branch })));
+  }
+
   openDraftPr(p: { readonly branch: string; readonly base: string; readonly title: string; readonly body: string; readonly labels: readonly string[]; readonly headSha: string }): Promise<{ number: number; url: string }> {
     const store = this.#read();
     const number = store.prs.length + 1;

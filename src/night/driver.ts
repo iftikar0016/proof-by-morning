@@ -16,6 +16,7 @@ import { recoveredData, recoverMissingEvents } from "../log/recover.js";
 import type { TestRun } from "../ports/testbox.js";
 import { buildFacts } from "../report/render.js";
 import type { BugDeps } from "../roles/context.js";
+import { openDrafts, withoutOpenDrafts } from "../roles/drafts.js";
 import { finalizeTriage, rankCandidates } from "../roles/triage.js";
 import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
 import { acquireLock, LockHeldError } from "../state/lock.js";
@@ -421,6 +422,7 @@ class Night {
         ...mark,
         bugs: this.#bugRows(record.backlog),
         ...(record.putLast === undefined ? {} : { putLast: record.putLast }),
+        ...(record.leftOut === undefined || record.leftOut.length === 0 ? {} : { leftOut: record.leftOut }),
       });
     }
   }
@@ -490,12 +492,13 @@ class Night {
       if (!(clock.now() < deadline)) {
         break;
       }
-      const found: { reports: Awaited<ReturnType<typeof readSourcesNow>>; repoFiles: ReadonlySet<string> } = { reports: [], repoFiles: new Set() };
+      const found: { reports: Awaited<ReturnType<typeof readSourcesNow>>; repoFiles: ReadonlySet<string>; drafts: Awaited<ReturnType<typeof openDrafts>> } = { reports: [], repoFiles: new Set(), drafts: undefined };
       const read = await this.#stage("watch check", async () => {
         const { baseSha } = await this.#ledgerNow();
         const deps = { nightId: this.#nightId, config: this.#config, stateDir: this.#stateDir, github: this.#ports.github, sonar: this.#ports.sonar, git: this.#ports.git, baseSha };
         found.reports = await readSourcesNow(deps);
         found.repoFiles = new Set(await this.#ports.git.listFiles(baseSha));
+        found.drafts = await openDrafts(this.#config, this.#ports.github);
       });
       if (read === "deadline") {
         break;
@@ -506,7 +509,8 @@ class Night {
         const known = new Set<string>([...Object.keys(l.bugs), ...l.backlog.flatMap((bug) => bug.members)]);
         const room = Math.max(0, night.maxBugs - l.backlog.length);
         const fresh = found.reports.filter((report) => !known.has(report.key));
-        const candidates = rankCandidates(fresh, { limit: room, labelWeights: this.#config.triage.labelWeights, penaltyLabels: this.#config.triage.penaltyLabels, repoFiles: found.repoFiles });
+        const ranked = rankCandidates(fresh, { limit: Number.MAX_SAFE_INTEGER, labelWeights: this.#config.triage.labelWeights, penaltyLabels: this.#config.triage.penaltyLabels, repoFiles: found.repoFiles });
+        const candidates = withoutOpenDrafts(ranked, found.drafts).kept.slice(0, room);
         added = finalizeTriage(candidates, null, room).backlog.map((bug, index) => ({ ...bug, rank: l.backlog.length + index + 1 }));
         const current = l.watch ?? { since: at, checks: 0, added: [] };
         return {

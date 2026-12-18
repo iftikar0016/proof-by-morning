@@ -34,6 +34,7 @@ const world = await openWorld(root, {
   wrapGitHub: (gh) => ({
     listOpenIssues: (q) => gh.listOpenIssues(q),
     findOpenPrByHead: (b) => gh.findOpenPrByHead(b),
+    listOpenPrs: (q) => gh.listOpenPrs(q),
     openDraftPr: async (p) => {
       const pr = await gh.openDraftPr(p);
       if (kind === "hang-publish") {

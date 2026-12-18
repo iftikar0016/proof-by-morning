@@ -131,6 +131,25 @@ describe("pbm triage", () => {
     expect(second?.endsWith(`  ${"y".repeat(80)}`)).toBe(true);
   });
 
+  it("leaves out a bug with an open draft of ours and says so with the link, when a token is set", async () => {
+    const config = writeConfig();
+    const drafts = { listOpenPrs: () => Promise.resolve([{ number: 5, url: "https://github.com/acme/app/pull/5", headSha: "a", branch: "pbm/gh-1", body: "<!-- pbm:key=gh-1 night=n -->" }]) };
+    const source = { ...github([report("gh-1", "first"), report("gh-2", "second")]), ...drafts } as unknown as GitHubPort;
+    const code = await main(["triage", "--config", config], { GITHUB_TOKEN: "t" }, io, { sources: { github: source, sonar: undefined } });
+    expect(code).toBe(0);
+    expect(out).toContain("1 bug(s) left out: a draft pull request from an earlier night is still open: gh-1 https://github.com/acme/app/pull/5");
+    expect(out.some((line) => line.includes("gh-1  first"))).toBe(false);
+    expect(out.some((line) => line.includes("gh-2  second"))).toBe(true);
+  });
+
+  it("says it could not look for drafts when no token is set, and keeps every bug", async () => {
+    const config = writeConfig();
+    const code = await main(["triage", "--config", config], {}, io, { sources: { github: github([report("gh-1", "first")]), sonar: undefined } });
+    expect(code).toBe(0);
+    expect(out).toContain("could not look for draft pull requests from an earlier night: no GitHub token is set");
+    expect(out.some((line) => line.includes("gh-1  first"))).toBe(true);
+  });
+
   it.each([
     ["an auth error", new SourceAuthError("GitHub refused the token"), 5, "GitHub refused the token"],
     ["a config error", new SourceConfigError("repository acme/app does not exist"), 5, "repository acme/app does not exist"],
