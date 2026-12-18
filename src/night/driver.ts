@@ -11,7 +11,7 @@ import { reporterAgent, reviewerAgent, triageAgent } from "../agents/specs.js";
 import type { PbmConfig } from "../config/schema.js";
 import { EventLog, logCapOnce, readEvents } from "../log/events.js";
 import { redactorFor, secretValues } from "../log/redact.js";
-import { watchLine } from "../log/render.js";
+import { stateWords, watchLine } from "../log/render.js";
 import { recoveredData, recoverMissingEvents } from "../log/recover.js";
 import type { TestRun } from "../ports/testbox.js";
 import { buildFacts } from "../report/render.js";
@@ -117,7 +117,7 @@ export function summaryLines(ledger: Ledger, config: Pick<PbmConfig, "paths">): 
       counts.set(state, (counts.get(state) ?? 0) + 1);
     }
   }
-  const parts = [...counts.entries()].map(([state, n]) => `${state} ${n}`);
+  const parts = [...counts.entries()].map(([state, n]) => `${n} ${stateWords(state)}`);
   return [
     `night ${ledger.nightId}${ledger.mode === "fake" ? " (FAKE RUN: Tirion, the model, GitHub and SonarQube were stand-ins)" : ""}: phase ${ledger.phase}`,
     `${ledger.backlog.length} bug(s)${parts.length === 0 ? "" : `: ${parts.join(", ")}`}`,

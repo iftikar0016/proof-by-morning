@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { holdsSecret, redact as redactPatterns } from "../log/redact.js";
 import { ruleLabel } from "../proof/rules.js";
+import { parsePatch } from "../proof/patch.js";
 import { cleanText } from "../proof/vitest-json.js";
+import { redExcerpt } from "../report/render.js";
 import { setBugState } from "../state/ledger.js";
 import type { BugState } from "../types.js";
 import { bugOf, entryOf, logStep, settle } from "./context.js";
@@ -189,7 +191,8 @@ const CELL_REPLACEMENTS: ReadonlyMap<string, string> = new Map([
   ["|", "¦"],
   ["`", "'"],
   ["<", "＜"],
-  [">", "＞"],
+  // `&gt;` shows as ">" in Markdown, and a raw ">" could start a quote or close a tag, so the protection stays.
+  [">", "&gt;"],
   ["[", "［"],
   ["]", "］"],
   ["\n", " "],
@@ -202,6 +205,9 @@ export interface PrBodyInput {
   readonly url: string;
   readonly rules: readonly { readonly id: string; readonly pass: boolean; readonly detail: string; readonly notChecked?: true }[];
   readonly redOutput: string;
+  readonly title: string;
+  /** The files the fix changes, with the lines it adds and removes. */
+  readonly files: readonly { readonly path: string; readonly added: number; readonly removed: number }[];
   readonly attempt: number;
   readonly maxAttempts: number;
   /**
@@ -215,15 +221,22 @@ export interface PrBodyInput {
 
 function bugReportLines(input: PrBodyInput): string[] {
   const fork = input.fork;
-  if (fork === undefined || fork.issue === undefined) {
-    return [`Bug report: ${input.url}`];
-  }
-  return [`Bug report: \`${fork.targetRepo} issue ${fork.issue}\``, "", "This is a fork-only draft; it was not sent to the upstream project."];
+  const head =
+    fork === undefined || fork.issue === undefined
+      ? [`Bug report: ${input.url}`]
+      : [`Bug report: \`${fork.targetRepo} issue ${fork.issue}\``, "", "This is a fork-only draft; it was not sent to the upstream project."];
+  const files = input.files.map((f) => `- \`${cell(f.path)}\` (+${f.added} -${f.removed})`);
+  return [...head, "", `Issue: ${cell(input.title)}`, ...(files.length === 0 ? [] : ["", "The fix changes:", ...files])];
+}
+
+/** The files of a fix patch with the lines added and removed; nothing for a patch that cannot be read. */
+export function fixFiles(patchText: string): PrBodyInput["files"] {
+  return parsePatch(patchText).files.map((f) => ({ path: f.path, added: f.added.length, removed: f.removedLines }));
 }
 
 /** The body of the draft PR: the marker first, then the sections of SPEC 6.4 in order. */
 export function buildPrBody(input: PrBodyInput): string {
-  const red = firstLines(input.redOutput, RED_OUTPUT_LINES);
+  const red = firstLines(redExcerpt(input.redOutput), RED_OUTPUT_LINES);
   const table = [
     "| Rule | Result | Detail |",
     "|---|---|---|",
@@ -360,6 +373,8 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
           url: report.url,
           rules: proven.record.check.verdict.rules,
           redOutput: proven.record.check.verdict.redOutput,
+          title: redact(bug.title.text),
+          files: fixFiles(readFileSync(ctx.layout.fixPatch(proven.attempt), "utf8")),
           attempt: proven.attempt,
           maxAttempts: ctx.config.night.maxFixAttempts,
           ...(fork === undefined ? {} : { fork: { targetRepo: `${base.github.owner}/${base.github.repo}`, issue: githubIssueNumber(ctx.key) } }),

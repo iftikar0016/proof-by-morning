@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boundedPrBody, buildPrBody, MAX_BODY_CHARS } from "../../../src/roles/reporter.js";
+import { boundedPrBody, buildPrBody, fixFiles, MAX_BODY_CHARS } from "../../../src/roles/reporter.js";
 import { redact as redactPatterns } from "../../../src/log/redact.js";
 
 const MARKER = "<!-- pbm:key=gh-7 night=2026-12-18 -->";
@@ -13,6 +13,8 @@ const base = {
     { id: "P5", pass: false, detail: "not checked: SonarQube is disabled in the config", notChecked: true as const },
   ],
   redOutput: "expected 1 to be 2",
+  title: "Parser drops the last row",
+  files: [{ path: "src/parse.ts", added: 3, removed: 1 }],
   attempt: 2,
   maxAttempts: 3,
 };
@@ -49,6 +51,32 @@ describe("the PR body", () => {
     const body = boundedPrBody(base, none);
     expect(body).toContain("Bug report: https://github.com/o/r/issues/7");
     expect(body).not.toContain("fork");
+  });
+
+  it("names the issue title and the changed files with their line counts after the link", () => {
+    const body = boundedPrBody(base, none);
+    const at = body.indexOf("Bug report: https://github.com/o/r/issues/7");
+    expect(body.indexOf("Issue: Parser drops the last row")).toBeGreaterThan(at);
+    expect(body.indexOf("- `src/parse.ts` (+3 -1)")).toBeGreaterThan(at);
+    expect(body.indexOf("## The new test")).toBeGreaterThan(body.indexOf("(+3 -1)"));
+  });
+
+  it("reads the files and counts from a fix patch", () => {
+    const patch = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,3 @@\n x\n-y\n+z\n+w\n";
+    expect(fixFiles(patch)).toEqual([{ path: "src/a.ts", added: 2, removed: 1 }]);
+  });
+
+  it("leaves out stack lines of node_modules from the red output", () => {
+    const red = "AssertionError: expected 1 to be 2\n    at Object.<anonymous> (/work/node_modules/vitest/x.js:1:1)\n    at test (/work/test/a.test.ts:3:1)";
+    const body = buildPrBody({ ...base, redOutput: red, budget: 10_000 });
+    expect(body).not.toContain("node_modules");
+    expect(body).toContain("expected 1 to be 2");
+  });
+
+  it("writes the separator between a file and a test name so Markdown shows it", () => {
+    const body = buildPrBody({ ...base, rules: [{ id: "P1", pass: true, detail: "a.test.ts > it fails" }], budget: 10_000 });
+    expect(body).toContain("a.test.ts &gt; it fails");
+    expect(body).not.toContain("＞");
   });
 
   it("cuts the red output to 40 lines and says so", () => {
