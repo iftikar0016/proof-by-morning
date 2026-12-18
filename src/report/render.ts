@@ -10,6 +10,9 @@ import { cleanText } from "../proof/vitest-json.js";
 import type { BugKey, BugReport, BugState, Ledger, PbmEvent } from "../types.js";
 import { TERMINAL_STATES } from "../types.js";
 
+/** States in which a bug counts as proven fixed (by the rules). */
+const PROVEN_STATES: readonly BugState[] = ["published", "publish_skipped_cap", "disputed", "unreviewed", "accepted"];
+
 export interface BugFact {
   readonly rank: number;
   readonly key: BugKey;
@@ -26,6 +29,8 @@ export interface BugFact {
   readonly proof?: ProofFacts;
   /** Every attempt the proof rules rejected, with its first failing rule (SPEC 10.5 item 4). */
   readonly failedAttempts: readonly AttemptFailure[];
+  /** Set when the bug's result came in the second pass (SPEC 5.1); `was` is what the first pass ended as. */
+  readonly secondPass?: { readonly was: BugState };
 }
 
 export interface ProofFacts {
@@ -95,6 +100,8 @@ export interface ReportFacts {
   /** A night that kept watch (`night.watch`): for how long, how many times it looked, and the bugs that came in. */
   /** Bugs left out of the night because a draft pull request from an earlier night is still open. */
   readonly leftOut?: readonly LeftOut[];
+  /** Only a night that made a second pass over some bugs: how many, and how many of them ended proven. */
+  readonly secondPass?: { readonly bugs: number; readonly proven: number };
   readonly watch?: { readonly ms: number; readonly checks: number; readonly added: readonly { readonly key: BugKey; readonly title: string }[] };
 }
 
@@ -263,6 +270,7 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
       ...(stateDir !== undefined && (entry.state === "publish_skipped_cap" || entry.state === "disputed" || entry.state === "unreviewed") ? { patchDir: `nights/${ledger.nightId}/bugs/${bug.key}` } : {}),
       ...(accepted === undefined ? {} : { proof: proofFactsOf(accepted) }),
       failedAttempts,
+      ...(entry.secondPass === undefined ? {} : { secondPass: { was: entry.secondPass.wasState } }),
     });
     if (entry.state === "not_reproduced" && report !== undefined) {
       unreproduced.push({ report, reason: entry.reason ?? "no reason was recorded" });
@@ -274,6 +282,7 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
   const watchEnd = watched?.endedAt === undefined ? Number.NaN : Date.parse(watched.endedAt);
   const lastEvent = last === undefined ? Date.parse(ledger.startedAt) : Date.parse(last.ts);
   const endedAt = Number.isNaN(watchEnd) ? lastEvent : Math.max(lastEvent, watchEnd);
+  const secondBugs = bugs.filter((bug) => bug.secondPass !== undefined);
   const addedKeys = new Set((watched?.added ?? []).flatMap((batch) => batch.keys));
   return {
     nightId: ledger.nightId,
@@ -299,6 +308,7 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
     sonarDisabled: options.sonarDisabled === true,
     ...(options.fork === undefined ? {} : { fork: options.fork }),
     ...(leftOut.length === 0 ? {} : { leftOut }),
+    ...(secondBugs.length === 0 ? {} : { secondPass: { bugs: secondBugs.length, proven: secondBugs.filter((bug) => PROVEN_STATES.includes(bug.state)).length } }),
     ...(watched === undefined
       ? {}
       : {
@@ -361,7 +371,8 @@ const LABELS: Readonly<Partial<Record<BugState, string>>> = {
 
 /** The state column of the table: the same words as the facts the Reporter agent gets, never a raw state. */
 function tableState(bug: BugFact): string {
-  return bug.state === "publish_skipped_cap" ? `fixed and proven; no PR ${noPrBecause(bug.reason)}` : (LABELS[bug.state] ?? STATE_WORDS[bug.state]);
+  const words = bug.state === "publish_skipped_cap" ? `fixed and proven; no PR ${noPrBecause(bug.reason)}` : (LABELS[bug.state] ?? STATE_WORDS[bug.state]);
+  return bug.secondPass === undefined ? words : `${words} (result of the second pass; the first pass ended as: ${LABELS[bug.secondPass.was] ?? STATE_WORDS[bug.secondPass.was]})`;
 }
 
 /** Plain words for a state in a count: no raw state name ever goes to the Reporter agent or into the table. */
@@ -440,7 +451,7 @@ export function factLines(facts: ReportFacts): string[] {
     `bugs looked at: ${facts.bugs.length}`,
     ...(facts.sonarDisabled ? [`rule P5 (SonarQube): ${P5_DISABLED_DETAIL}`] : []),
     ...STATES.filter((state) => facts.counts[state] > 0).map((state) => `${STATE_WORDS[state]}: ${facts.counts[state]}`),
-    ...facts.bugs.map((bug) => `${bug.key}: ${bugWords(bug)}`),
+    ...facts.bugs.map((bug) => `${bug.key}: ${bugWords(bug)}${bug.secondPass === undefined ? "" : `; this result came in the second pass, the first pass ended as: ${STATE_WORDS[bug.secondPass.was]}`}`),
   ];
 }
 
@@ -486,6 +497,9 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
       `Caps hit: ${facts.capsHit.length}.`,
     "",
   );
+  if (facts.secondPass !== undefined) {
+    lines.push(`Second pass: ${facts.secondPass.bugs} bugs, ${facts.secondPass.proven} newly proven.`, "");
+  }
   if (facts.leftOut !== undefined) {
     lines.push(`${leftOutText(facts.leftOut.length)}: ${facts.leftOut.map((bug) => link(bug.key, bug.url)).join(", ")}.`, "");
   }

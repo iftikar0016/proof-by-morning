@@ -98,7 +98,8 @@ describe("loadConfig", () => {
       JSON.stringify({ target: { repoPath: "../demo", github: { owner: "o", repo: "r" } } }),
     );
     const { config } = loadConfig(join(dir, "min.json"));
-    expect(config.night).toEqual({ maxBugs: 12, maxFixAttempts: 3, maxDraftPrs: 5, deadline: "06:30", maxHours: 8, maxMinutesPerBug: 45, watch: false, watchMinutes: 20 });
+    expect(config.night).toEqual({ maxBugs: 12, maxFixAttempts: 3, maxDraftPrs: 5, deadline: "06:30", maxHours: 8, maxMinutesPerBug: 45, watch: false, secondPass: true, watchMinutes: 20 });
+    expect(config.tirion.denyTools).toEqual(["web*"]);
     expect(config.tirion).toMatchObject({ command: "tirion", timeoutMinutes: 15, maxCallsPerNight: 60, maxCallsPerBug: 6, maxModelRequestsPerTurn: 80, maxUsdPerCall: 2 });
     expect(config.agents).toMatchObject({ model: "claude-haiku-5-5", timeoutSeconds: 300, maxTokens: 16000, maxCallsPerNight: 80, contextManagement: false });
     expect(config.agents.effort).toEqual({ triage: "low", reviewer: "medium", reporter: "low" });
@@ -135,6 +136,10 @@ describe("loadConfig", () => {
       [["tirion.timeoutMinutes", 1.5]],
       [["tirion.maxCallsPerNight", 0]],
       [["tirion.maxCallsPerBug", 0]],
+      [["tirion.denyTools", ["web search"]]],
+      [["tirion.denyTools", ["a;b"]]],
+      [["tirion.denyTools", [""]]],
+      [["night.secondPass", "yes"]],
       [["tirion.maxModelRequestsPerTurn", 0]],
       [["tirion.maxUsdPerCall", 0]],
       [["spend.maxUsdPerNight", -1]],
@@ -152,7 +157,8 @@ describe("loadConfig", () => {
       [["target.github.owner", REMOVE]],
     ];
     it.each(cases)("%j", (edit) => {
-      expect(problems([edit]).map((p) => p.path)).toContain(edit[0]);
+      // A bad entry of a list is reported at the entry (`tirion.denyTools.0`).
+      expect(problems([edit]).some((p) => p.path === edit[0] || p.path.startsWith(`${edit[0]}.`))).toBe(true);
     });
   });
 

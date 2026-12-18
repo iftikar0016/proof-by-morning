@@ -59,6 +59,15 @@ Start it in the evening and look at the report in the morning (or run `pbm run -
 
 In `draft-pr` mode, for each bug whose fix is proven, pbm pushes the branch `pbm/<bug key>` and opens a **draft** pull request with the label `publish.label`, at most `night.maxDraftPrs` (never more than 5) a night. It never merges.
 
+## Tirion and the web
+
+Tirion has no internet in a night. `tirion.denyTools` (default `["web*"]`, each entry letters, digits, `_`, `-` and `*`) is passed to it as `--deny-tool <pattern>`, so a web tool is never offered; set `[]` to pass none. A run that still asks for a permission is retried once at once (reproduce) or loses one fix attempt, and never counts as a failure of the night.
+
+## The second pass
+
+With `night.watch: true` (and `night.secondPass`, default true) the night, when its list is done, first makes one second pass over the bugs it could not finish: no test written, stopped by an error, given up. A bug without a test gets the reproduce step again, a given-up bug gets one more fix attempt; the proof rules and the reviewer are unchanged.
+The report says which results came in the second pass, and `pbm status` shows "second pass, bug 3 of 18" while it runs.
+
 ## Watching a night
 
 - `pbm status --config <path>`: the phase and every bug's state, once.

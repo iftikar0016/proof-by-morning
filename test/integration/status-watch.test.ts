@@ -134,5 +134,5 @@ describe("pbm status --watch", () => {
 });
 
 function world_night(): Parameters<typeof screenLines>[1]["night"] {
-  return { maxBugs: 12, maxFixAttempts: 3, maxDraftPrs: 5, deadline: "06:30", maxHours: 8, maxMinutesPerBug: 45, watch: false, watchMinutes: 20 };
+  return { maxBugs: 12, maxFixAttempts: 3, maxDraftPrs: 5, deadline: "06:30", maxHours: 8, maxMinutesPerBug: 45, watch: false, secondPass: true, watchMinutes: 20 };
 }

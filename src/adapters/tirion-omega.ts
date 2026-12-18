@@ -124,6 +124,8 @@ export interface TirionArgsInput {
    * and in `--allow-network=<host>` (SPEC 3.11); none by default.
    */
   readonly allowNetwork?: readonly string[];
+  /** `config.tirion.denyTools`: each is passed as `--deny-tool` (deny wins over any allow). */
+  readonly denyTools?: readonly string[];
 }
 
 const HOST_PATTERN = /^[A-Za-z0-9*]([A-Za-z0-9.*-]*[A-Za-z0-9])?$/;
@@ -153,6 +155,7 @@ export function tirionArgs(input: TirionArgsInput): string[] {
     "--prompt-permission-mode",
     "fail-on-ask",
     ...(allowNetwork.length > 0 ? [`--allow-network=${allowNetwork.join(",")}`] : []),
+    ...(input.denyTools ?? []).flatMap((pattern) => ["--deny-tool", pattern]),
     "--format",
     "result-json",
     "--result-file",
@@ -518,6 +521,7 @@ export class OmegaTirionAdapter implements TirionPort {
         sessionId,
         sessionStorageDir: join(nightDir(options.stateDir, options.nightId), "tirion-sessions"),
         ...(options.allowNetwork !== undefined ? { allowNetwork: options.allowNetwork } : {}),
+        ...(config.tirion.denyTools !== undefined ? { denyTools: config.tirion.denyTools } : {}),
       }),
       env,
       timeoutMs: req.timeoutMs + (options.backstopMs ?? DEFAULT_BACKSTOP_MS),

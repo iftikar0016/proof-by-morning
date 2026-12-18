@@ -341,6 +341,14 @@ function textOf(type: string, d: Data, timeZone?: string): string {
       return `triage added ${plural(Array.isArray(d.bugs) ? d.bugs.length : 0, "new bug", "new bugs")} while on watch`;
     case "watch.waiting":
       return `${watchLine(d.nextCheckAt, timeZone)} (look ${str(d.round) ?? "?"})`;
+    case "secondpass.started":
+      return `second pass: ${plural(Array.isArray(d.keys) ? d.keys.length : 0, "bug", "bugs")}`;
+    case "secondpass.bug":
+      return `second pass started (was: ${stateWords(str(d.was))})`;
+    case "secondpass.finished": {
+      const counts = Object.entries(dataOf(d.counts)).filter(([, n]) => typeof n === "number" && n > 0).map(([state, n]) => `${String(n)} ${stateWords(state)}`);
+      return `second pass finished${counts.length === 0 ? "" : `: ${counts.join(", ")}`}`;
+    }
     case "triage.fallback":
       return `triage used the plain ranking: ${str(d.reason) ?? "no reason given"}`;
     case "bug.state":
@@ -420,6 +428,9 @@ function roleOf(type: string, d: Data): string {
   }
   if (type.startsWith("triage.")) {
     return "triage";
+  }
+  if (type.startsWith("secondpass.")) {
+    return "second pass";
   }
   if (type === "watch.waiting") {
     return "watch";

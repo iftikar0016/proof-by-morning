@@ -8,7 +8,7 @@ import { fixerPrompt } from "./prompts.js";
 import type { PreviousAttempt } from "./prompts.js";
 import { currentAttempt, fixInputs, isTerminalDecision, loadBugDisk, writeCapReason, writeRecord } from "./records.js";
 import type { BugDisk, FixRecord } from "./records.js";
-import { produce } from "./tirion-call.js";
+import { askedReason, produce } from "./tirion-call.js";
 
 /** What the `fix` step hands on (SPEC 5.2). */
 export interface FixOutput {
@@ -124,7 +124,8 @@ export async function fixStep(ctx: StepContext): Promise<FixOutput> {
   const record: FixRecord = {
     attempt,
     capped: false,
-    ...(outcome.patch.files.length === 0 ? { reason: "the fixer changed nothing" } : {}),
+    // A run stopped for asking a permission is a failed attempt like a fix that changed nothing, with its own reason.
+    ...(outcome.asked !== undefined ? { reason: askedReason(outcome.asked) } : outcome.patch.files.length === 0 ? { reason: "the fixer changed nothing" } : {}),
     fixPatch: { sha256: outcome.patch.sha256, files: [...outcome.patch.files] },
     ...(outcome.tirion === undefined ? {} : { tirion: outcome.tirion }),
   };

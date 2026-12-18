@@ -35,8 +35,8 @@ const capped = { path: "output.content.capped", equals: true } as const;
  * `skeptic -> review` edge is conditional with a fallback around it, so no model call is made for a rejected attempt.
  */
 export function bugWorkflow(maxFixAttempts: number, reviewer: OmegaAgentLike): AgentWorkflow {
-  if (!Number.isInteger(maxFixAttempts) || maxFixAttempts < 1 || maxFixAttempts > 10) {
-    throw new RangeError("maxFixAttempts must be a whole number from 1 to 10");
+  if (!Number.isInteger(maxFixAttempts) || maxFixAttempts < 1 || maxFixAttempts > 11) {
+    throw new RangeError("maxFixAttempts must be a whole number from 1 to 11 (10 and one more in a second pass)");
   }
   const steps: OmegaWorkflowStepLike[] = [
     inputStep("in"),

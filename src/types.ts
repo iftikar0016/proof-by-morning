@@ -125,6 +125,20 @@ export interface BugLedgerEntry {
    * `progress` is the number of steps that had finished when it failed. Kept in the ledger so a restart does not reset it.
    */
   readonly failures?: { readonly step: string; readonly count: number; readonly progress: number };
+  /** The bug's second pass (SPEC 5.1): written in the one ledger write that begins it, `endedAt` in the one that ends it. */
+  readonly secondPass?: {
+    /** What the first pass ended as. */
+    readonly wasState: BugState;
+    readonly wasReason?: string;
+    /** `reproduce`: no failing test, the reproduce step is done again. `fix`: the test is kept, one more fix attempt. */
+    readonly kind: "reproduce" | "fix";
+    readonly beganAt: string;
+    /** `tirionCalls` when it began: the extra allowance counts from here (caps.ts). */
+    readonly callsAtStart: number;
+    /** The reproducer's final answer of the first pass, redacted and cut to 2000 characters, when the night kept it. */
+    readonly earlierAnswer?: string;
+    readonly endedAt?: string;
+  };
   readonly updatedAt: string;
 }
 
@@ -186,6 +200,13 @@ export interface Ledger {
     /** The bugs added by each check that found some, in the write that added them. */
     readonly added: readonly { readonly at: string; readonly keys: readonly BugKey[] }[];
   };
+  /** Only a night with `night.watch` and `night.secondPass`: the one second pass over the bugs the first pass could not finish. */
+  readonly secondPass?: {
+    readonly startedAt: string;
+    /** Fixed when it starts, in rank order. */
+    readonly keys: readonly BugKey[];
+    readonly endedAt?: string;
+  };
   readonly processes: readonly {
     readonly pid: number;
     readonly startedAt: string;
@@ -209,6 +230,9 @@ export type EventType =
   | "triage.finished"
   | "triage.added"
   | "watch.waiting"
+  | "secondpass.started"
+  | "secondpass.bug"
+  | "secondpass.finished"
   | "bug.state"
   | "bug.restarted"
   | "step.started"
@@ -245,6 +269,9 @@ const EVENT_NAMES: Record<EventType, true> = {
   "triage.finished": true,
   "triage.added": true,
   "watch.waiting": true,
+  "secondpass.started": true,
+  "secondpass.bug": true,
+  "secondpass.finished": true,
   "bug.state": true,
   "bug.restarted": true,
   "step.started": true,

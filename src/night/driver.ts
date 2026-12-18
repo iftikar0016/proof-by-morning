@@ -1,7 +1,7 @@
 // The night driver (docs/SPEC.md 6.5): lock, pick the night, check the config, orphans, the events a kill left out, triage, the
 // bugs, the report. `options.signal` (SIGINT, SIGTERM) is passed on to the workflows and looked at wherever a failure could be
 // mistaken for a verdict or an outage: an abort is neither, it ends the run with exit 130 and `night.interrupted`.
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ProviderRegistry } from "@future-agi/omega-core";
 import type { AgentWorkflowRunOutput, ModelProvider, ModelRequest, ModelResponse } from "@future-agi/omega-core";
@@ -15,7 +15,10 @@ import { stateWords, watchLine } from "../log/render.js";
 import { recoveredData, recoverMissingEvents } from "../log/recover.js";
 import type { TestRun } from "../ports/testbox.js";
 import { buildFacts } from "../report/render.js";
+import { BugLayout, stepContext } from "../roles/context.js";
 import type { BugDeps } from "../roles/context.js";
+import { isTerminalDecision, loadBugDisk } from "../roles/records.js";
+import { ASKED_REASON } from "../roles/tirion-call.js";
 import { openDrafts, withoutOpenDrafts } from "../roles/drafts.js";
 import { finalizeTriage, rankCandidates } from "../roles/triage.js";
 import { atomicWriteFile, atomicWriteJson, readJsonIfExists } from "../state/atomic.js";
@@ -23,14 +26,14 @@ import { acquireLock, LockHeldError } from "../state/lock.js";
 import type { Lock } from "../state/lock.js";
 import { SonarSetupError } from "../ports/sonar.js";
 import { isTerminal, LedgerStore, setBugState } from "../state/ledger.js";
-import type { BugKey, BugState, Ledger, NightId, TriagedBug } from "../types.js";
+import type { BugKey, BugLedgerEntry, BugState, Ledger, NightId, TriagedBug } from "../types.js";
 import { BUG_WORKFLOW_ID, BUG_WORKFLOW_VERSION, bugTools, bugWorkflow, TERMINAL_NODES } from "../workflows/bug.js";
 import { eventsFile, nightRunsDir, reportFile, REPORT_WORKFLOW_ID, REPORT_WORKFLOW_VERSION, reportTools, reportWorkflow, writeReport } from "../workflows/report.js";
 import type { ReportDeps } from "../workflows/report.js";
 import { createRunner, runOrResume } from "../workflows/runner.js";
 import { finalizeFile, readSourcesNow, TRIAGE_WORKFLOW_ID, TRIAGE_WORKFLOW_VERSION, triageDir, triageTools, triageWorkflow } from "../workflows/triage.js";
 import type { FinalizeRecord } from "../workflows/triage.js";
-import { nextLocalTime, nightCapReason } from "./caps.js";
+import { nextLocalTime, nightCapReason, perBugLimits } from "./caps.js";
 import { authStopLine, classifyFailure, describeError, FailureTap, MAX_BUG_FAILURES, MAX_INFRA_FAILURES, NoTerminalStepError } from "./failures.js";
 import { Heartbeat } from "./heartbeat.js";
 import type { HeartbeatTimer } from "./heartbeat.js";
@@ -91,6 +94,9 @@ class NightStopped extends Error {
 }
 
 
+/** How the reproduce step words a run that wrote no test (`judge` in roles/reproducer.ts). */
+const NO_TEST_REASON = "the reproducer wrote no test";
+
 const NIGHT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const nightDir = (stateDir: string, nightId: NightId): string => join(stateDir, "nights", nightId);
@@ -109,6 +115,26 @@ function pickNightId(config: PbmConfig, now: Date): NightId {
   return id;
 }
 
+/** "second pass, bug 3 of 18" while it is on; "Second pass: N bugs, M newly proven." once bugs had one. */
+function secondPassLines(ledger: Ledger): string[] {
+  const second = ledger.secondPass;
+  if (second === undefined || second.keys.length === 0) {
+    return [];
+  }
+  if (second.endedAt === undefined) {
+    const done = second.keys.filter((key) => ledger.bugs[key]?.secondPass?.endedAt !== undefined).length;
+    return ledger.stop === undefined && ledger.phase === "bugs" ? [`second pass, bug ${Math.min(done + 1, second.keys.length)} of ${second.keys.length}`] : [];
+  }
+  const had = second.keys.filter((key) => ledger.bugs[key]?.secondPass !== undefined);
+  if (had.length === 0) {
+    return [];
+  }
+  const proven = had.filter((key) => PROVEN.includes(ledger.bugs[key]?.state ?? "queued")).length;
+  return [`Second pass: ${had.length} bugs, ${proven} newly proven.`];
+}
+
+const PROVEN: readonly BugState[] = ["published", "publish_skipped_cap", "disputed", "unreviewed", "accepted"];
+
 /** One line per fact for a night that is already there. */
 export function summaryLines(ledger: Ledger, config: Pick<PbmConfig, "paths">): string[] {
   const counts = new Map<BugState, number>();
@@ -122,6 +148,7 @@ export function summaryLines(ledger: Ledger, config: Pick<PbmConfig, "paths">): 
   return [
     `night ${ledger.nightId}${ledger.mode === "fake" ? " (FAKE RUN: Tirion, the model, GitHub and SonarQube were stand-ins)" : ""}: phase ${ledger.phase}`,
     `${ledger.backlog.length} bug(s)${parts.length === 0 ? "" : `: ${parts.join(", ")}`}`,
+    ...secondPassLines(ledger),
     ...(ledger.watch?.nextCheckAt !== undefined && ledger.phase === "bugs" && ledger.stop === undefined ? [watchLine(ledger.watch.nextCheckAt)] : []),
     ...(ledger.stop === undefined ? [] : [`stopped: ${ledger.stop.reason}`]),
     `report: ${reportFile(config, ledger.nightId)}`,
@@ -248,6 +275,9 @@ class Night {
     }
     if (ledger.phase === "bugs") {
       if ((await this.#bugs()) === "done" && this.#config.night.watch) {
+        if (this.#config.night.secondPass) {
+          await this.#secondPass();
+        }
         await this.#watch();
       }
       this.#throwIfInterrupted();
@@ -530,6 +560,188 @@ class Night {
     await this.#ledger.update((l) => (l.watch === undefined || l.watch.endedAt !== undefined ? l : { ...l, watch: { since: l.watch.since, checks: l.watch.checks, added: l.watch.added, endedAt: new Date(this.#ports.clock.now()).toISOString() } }));
   }
 
+  // ---- second pass (SPEC 5.1): once, when the list is done and the night goes on watch ----
+
+  /** What a second pass would do for this bug, or undefined when it gets none: only a bug the first pass could not finish, once. */
+  async #secondPassKind(key: BugKey, ledger: Ledger): Promise<"reproduce" | "fix" | undefined> {
+    const entry = ledger.bugs[key];
+    if (entry === undefined || entry.secondPass !== undefined || (entry.state !== "not_reproduced" && entry.state !== "errored" && entry.state !== "gave_up")) {
+      return undefined;
+    }
+    try {
+      const deps = this.#bugDeps(async () => (await this.#baselineRun(ledger)), this.#config);
+      const disk = await loadBugDisk(stepContext(deps, { nightId: this.#nightId, bugKey: key }), this.#config.night.maxFixAttempts);
+      const repro = disk.reproduce?.record;
+      if (repro?.reproduced === true) {
+        const last = disk.verdicts[disk.verdicts.length - 1]?.record;
+        return entry.state === "not_reproduced" || (last !== undefined && isTerminalDecision(last.decision)) ? undefined : "fix";
+      }
+      if (entry.state === "gave_up" || (repro === undefined && entry.state === "not_reproduced")) {
+        return undefined;
+      }
+      if (repro === undefined) {
+        return "reproduce";
+      }
+      // No test written, or the run failed: a failure. A test that was written and did not fail is an answer.
+      return !repro.capped && (repro.reason.startsWith(NO_TEST_REASON) || repro.reason.startsWith(ASKED_REASON)) ? "reproduce" : undefined;
+    } catch (error) {
+      this.#throwIfInterrupted();
+      if (error instanceof NightStopped) {
+        throw error;
+      }
+      return undefined;
+    }
+  }
+
+  /** `secondpass.bug` (and the move out of the end state) once, whichever process gets here first after the ledger holds the begin. */
+  #announceSecondPassBug(key: BugKey, entry: BugLedgerEntry): void {
+    const second = entry.secondPass;
+    if (second === undefined || readEvents(this.#events.file).some((event) => event.type === "secondpass.bug" && event.bugKey === key)) {
+      return;
+    }
+    this.#events.append("bug.state", { from: second.wasState, to: entry.state, reason: "second pass" }, { bugKey: key });
+    this.#events.append("secondpass.bug", { kind: second.kind, was: second.wasState }, { bugKey: key });
+  }
+
+  /** One ledger write: the bug leaves its end state for the state its second pass starts from, and the pass is on its record. */
+  async #beginSecondPass(key: BugKey, kind: "reproduce" | "fix", ledger: Ledger): Promise<void> {
+    const entry = ledger.bugs[key];
+    if (entry === undefined) {
+      return;
+    }
+    let earlierAnswer: string | undefined;
+    const layout = new BugLayout(this.#stateDir, this.#nightId, key);
+    if (kind === "reproduce") {
+      try {
+        const deps = this.#bugDeps(async () => (await this.#baselineRun(ledger)), this.#config);
+        const disk = await loadBugDisk(stepContext(deps, { nightId: this.#nightId, bugKey: key }), this.#config.night.maxFixAttempts);
+        earlierAnswer = disk.reproduce?.record.answer;
+      } catch {
+        earlierAnswer = undefined;
+      }
+      for (const file of [layout.memo("reproduce"), layout.memo("tirion-reproducer"), layout.testPatch]) {
+        rmSync(file, { force: true });
+      }
+    }
+    // The finished workflow of the first pass is not resumed: this is a new run, from the memos that are left.
+    rmSync(join(layout.dir, "checkpoint.json"), { force: true });
+    const at = this.#now.toISOString();
+    await this.#ledger.update((l) => {
+      const current = l.bugs[key];
+      if (current === undefined || current.secondPass !== undefined) {
+        return l;
+      }
+      const next: { -readonly [K in keyof BugLedgerEntry]: BugLedgerEntry[K] } = {
+        ...current,
+        state: kind === "reproduce" ? "reproducing" : "rejected",
+        updatedAt: at,
+        secondPass: {
+          wasState: current.state,
+          ...(current.reason === undefined ? {} : { wasReason: current.reason }),
+          kind,
+          beganAt: at,
+          callsAtStart: current.tirionCalls ?? 0,
+          ...(earlierAnswer === undefined ? {} : { earlierAnswer }),
+        },
+      };
+      delete next.reason;
+      delete next.failures;
+      return { ...l, bugs: { ...l.bugs, [key]: next } };
+    });
+  }
+
+  /**
+   * ONE second pass, in rank order, over the bugs of this night the first pass could not finish. The ledger holds when it started,
+   * its keys (fixed then) and, per bug, that its pass began and ended, each in one write: a kill at any point and a restart neither
+   * repeat a finished bug nor skip a pending one. A bug that was on when the kill came is finished by `#bugs` first.
+   */
+  async #secondPass(): Promise<void> {
+    let ledger = await this.#ledgerNow();
+    if (ledger.secondPass?.endedAt !== undefined) {
+      return;
+    }
+    if (ledger.secondPass === undefined) {
+      if (nightCapReason(ledger, this.#config, this.#ports.clock.now()) !== undefined) {
+        return;
+      }
+      const keys: BugKey[] = [];
+      for (const bug of [...ledger.backlog].sort((a, b) => a.rank - b.rank)) {
+        if ((await this.#secondPassKind(bug.key, ledger)) !== undefined) {
+          keys.push(bug.key);
+        }
+      }
+      const at = this.#now.toISOString();
+      ledger = await this.#ledger.update((l) => (l.secondPass !== undefined ? l : { ...l, secondPass: { startedAt: at, keys, ...(keys.length === 0 ? { endedAt: at } : {}) } }));
+    }
+    const started = ledger.secondPass;
+    if (started === undefined || started.endedAt !== undefined) {
+      return;
+    }
+    if (!readEvents(this.#events.file).some((event) => event.type === "secondpass.started")) {
+      this.#events.append("secondpass.started", { keys: started.keys });
+    }
+    let prepared: { readonly baseline: TestRun; readonly agent: ReturnType<typeof reviewerAgent> } | undefined;
+    for (const key of started.keys) {
+      this.#throwIfInterrupted();
+      ledger = await this.#ledgerNow();
+      let entry = ledger.bugs[key];
+      if (entry === undefined || entry.secondPass?.endedAt !== undefined) {
+        continue;
+      }
+      if (entry.secondPass === undefined) {
+        const reason = this.#deadlineReached ? "the night deadline passed while an outage was waited out" : nightCapReason(ledger, this.#config, this.#ports.clock.now());
+        if (reason !== undefined) {
+          logCapOnce(this.#events, "night", this.#redact(reason));
+          break;
+        }
+        const kind = await this.#secondPassKind(key, ledger);
+        if (kind === undefined) {
+          continue;
+        }
+        await this.#beginSecondPass(key, kind, ledger);
+        entry = (await this.#ledgerNow()).bugs[key];
+      }
+      if (entry?.secondPass === undefined) {
+        continue;
+      }
+      this.#announceSecondPassBug(key, entry);
+      if (!isTerminal(entry.state)) {
+        if (prepared === undefined) {
+          await this.#prepareTestBox(ledger);
+          const baseline = await this.#baselineRun(ledger);
+          if (!baseline.ok) {
+            return;
+          }
+          await this.#sonarBaseline(ledger);
+          prepared = { baseline, agent: reviewerAgent(this.#config.agents.model) };
+        }
+        if ((await this.#bug(key, prepared.baseline, prepared.agent)) === "deadline") {
+          this.#deadlineReached = true;
+          await this.#skipRemaining("the night deadline passed while an outage was waited out");
+          return;
+        }
+      }
+      const endedAt = this.#now.toISOString();
+      await this.#ledger.update((l) => {
+        const current = l.bugs[key];
+        return current?.secondPass === undefined || current.secondPass.endedAt !== undefined ? l : { ...l, bugs: { ...l.bugs, [key]: { ...current, secondPass: { ...current.secondPass, endedAt } } } };
+      });
+    }
+    ledger = await this.#ledgerNow();
+    const counts: Record<string, number> = {};
+    for (const key of started.keys) {
+      const state = ledger.bugs[key]?.secondPass === undefined ? undefined : ledger.bugs[key]?.state;
+      if (state !== undefined) {
+        counts[state] = (counts[state] ?? 0) + 1;
+      }
+    }
+    const endedAt = this.#now.toISOString();
+    await this.#ledger.update((l) => (l.secondPass === undefined || l.secondPass.endedAt !== undefined ? l : { ...l, secondPass: { ...l.secondPass, endedAt } }));
+    if (!readEvents(this.#events.file).some((event) => event.type === "secondpass.finished")) {
+      this.#events.append("secondpass.finished", { counts });
+    }
+  }
+
   // ---- phase bugs ----
 
   /** P0: the whole suite at the base commit, once per night, kept on disk (the proof of every bug is judged against it). */
@@ -753,12 +965,10 @@ class Night {
     return count;
   }
 
-  async #bug(key: BugKey, baseline: TestRun, reviewer: ReturnType<typeof reviewerAgent>): Promise<"done" | "deadline"> {
-    const dir = join(nightDir(this.#stateDir, this.#nightId), "bugs", key);
-    const checkpointFile = join(dir, "checkpoint.json");
-    const deps: BugDeps = {
+  #bugDeps(baseline: () => Promise<TestRun>, config: PbmConfig): BugDeps {
+    return {
       nightId: this.#nightId,
-      config: this.#config,
+      config,
       stateDir: this.#stateDir,
       ledger: this.#ledger,
       events: this.#events,
@@ -768,11 +978,20 @@ class Night {
       sonar: this.#ports.sonar,
       tirion: this.#ports.tirion,
       github: this.#ports.github,
-      baseline: () => Promise.resolve(baseline),
+      baseline,
       redact: this.#redact,
       secrets: () => secretValues(this.#env),
     };
-    const workflow = bugWorkflow(this.#config.night.maxFixAttempts, reviewer.spec);
+  }
+
+  async #bug(key: BugKey, baseline: TestRun, reviewer: ReturnType<typeof reviewerAgent>): Promise<"done" | "deadline"> {
+    const dir = join(nightDir(this.#stateDir, this.#nightId), "bugs", key);
+    const checkpointFile = join(dir, "checkpoint.json");
+    // A bug in its second pass has one more fix attempt (or the same again): caps.ts says exactly how many.
+    const attempts = perBugLimits((await this.#ledgerNow()).bugs[key] ?? {}, this.#config).attempts;
+    const config: PbmConfig = attempts === this.#config.night.maxFixAttempts ? this.#config : { ...this.#config, night: { ...this.#config.night, maxFixAttempts: attempts } };
+    const deps = this.#bugDeps(() => Promise.resolve(baseline), config);
+    const workflow = bugWorkflow(attempts, reviewer.spec);
     for (;;) {
       this.#throwIfInterrupted();
       mkdirSync(dir, { recursive: true });

@@ -5,12 +5,12 @@ import { BaselineNotGreenError } from "./errors.js";
 import { checkTestPatch, patchPaths } from "../proof/tamper.js";
 import { cleanText } from "../proof/vitest-json.js";
 import { compareCodeUnits } from "../util/compare.js";
-import { bugOf, logStep, settle } from "./context.js";
+import { bugOf, entryOf, logStep, settle } from "./context.js";
 import type { StepContext } from "./context.js";
 import { reproducerPrompt } from "./prompts.js";
 import { loadBugDisk, patchSha, reproduceInputs, tamperOf, writeRecord } from "./records.js";
 import type { ReproduceRecord } from "./records.js";
-import { produce } from "./tirion-call.js";
+import { askedReason, produce } from "./tirion-call.js";
 import { hashCanonical } from "../state/hash.js";
 
 /** What the `reproduce` step hands on (SPEC 5.2). */
@@ -35,6 +35,8 @@ function sameSet(a: readonly string[], b: readonly string[]): boolean {
   const right = [...new Set(b)].sort(compareCodeUnits);
   return left.length === right.length && left.every((value, i) => value === right[i]);
 }
+
+const ANSWER_KEPT_CHARS = 2000;
 
 const short = (error: unknown): string => (error instanceof Error ? error.message.slice(0, 160) : "unknown error");
 
@@ -63,22 +65,40 @@ export async function reproduceStep(ctx: StepContext): Promise<ReproduceOutput> 
   const { report } = bugOf(ledger, ctx.key);
   const baseSha = disk.baseSha;
   const worktree = ctx.layout.worktree("repro");
-  const outcome = await produce(ctx, {
-    role: "reproducer",
-    attempt: 0,
-    worktree,
-    patchFile: ctx.layout.testPatch,
-    prepare: () => ctx.git.freshWorktree(worktree, baseSha),
-    prompt: () => reproducerPrompt(report, ctx.config.target.testGlobs),
-    doneFile: ctx.layout.memo("tirion-reproducer"),
-    doneInputs: { ...(reproduceInputs(ctx, baseSha, disk.reportHash) as object), role: "reproducer" },
-  });
+  const second = entryOf(ledger, ctx.key).secondPass;
+  const secondNote = second?.kind === "reproduce" ? { answer: second.earlierAnswer } : undefined;
+  const run = (asked: { tool?: string } | undefined): ReturnType<typeof produce> =>
+    produce(ctx, {
+      role: "reproducer",
+      attempt: 0,
+      worktree,
+      patchFile: ctx.layout.testPatch,
+      prepare: () => ctx.git.freshWorktree(worktree, baseSha),
+      prompt: () =>
+        reproducerPrompt(report, ctx.config.target.testGlobs, {
+          ...(asked === undefined ? {} : { asked }),
+          ...(secondNote === undefined ? {} : { secondPass: secondNote.answer === undefined ? {} : { answer: secondNote.answer } }),
+        }),
+      doneFile: ctx.layout.memo("tirion-reproducer"),
+      doneInputs: { ...(reproduceInputs(ctx, baseSha, disk.reportHash) as object), role: "reproducer" },
+    });
+  let outcome = await run(undefined);
+  // A run stopped for asking a permission is no infrastructure failure: once more at once with a line of ours, then the bug ends.
+  if (outcome.kind === "done" && outcome.asked !== undefined) {
+    outcome = await run(outcome.asked);
+  }
 
   let record: ReproduceRecord;
   if (outcome.kind === "capped") {
     record = { reproduced: false, capped: true, reason: `a cap was hit before the reproducer could run: ${outcome.reason}` };
+  } else if (outcome.asked !== undefined) {
+    record = { reproduced: false, capped: false, reason: askedReason(outcome.asked) };
   } else {
     record = await judge(ctx, outcome.patch, baseSha);
+  }
+  if (outcome.kind === "done" && outcome.answer !== undefined && outcome.answer !== "") {
+    const kept = (ctx.redact?.(outcome.answer) ?? outcome.answer).slice(0, ANSWER_KEPT_CHARS);
+    record = { ...record, answer: kept };
   }
   if (!record.reproduced) {
     // A test patch that was not accepted is not left lying around next to the memo.

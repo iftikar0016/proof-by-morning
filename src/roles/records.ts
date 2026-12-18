@@ -35,7 +35,8 @@ const proofVerdict = z.strictObject({
   redOutput: z.string(),
   counts: z.strictObject({ baselinePassed: z.number(), afterPassed: z.number(), newTests: z.number() }),
 }) as unknown as z.ZodType<ProofVerdict>;
-const attemptNo = z.number().int().min(1).max(10);
+// 10 attempts at most, and one more in a second pass.
+const attemptNo = z.number().int().min(1).max(11);
 
 export const reproduceRecord = z.strictObject({
   reproduced: z.boolean(),
@@ -43,6 +44,8 @@ export const reproduceRecord = z.strictObject({
   reason: z.string(),
   testPatch: patchSig.optional(),
   redOutput: z.string().optional(),
+  /** The reproducer's final answer (outside text, redacted, at most 2000 characters): a second pass quotes it. */
+  answer: z.string().optional(),
 });
 export const fixRecord = z.strictObject({
   attempt: attemptNo,

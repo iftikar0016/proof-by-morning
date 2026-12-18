@@ -1,7 +1,7 @@
 import type { PbmConfig } from "../config/schema.js";
 import { logCapOnce, readEvents } from "../log/events.js";
 import { committedUsd } from "../agents/provider.js";
-import { remainingUsd } from "../night/caps.js";
+import { perBugLimits, remainingUsd } from "../night/caps.js";
 import type { PatchRef } from "../ports/git.js";
 import type { TirionRequest, TirionResult } from "../ports/tirion.js";
 import type { BugLedgerEntry, Ledger } from "../types.js";
@@ -106,6 +106,45 @@ export function describeTirionReason(result: Pick<TirionResult, "status" | "exit
   return said !== "" ? said : `exit code ${result.exitCode}`;
 }
 
+/** A tool name that is safe to say in a prompt and in the report: `[a-z0-9_-]`, at most 40 characters; anything else is left out. */
+export function safeToolName(name: string | undefined): string | undefined {
+  if (name === undefined || name === "" || name.length > 40) {
+    return undefined;
+  }
+  for (let i = 0; i < name.length; i += 1) {
+    const code = name.charCodeAt(i);
+    const ok = (code >= 48 && code <= 57) || (code >= 97 && code <= 122) || code === 95 || code === 45;
+    if (!ok) {
+      return undefined;
+    }
+  }
+  return name;
+}
+
+/** The run was stopped because it asked for a permission (`fail-on-ask`): not an infrastructure failure. `tool` is set only when stderr names a safe one. */
+export interface AskedPermission {
+  readonly tool?: string;
+}
+
+function askedPermission(result: Pick<TirionResult, "status" | "reason" | "stderrTail">): AskedPermission | undefined {
+  if (result.status !== "failed") {
+    return undefined;
+  }
+  const evidence = `${result.reason ?? ""}\n${result.stderrTail}`.toLowerCase();
+  if (!evidence.includes("permission") && !evidence.includes("approval")) {
+    return undefined;
+  }
+  const tool = safeToolName(permissionTool(result.stderrTail));
+  return tool === undefined ? {} : { tool };
+}
+
+export const ASKED_REASON = "Tirion asked for a tool it may not use";
+
+/** "Tirion asked for a tool it may not use (<name>)": the reason a bug ends with, or a fix attempt is lost with. */
+export function askedReason(asked: AskedPermission): string {
+  return `${ASKED_REASON}${asked.tool === undefined ? "" : ` (${asked.tool})`}`;
+}
+
 /** Tirion failed (not an outage) and left nothing to judge. Not a verdict about the bug: the bug-level failure of SPEC 9.3. */
 export class TirionFailedError extends Error {
   constructor(role: string, reason: string | undefined) {
@@ -125,10 +164,11 @@ export function tirionCapReason(ledger: Ledger, entry: BugLedgerEntry, config: P
   if (ledger.counters.tirionCalls >= config.tirion.maxCallsPerNight) {
     return `${ledger.counters.tirionCalls} of ${config.tirion.maxCallsPerNight} Tirion calls for the night are used`;
   }
-  if ((entry.tirionCalls ?? 0) >= config.tirion.maxCallsPerBug) {
-    return `${entry.tirionCalls ?? 0} of ${config.tirion.maxCallsPerBug} Tirion calls for this bug are used`;
+  const limits = perBugLimits(entry, config);
+  if ((entry.tirionCalls ?? 0) >= limits.calls) {
+    return `${entry.tirionCalls ?? 0} of ${limits.calls} Tirion calls for this bug are used`;
   }
-  if (entry.startedAt !== undefined && !(nowMs - Date.parse(entry.startedAt) < config.night.maxMinutesPerBug * 60_000)) {
+  if (limits.since !== undefined && !(nowMs - Date.parse(limits.since) < config.night.maxMinutesPerBug * 60_000)) {
     return `bug time cap: ${config.night.maxMinutesPerBug} minutes`;
   }
   const spent = committedUsd(ledger);
@@ -162,7 +202,16 @@ export interface TirionInfo {
 
 export type WorkOutcome =
   | { readonly kind: "capped"; readonly reason: string }
-  | { readonly kind: "done"; readonly patch: PatchRef; readonly tirion?: TirionInfo; readonly reused: boolean };
+  | {
+      readonly kind: "done";
+      readonly patch: PatchRef;
+      readonly tirion?: TirionInfo;
+      readonly reused: boolean;
+      /** Set when the run was stopped because it asked for a permission and left no change: the caller decides what that means. */
+      readonly asked?: AskedPermission;
+      /** Tirion's final answer (outside text), for a run that was made now. */
+      readonly answer?: string;
+    };
 
 function infoOf(result: TirionResult): TirionInfo {
   return { status: result.status, exitCode: result.exitCode, sessionId: result.sessionId, ...(result.costUsd === undefined ? {} : { costUsd: result.costUsd }) };
@@ -321,7 +370,11 @@ export async function produce(ctx: StepContext, spec: WorkSpec): Promise<WorkOut
   ctx.tirion.release?.(spec.worktree);
   const patch = await ctx.git.diffToPatch(spec.worktree, spec.patchFile);
   if (patch.files.length === 0 && result.status === "failed") {
-    throw new TirionFailedError(spec.role, reasonLine);
+    const asked = askedPermission(result);
+    if (asked === undefined) {
+      throw new TirionFailedError(spec.role, reasonLine);
+    }
+    return { kind: "done", patch, tirion: infoOf(result), reused: false, asked, answer: result.finalText.text };
   }
-  return { kind: "done", patch, tirion: infoOf(result), reused: false };
+  return { kind: "done", patch, tirion: infoOf(result), reused: false, answer: result.finalText.text };
 }

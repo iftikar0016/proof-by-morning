@@ -89,6 +89,8 @@ const night = z.strictObject({
   maxHours: positiveInt.default(8),
   maxMinutesPerBug: positiveInt.default(45),
   watch: z.boolean().default(false),
+  /** One more try, while on watch, at the bugs the first pass could not finish (SPEC 5.1). Only with `watch: true`. */
+  secondPass: z.boolean().default(true),
   watchMinutes: positiveInt.default(20),
 });
 
@@ -107,6 +109,23 @@ export function isPlainWord(text: string): boolean {
   return true;
 }
 
+/** Letters, digits, `_`, `-` and `*`: a tool name pattern for `--deny-tool`. One linear scan. */
+export function isToolPattern(text: string): boolean {
+  if (text.length === 0 || text.length > 64) {
+    return false;
+  }
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    const ok = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 45 || code === 42;
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const toolPattern = z.string().refine(isToolPattern, "must be a tool name pattern: letters, digits, '_', '-' or '*', up to 64 characters");
+
 const plainWord = z.string().refine(isPlainWord, "must be a plain word: letters, digits, '.', '_' or '-', up to 64 characters");
 
 const tirion = z.strictObject({
@@ -117,6 +136,8 @@ const tirion = z.strictObject({
   timeoutMinutes: positiveInt.default(15),
   maxCallsPerNight: positiveInt.default(60),
   maxCallsPerBug: positiveInt.default(6),
+  /** Tools Tirion may never use (each is passed as `--deny-tool`): under `fail-on-ask` an ask for one ends the run. */
+  denyTools: z.array(toolPattern).default(["web*"]),
   maxModelRequestsPerTurn: positiveInt.default(80),
   maxUsdPerCall: positiveNumber.default(2),
   home: nonEmptyString.default(".pbm/tirion-home"),
