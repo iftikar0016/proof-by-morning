@@ -988,10 +988,12 @@ class Night {
     const dir = join(nightDir(this.#stateDir, this.#nightId), "bugs", key);
     const checkpointFile = join(dir, "checkpoint.json");
     // A bug in its second pass has one more fix attempt (or the same again): caps.ts says exactly how many.
-    const attempts = perBugLimits((await this.#ledgerNow()).bugs[key] ?? {}, this.#config).attempts;
+    const entry = (await this.#ledgerNow()).bugs[key];
+    const attempts = perBugLimits(entry ?? {}, this.#config).attempts;
     const config: PbmConfig = attempts === this.#config.night.maxFixAttempts ? this.#config : { ...this.#config, night: { ...this.#config.night, maxFixAttempts: attempts } };
     const deps = this.#bugDeps(() => Promise.resolve(baseline), config);
-    const workflow = bugWorkflow(attempts, reviewer.spec);
+    // The second pass of a given-up bug is a new workflow run with one pass through fix, checks and verdict: its one more attempt.
+    const workflow = bugWorkflow(entry?.secondPass?.kind === "fix" ? 1 : attempts, reviewer.spec);
     for (;;) {
       this.#throwIfInterrupted();
       mkdirSync(dir, { recursive: true });
