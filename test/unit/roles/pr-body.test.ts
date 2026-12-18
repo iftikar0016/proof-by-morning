@@ -35,6 +35,22 @@ describe("the PR body", () => {
     expect(body.endsWith("Draft from Proof by Morning. Review before merging.")).toBe(true);
   });
 
+  it("in a fork night names the issue as code text, with no link, closing word or reference, and says it was not sent upstream", () => {
+    const body = boundedPrBody({ ...base, url: "https://github.com/cheeriojs/cheerio/issues/5410", fork: { targetRepo: "cheeriojs/cheerio", issue: 5410 } }, none);
+    expect(body).toContain("`cheeriojs/cheerio issue 5410`");
+    expect(body).toContain("This is a fork-only draft; it was not sent to the upstream project.");
+    expect(body).not.toContain("https://github.com/cheeriojs");
+    expect(body).not.toContain("cheerio#");
+    expect(body).not.toMatch(/\b(fixes|closes|resolves) #/i);
+    expect(body).not.toContain("#5410");
+  });
+
+  it("without a fork the body is as it was: the url, no fork line", () => {
+    const body = boundedPrBody(base, none);
+    expect(body).toContain("Bug report: https://github.com/o/r/issues/7");
+    expect(body).not.toContain("fork");
+  });
+
   it("cuts the red output to 40 lines and says so", () => {
     const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n");
     const body = buildPrBody({ ...base, redOutput: lines, budget: 10_000 });

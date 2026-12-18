@@ -5,6 +5,7 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { basename, dirname, join, resolve } from "node:path";
 import { GitError, PatchDoesNotApplyError } from "../ports/git.js";
 import type { GitPort, PatchRef } from "../ports/git.js";
+import { isPlainWord } from "../config/schema.js";
 import { atomicWriteFile } from "../state/atomic.js";
 import { compareCodeUnits } from "../util/compare.js";
 import { checkExecutableOverride, resolveSystemExecutable, SYSTEM_PATH } from "../util/executables.js";
@@ -76,6 +77,11 @@ export interface GitCliOptions {
   readonly credentials?: () => string | undefined;
   /** The repository the token may be sent to. Required with `credentials`. */
   readonly github?: { readonly owner: string; readonly repo: string };
+  /**
+   * A fork night: `pushBranch` and `remoteBranchSha` go to `https://github.com/<owner>/<repo>.git` of this repository, given to git as an
+   * explicit url, and never to the remote. No remote is added; the token is required and is sent only to that url.
+   */
+  readonly publishTo?: { readonly owner: string; readonly repo: string };
   /** Where `git-askpass.sh` is written (mode 0700, no token in it). Default: the folder that holds `worktreeRoot`; `.pbm` in a real run. */
   readonly helperDir?: string;
 }
@@ -266,6 +272,8 @@ export class GitCli implements GitPort {
   readonly #credentials: (() => string | undefined) | undefined;
   readonly #github: { readonly owner: string; readonly repo: string } | undefined;
   readonly #helperDir: string;
+  /** The explicit url of the publish repository, or undefined: the remote is used. */
+  readonly #publishUrl: string | undefined;
   /** `<clone>/.git/pbm-tmp`, set by the first `#guardClone`. */
   #tmp: string | undefined;
 
@@ -290,6 +298,11 @@ export class GitCli implements GitPort {
     if (options.credentials !== undefined && options.github === undefined) {
       throw new UnsafeGitInputError("credentials", "a token needs the owner and repository it may be sent to");
     }
+    const publishTo = options.publishTo;
+    if (publishTo !== undefined && !(isPlainWord(publishTo.owner) && isPlainWord(publishTo.repo))) {
+      throw new UnsafeGitInputError("publish repository", "the owner and the repository must be plain words");
+    }
+    this.#publishUrl = publishTo === undefined ? undefined : `https://github.com/${publishTo.owner}/${publishTo.repo}.git`;
     this.#credentials = options.credentials;
     this.#github = options.github;
     this.#helperDir = options.helperDir === undefined ? dirname(root) : assertAbsolutePath("helper folder", options.helperDir);
@@ -651,6 +664,10 @@ export class GitCli implements GitPort {
     assertSha(sha);
     const { dir, env } = await this.#trusted(worktree);
     const token = this.#token();
+    const publishUrl = this.#publishUrl;
+    if (publishUrl !== undefined) {
+      return this.#pushToPublish(publishUrl, token, dir, env, branch, sha);
+    }
     const first = await this.#assertRemote(true);
     if (token !== undefined) {
       this.#assertTokenUrl(first);
@@ -671,18 +688,34 @@ export class GitCli implements GitPort {
     return "pushed";
   }
 
+  /** A push to the publish repository by its explicit url: the remote is never asked and never named. A plain push, never forced. */
+  async #pushToPublish(url: string, token: string | undefined, dir: string, env: Readonly<Record<string, string>>, branch: string, sha: string): Promise<"pushed" | "already"> {
+    if (token === undefined) {
+      throw new UnsafeGitInputError("credentials", "a push to the publish repository needs the token");
+    }
+    if ((await this.remoteBranchSha(branch)) === sha) {
+      return "already";
+    }
+    await this.#withToken(token, dir, ["push", "--no-verify", "--", url, `${sha}:refs/heads/${branch}`], env);
+    return "pushed";
+  }
+
   async remoteBranchSha(branch: string): Promise<string | undefined> {
     assertBranchName(branch);
     const ref = `refs/heads/${branch}`;
     await this.#guardClone();
     const token = this.#token();
-    if (this.#localOnly || token !== undefined) {
+    const publishUrl = this.#publishUrl;
+    if (publishUrl !== undefined && token === undefined) {
+      throw new UnsafeGitInputError("credentials", "a listing of the publish repository needs the token");
+    }
+    if (publishUrl === undefined && (this.#localOnly || token !== undefined)) {
       const urls = await this.#assertRemote(false);
       if (token !== undefined) {
         this.#assertTokenUrl(urls);
       }
     }
-    const args = ["ls-remote", "--refs", "--", this.#remote, ref];
+    const args = ["ls-remote", "--refs", "--", publishUrl ?? this.#remote, ref];
     const listing = token === undefined ? await this.#text(this.#repoPath, args) : (await this.#withToken(token, this.#repoPath, args, {})).stdout.toString("utf8").trim();
     for (const line of listing.split("\n")) {
       const [sha, name] = line.split("\t");

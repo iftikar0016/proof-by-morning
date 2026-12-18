@@ -18,6 +18,8 @@ export interface GitHubRestOptions {
   readonly owner: string;
   readonly repo: string;
   readonly token?: string;
+  /** A fork night: pull requests, labels and their lookups go to this repository; `owner` and `repo` are still where issues are read. */
+  readonly publish?: { readonly owner: string; readonly repo: string };
   /** For tests only: a local server. Never read from the config or the environment. */
   readonly baseUrl?: string;
   readonly fetch?: typeof fetch;
@@ -72,15 +74,20 @@ export class GitHubRest implements GitHubPort {
   readonly #source: JsonSource;
   readonly #owner: string;
   readonly #repo: string;
+  readonly #issueOwner: string;
+  readonly #issueRepo: string;
   readonly #issuesPath: string;
   readonly #pullsPath: string;
   readonly #onLabelFailure: ((number: number, message: string) => void) | undefined;
 
   constructor(options: GitHubRestOptions) {
-    this.#owner = options.owner;
-    this.#repo = options.repo;
+    const pr = options.publish ?? options;
+    this.#owner = pr.owner;
+    this.#repo = pr.repo;
+    this.#issueOwner = options.owner;
+    this.#issueRepo = options.repo;
     this.#onLabelFailure = options.onLabelFailure;
-    this.#pullsPath = `/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/pulls`;
+    this.#pullsPath = `/repos/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/pulls`;
     this.#issuesPath = `/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/issues`;
     this.#source = {
       service: "GitHub",
@@ -106,6 +113,31 @@ export class GitHubRest implements GitHubPort {
       byKey.set(report.key, report);
     }
     return [...byKey.values()].sort(newestFirst).slice(0, q.max);
+  }
+
+  /**
+   * What stops a fork night from starting, one plain line each: the repository is not reachable with the token, the token cannot
+   * push to it, or its `baseBranch` does not exist. Asks GET repo and GET branch only.
+   */
+  async publishProblems(baseBranch: string): Promise<string[]> {
+    const name = `${this.#owner}/${this.#repo}`;
+    const repoPath = `/repos/${encodeURIComponent(this.#owner)}/${encodeURIComponent(this.#repo)}`;
+    let body: unknown;
+    try {
+      body = await getJson(this.#source, repoPath);
+    } catch {
+      return [`publish.github ${name} is not reachable with the token`];
+    }
+    const parsed = z.object({ permissions: z.object({ push: z.boolean().optional() }).optional() }).safeParse(body);
+    if (!parsed.success || parsed.data.permissions?.push !== true) {
+      return [`the token cannot push to publish.github ${name}`];
+    }
+    try {
+      await getJson(this.#source, `${repoPath}/branches/${encodeURIComponent(baseBranch)}`);
+    } catch {
+      return [`the base branch ${baseBranch} does not exist in publish.github ${name}`];
+    }
+    return [];
   }
 
   /**
@@ -268,7 +300,7 @@ export class GitHubRest implements GitHubPort {
     return {
       key: `gh-${issue.number}`,
       source: "github",
-      url: githubUrl(issue.html_url) ?? `https://github.com/${encodeURIComponent(this.#owner)}/${encodeURIComponent(this.#repo)}/issues/${issue.number}`,
+      url: githubUrl(issue.html_url) ?? `https://github.com/${encodeURIComponent(this.#issueOwner)}/${encodeURIComponent(this.#issueRepo)}/issues/${issue.number}`,
       title: { text: issue.title, untrusted: true },
       body: { text: truncate(issue.body ?? "", MAX_BODY_CHARS), untrusted: true },
       labels: issue.labels.map((label) => (typeof label === "string" ? label : label.name)),

@@ -10,6 +10,7 @@ import { loadBugDisk, recordHash, verdictInputs, writeRecord } from "../../src/r
 import { hashCanonical } from "../../src/state/hash.js";
 import { PublishRefusedError, publishStep } from "../../src/roles/reporter.js";
 import { TirionOutageError } from "../../src/roles/tirion-call.js";
+import type { GitPort } from "../../src/ports/git.js";
 import type { TirionPort, TirionResult } from "../../src/ports/tirion.js";
 import { BUG_WORKFLOW_ID, BUG_WORKFLOW_VERSION, bugTools, bugWorkflow } from "../../src/workflows/bug.js";
 import { createRunner, runOrResume } from "../../src/workflows/runner.js";
@@ -90,6 +91,61 @@ describe("the bug workflow with fake-tirion, the real git adapter and the real t
     const body = w.github.prs()[0]?.body ?? "";
     expect(body).toContain("| P5 | not checked | not checked: SonarQube is disabled in the config |");
     expect(body).not.toContain("| P5 | pass");
+  });
+
+  describe("a fork night (publish.github)", () => {
+    const FORK = { publish: { github: { owner: "me", repo: "r" } } };
+    const stub = (calls: string[], forkBase: () => string | undefined) => (real: GitPort): GitPort =>
+      new Proxy(real, {
+        get(target, prop) {
+          if (prop === "remoteBranchSha") {
+            return (branch: string) => {
+              calls.push(`ls ${branch}`);
+              return Promise.resolve(branch === "main" ? forkBase() : undefined);
+            };
+          }
+          if (prop === "pushBranch") {
+            return (_worktree: string, branch: string) => {
+              calls.push(`push ${branch}`);
+              return Promise.resolve("pushed" as const);
+            };
+          }
+          const value = Reflect.get(target, prop) as unknown;
+          return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+
+    it("publishes when the fork's base branch is at the base commit, and the body names the issue as text only", async () => {
+      const calls: string[] = [];
+      const forkBase: { sha?: string } = {};
+      const w = await harness.make(script("repro-then-fix.json"), { box: "real", config: FORK, wrapGit: stub(calls, () => forkBase.sha) });
+      forkBase.sha = w.base;
+      expect(terminalState((await w.run()).output)).toBe("published");
+      expect(calls).toEqual(["ls main", "ls pbm/gh-1", "push pbm/gh-1"]);
+      const body = w.github.prs()[0]?.body ?? "";
+      expect(body).toContain("`o/r issue 1`");
+      expect(body).toContain("This is a fork-only draft; it was not sent to the upstream project.");
+      expect(body).not.toContain("https://github.com/o/r/issues");
+      expect(body).not.toMatch(/(Fixes|Closes) #|o\/r#/);
+    });
+
+    it("skips with the state proven, not published when the fork's base branch is elsewhere, and pushes nothing", async () => {
+      const calls: string[] = [];
+      const w = await harness.make(script("repro-then-fix.json"), { box: "real", config: FORK, wrapGit: stub(calls, () => "b".repeat(40)) });
+      expect(terminalState((await w.run()).output)).toBe("publish_skipped_cap");
+      const entry = (await w.readLedger()).bugs[KEY];
+      expect(entry?.reason).toBe(`the fork's main is not at the base commit ${w.base.slice(0, 7)}: sync the fork`);
+      expect(calls).toEqual(["ls main"]);
+      expect(w.github.prs()).toHaveLength(0);
+    });
+
+    it("without publish.github the body keeps the issue link and the git adapter is asked about the branch only", async () => {
+      const calls: string[] = [];
+      const w = await harness.make(script("repro-then-fix.json"), { box: "real", wrapGit: stub(calls, () => undefined) });
+      expect(terminalState((await w.run()).output)).toBe("published");
+      expect(calls).toEqual(["ls pbm/gh-1", "push pbm/gh-1"]);
+      expect(w.github.prs()[0]?.body).not.toContain("fork-only");
+    });
   });
 
   it("fix-needs-two.json: published after attempt 2, and the fixer prompt of attempt 2 holds the verdict reason of attempt 1 inside a frame", async () => {

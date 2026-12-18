@@ -117,9 +117,25 @@ function provenAttempt(ctx: StepContext, disk: BugDisk): { readonly attempt: num
 
 const neutral = (text: string): string => cleanText(text).replaceAll("@", "＠");
 
-function prTitle(key: string, title: string): string {
-  const oneLine = neutral(title).replaceAll("`", "").replace(/\s+/g, " ").trim().slice(0, 60);
+function prTitle(key: string, title: string, fork: boolean): string {
+  const plain = neutral(title).replaceAll("`", "");
+  const oneLine = (fork ? plain.replaceAll("#", "＃") : plain).replace(/\s+/g, " ").trim().slice(0, 60);
   return `fix: ${key} ${oneLine}`.trim();
+}
+
+/** The number of a GitHub issue from the key `gh-<number>`; undefined for any other key. */
+function githubIssueNumber(key: string): number | undefined {
+  if (!key.startsWith("gh-")) {
+    return undefined;
+  }
+  const digits = key.slice(3);
+  for (let i = 0; i < digits.length; i += 1) {
+    const code = digits.charCodeAt(i);
+    if (code < 48 || code > 57) {
+      return undefined;
+    }
+  }
+  return digits === "" ? undefined : Number(digits);
 }
 
 /** The most a PR body may hold (GitHub's own limit is 65,536). The quoted text is cut inside its fence, never after it. */
@@ -188,8 +204,21 @@ export interface PrBodyInput {
   readonly redOutput: string;
   readonly attempt: number;
   readonly maxAttempts: number;
+  /**
+   * A fork night: the issue of the upstream project is named as text in code style, never as a link, a reference or a closing
+   * keyword, so GitHub makes no cross-reference on it; `issue` is the number of a GitHub issue.
+   */
+  readonly fork?: { readonly targetRepo: string; readonly issue: number | undefined };
   /** The most characters of quoted text; the caller lowers it until the whole body fits (the redaction can lengthen it). */
   readonly budget: number;
+}
+
+function bugReportLines(input: PrBodyInput): string[] {
+  const fork = input.fork;
+  if (fork === undefined || fork.issue === undefined) {
+    return [`Bug report: ${input.url}`];
+  }
+  return [`Bug report: \`${fork.targetRepo} issue ${fork.issue}\``, "", "This is a fork-only draft; it was not sent to the upstream project."];
 }
 
 /** The body of the draft PR: the marker first, then the sections of SPEC 6.4 in order. */
@@ -205,7 +234,7 @@ export function buildPrBody(input: PrBodyInput): string {
     "",
     "## What was wrong",
     "",
-    `Bug report: ${input.url}`,
+    ...bugReportLines(input),
     "",
     "## The new test, red before the fix",
     "",
@@ -290,6 +319,14 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
   if (ctx.config.publish.mode === "dry-run") {
     return skip("publish.mode is dry-run: the commit was built, nothing was pushed");
   }
+  const fork = ctx.config.publish.github;
+  if (fork !== undefined) {
+    // The pull request must hold only the fix: the fork's base branch has to be where this night started. Nothing is pushed to it, ever.
+    const forkBase = await ctx.git.remoteBranchSha(base.baseBranch);
+    if (forkBase !== disk.baseSha) {
+      return skip(`the fork's ${base.baseBranch} is not at the base commit ${disk.baseSha.slice(0, 7)}: sync the fork`);
+    }
+  }
 
   const marker = `<!-- pbm:key=${ctx.key} night=${ctx.nightId} -->`;
   const existing = await ctx.github.findOpenPrByHead(branch);
@@ -316,7 +353,7 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
       branch,
       base: base.baseBranch,
       // Redacted before it is cut and before `@` is changed, and once more after: a key is never cut in two first.
-      title: redact(prTitle(ctx.key, redact(bug.title.text))),
+      title: redact(prTitle(ctx.key, redact(bug.title.text), fork !== undefined)),
       body: boundedPrBody(
         {
           marker,
@@ -325,6 +362,7 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
           redOutput: proven.record.check.verdict.redOutput,
           attempt: proven.attempt,
           maxAttempts: ctx.config.night.maxFixAttempts,
+          ...(fork === undefined ? {} : { fork: { targetRepo: `${base.github.owner}/${base.github.repo}`, issue: githubIssueNumber(ctx.key) } }),
         },
         redact,
       ),

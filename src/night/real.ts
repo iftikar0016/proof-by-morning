@@ -137,6 +137,30 @@ async function originProblem(config: Pick<PbmConfig, "target">): Promise<string 
   return undefined;
 }
 
+/** A fork night in `draft-pr` mode: the fork is not the target, the token can push to it and its base branch exists. No call in `dry-run`. */
+async function publishProblems(config: PbmConfig, env: NodeJS.ProcessEnv, options: RealOptions): Promise<string[]> {
+  const fork = config.publish.github;
+  if (fork === undefined || config.publish.mode !== "draft-pr") {
+    return [];
+  }
+  const target = config.target.github;
+  if (`${fork.owner}/${fork.repo}`.toLowerCase() === `${target.owner}/${target.repo}`.toLowerCase()) {
+    return [`publish.github is the same repository as target.github: leave publish.github out`];
+  }
+  if (!isSet(env, "GITHUB_TOKEN")) {
+    return [];
+  }
+  const rest = new GitHubRest({
+    owner: target.owner,
+    repo: target.repo,
+    publish: fork,
+    token: valueOf(env, "GITHUB_TOKEN"),
+    ...(options.urls?.github === undefined ? {} : { baseUrl: options.urls.github }),
+    ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+  });
+  return rest.publishProblems(config.target.baseBranch);
+}
+
 function tirionCommandProblem(config: Pick<PbmConfig, "tirion">): string | undefined {
   const command = config.tirion.command;
   try {
@@ -164,6 +188,9 @@ export async function realProblems(config: PbmConfig, env: NodeJS.ProcessEnv, op
   const origin = await originProblem(config);
   if (origin !== undefined) {
     problems.push(origin);
+  }
+  for (const problem of await publishProblems(config, env, options)) {
+    problems.push(problem);
   }
   const settings = tirionSettingsProblem(config);
   if (settings !== undefined) {
@@ -253,6 +280,7 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
         worktreeRoot: join(request.stateDir, "worktrees"),
         helperDir: request.stateDir,
         github: { owner: config.target.github.owner, repo: config.target.github.repo },
+        ...(config.publish.github === undefined ? {} : { publishTo: config.publish.github }),
         // Asked at each push or listing; a dry run never has one, so it can never send it.
         credentials: () => (config.publish.mode === "draft-pr" ? githubToken : undefined),
       }),
@@ -271,6 +299,7 @@ export async function prepareRealPorts(config: PbmConfig, env: NodeJS.ProcessEnv
       github: new GitHubRest({
         owner: config.target.github.owner,
         repo: config.target.github.repo,
+        ...(config.publish.github === undefined ? {} : { publish: config.publish.github }),
         token: githubToken,
         onLabelFailure: (number, reason) => request.events.append("pr.label_failed", { number, reason: request.redact(reason) }),
         ...(options.urls?.github === undefined ? {} : { baseUrl: options.urls.github }),

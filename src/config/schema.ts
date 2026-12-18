@@ -188,6 +188,8 @@ const sandbox = z.strictObject({
 const publish = z.strictObject({
   mode: z.enum(["draft-pr", "dry-run"]).default("draft-pr"),
   label: nonEmptyString.default("proof-by-morning"),
+  /** A night on someone else's project: the branch and the draft PRs go to this fork; issues are still read from `target.github`. */
+  github: z.strictObject({ owner: nonEmptyString, repo: nonEmptyString }).optional(),
 });
 
 const paths = z.strictObject({

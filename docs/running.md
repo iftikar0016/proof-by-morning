@@ -151,6 +151,21 @@ Save as `~/Library/LaunchAgents/com.example.proof-by-morning.plist`, change the 
 
 cron has a short `PATH`: put the line `PATH=/usr/local/bin:/usr/bin:/bin` above it, with the folder of `node` and `docker` in it.
 
+## Working on someone else's project
+
+A night must never push to, or open a pull request in, a project that is not yours. Fork it, and set `publish.github` to the fork next to `target.github`, which stays the project whose issues are read:
+
+```json
+"target": { "repoPath": "/home/me/cheerio", "github": { "owner": "cheeriojs", "repo": "cheerio" } },
+"publish": { "mode": "draft-pr", "github": { "owner": "me", "repo": "cheerio" } }
+```
+
+- The clone's `origin` stays the upstream project. Nothing is pushed to it; the branch `pbm/<bug key>` goes to the fork, and the draft pull request is opened inside the fork, from that branch to the fork's own base branch.
+- `GITHUB_TOKEN` is a fine-grained token limited to the fork, with Contents and Pull requests read and write. Reading public issues of the upstream project needs no right on it.
+- Keep the fork's base branch in step with the upstream one before a night. If it is not at the commit the night started from, the fix is proven but not published (the report says: sync the fork).
+- The pull request body names the upstream issue as plain text, so the upstream project gets no notification, and says the draft was not sent to it.
+- `pbm run` refuses to start (exit 1) in `draft-pr` mode when the fork cannot be reached with the token, the token cannot push to it, it is the same repository as `target.github`, or its base branch does not exist.
+
 ## Playing the made-up demo night
 
 `test/fixtures/events/city-demo.jsonl` is a made-up night: its events were written by hand to show every state of the screen (12 bugs, every colour, a pause because the model API is down, a kill and a resume, three draft PRs and an end). It is not the log of a real run; those are in `runs/`. To play it, put it in a night folder and start the city with `--replay`:

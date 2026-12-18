@@ -853,6 +853,8 @@ Attempt numbers are derived from disk, never from a counter in memory, so a re-r
 | Question draft | `runs/<id>/questions/<bugKey>.md` | none needed | Overwritten with identical content. |
 | Issue comment | none: never posted in v1 | | |
 
+In a fork night (`publish.github`, section 8) the same three rules hold for the publish repository, `ls-remote` and `push` take its explicit url instead of `origin`, and before the cap is looked at the fork's base branch must be at the night's base commit (else `publish_skipped_cap`, reason "sync the fork").
+
 Order inside `publish`: check cap → build commit → check remote branch → push → find or open PR → atomic ledger write. Every step before the ledger write is safe to repeat.
 
 ### 6.5 Startup and resume algorithm (`pbm run`)
@@ -1056,9 +1058,12 @@ One file, `pbm.config.json` at the working directory (or `--config <path>`), val
   "outage": { "budgetMinutes": 20, "pauseMinutes": 5 },   // 9.3: retry window per call; pause between health checks
   "sandbox": { "tests": "docker", "image": "node:22-bookworm-slim", "memory": "2g", "cpus": 2, "testTimeoutMinutes": 10 },
   "publish": { "mode": "draft-pr", "label": "proof-by-morning" },   // "dry-run": everything except push and PR
+  // optional, for someone else's project: "publish": { ..., "github": { "owner": "me", "repo": "cheerio" } }  (a fork; see below)
   "paths": { "state": ".pbm", "runs": "runs" }
 }
 ```
+
+**`publish.github` (a night on someone else's project).** Optional `{ owner, repo }`. Absent, everything is as above. Present, everything that is read (issues, the clone, its `origin`) still comes from `target.github`, and nothing is ever written there: the branch `pbm/<bug key>` is pushed to the `publish.github` repository and the draft PR is opened inside that repository, from its branch `pbm/<bug key>` to its own `target.baseBranch` (`head` names no other owner, so never a PR across repositories). The label, the marker, the lookup of an existing PR and the cap `night.maxDraftPrs` apply to the publish repository. `origin` of the clone stays `target.github` as checked today; `GitCli` is built with `publishTo` and then `pushBranch` and `remoteBranchSha` give git the explicit url `https://github.com/<owner>/<repo>.git` of the publish repository (never `origin`, no remote is added, the same askpass handling of the token, no credentials in a url) and refuse without the token. The PR body does not notify the upstream project: the issue is given as text in code style (`<target owner>/<target repo> issue <N>`) with the line "This is a fork-only draft; it was not sent to the upstream project.", never `Fixes #N`, `owner/repo#N` or an issue url; the title has no `#`. Start checks (`pbm run`, exit 1, a plain line each) in `draft-pr` mode only: the publish repository is not reachable with the token; the token cannot push to it; it is the same repository as `target.github` (leave `publish.github` out); its `target.baseBranch` does not exist. In `dry-run` none of these calls is made. If the fork's base branch is not at the night's base commit, nothing is pushed to it, ever, and `publish` ends the bug `publish_skipped_cap` with the reason "the fork's <branch> is not at the base commit <short sha>: sync the fork", so a PR's diff is only the fix. The report says once, near the top: "Pull requests were opened in <owner>/<repo>, a fork; nothing was sent to <target owner>/<target repo>."
 
 `--fake` mode (tests, CI, demos without keys) swaps every port for its fake from `src/fakes/`: fake Tirion is `test/fixtures/fake-tirion`, the agents' model is a scripted `functionModel` stub, GitHub and SonarQube are file-backed, the test box runs locally. `--fake` requires `publish.mode` to be `dry-run` or the fake GitHub.
 

@@ -54,12 +54,18 @@ export function reportWorkflow(reporter: OmegaAgentLike): AgentWorkflow {
   }).workflow;
 }
 
+/** A fork night (`publish.github`): where the pull requests went and the project that was not written to. */
+function forkOf(config: PbmConfig): { readonly fork?: { readonly publish: string; readonly target: string } } {
+  const fork = config.publish.github;
+  return fork === undefined ? {} : { fork: { publish: `${fork.owner}/${fork.repo}`, target: `${config.target.github.owner}/${config.target.github.repo}` } };
+}
+
 async function loadFacts(deps: ReportDeps): Promise<ReportFacts> {
   const ledger = await deps.ledger.load(deps.nightId);
   if (ledger === undefined) {
     throw new Error(`night ${deps.nightId} has no ledger`);
   }
-  return buildFacts(ledger, readEvents(eventsFile(deps.config, deps.nightId)), deps.config.paths.state, { sonarDisabled: ledger.mode === "real" && !deps.config.sources.sonar.enabled, testCommand: deps.config.target.testCommand });
+  return buildFacts(ledger, readEvents(eventsFile(deps.config, deps.nightId)), deps.config.paths.state, { sonarDisabled: ledger.mode === "real" && !deps.config.sources.sonar.enabled, testCommand: deps.config.target.testCommand, ...forkOf(deps.config) });
 }
 
 /** The reporter's answer as far as it can be used: the summary, and the question bodies by bug key. Anything else is the template. */

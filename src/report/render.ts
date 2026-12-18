@@ -88,6 +88,8 @@ export interface ReportFacts {
   readonly warnings: readonly string[];
   /** SonarQube is off in the config: rule P5 was not checked for any fix. */
   readonly sonarDisabled: boolean;
+  /** A fork night (`publish.github`): where the pull requests were opened, and the project nothing was sent to. */
+  readonly fork?: { readonly publish: string; readonly target: string };
   /** A night that kept watch (`night.watch`): for how long, how many times it looked, and the bugs that came in. */
   readonly watch?: { readonly ms: number; readonly checks: number; readonly added: readonly { readonly key: BugKey; readonly title: string }[] };
 }
@@ -177,7 +179,7 @@ function proofFactsOf(proof: ProofEvent): ProofFacts {
   };
 }
 
-export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string, options: { readonly sonarDisabled?: boolean; readonly testCommand?: readonly string[] } = {}): ReportFacts {
+export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir?: string, options: { readonly sonarDisabled?: boolean; readonly testCommand?: readonly string[]; readonly fork?: { readonly publish: string; readonly target: string } } = {}): ReportFacts {
   const proofs = new Map<string, ProofEvent[]>();
   const capDetails: CapFact[] = [];
   const pauses: PauseFact[] = [];
@@ -280,6 +282,7 @@ export function buildFacts(ledger: Ledger, events: readonly PbmEvent[], stateDir
     unreproduced,
     warnings,
     sonarDisabled: options.sonarDisabled === true,
+    ...(options.fork === undefined ? {} : { fork: options.fork }),
     ...(watched === undefined
       ? {}
       : {
@@ -440,6 +443,9 @@ export function renderReport(facts: ReportFacts, options: ReportOptions): string
   lines.push(`**Result: ${proven} of ${facts.bugs.length} bugs proven fixed, ${facts.prs} draft PR(s) opened${facts.stopped === undefined ? "" : "; the night was stopped"}${facts.capDetails.length > 0 ? `; ${facts.capDetails.length} cap(s) hit` : ""}.**`, "");
   if (facts.fake) {
     lines.push("> **This was a fake run.** Tirion, the model, GitHub and SonarQube were stand-ins from this repository; no real code was changed and no real pull request exists.", "");
+  }
+  if (facts.fork !== undefined) {
+    lines.push(`Pull requests were opened in ${neutral(facts.fork.publish)}, a fork; nothing was sent to ${neutral(facts.fork.target)}.`, "");
   }
   for (const warning of facts.warnings) {
     lines.push(`> **Warning:** ${inlineCode(warning, 400)}`, "");
