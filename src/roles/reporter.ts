@@ -3,6 +3,7 @@ import { logCapOnce, readEvents } from "../log/events.js";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { holdsSecret, redact as redactPatterns } from "../log/redact.js";
+import { defuseReferences } from "./references.js";
 import { ruleLabel } from "../proof/rules.js";
 import { parsePatch } from "../proof/patch.js";
 import { cleanText } from "../proof/vitest-json.js";
@@ -119,10 +120,48 @@ function provenAttempt(ctx: StepContext, disk: BugDisk): { readonly attempt: num
 
 const neutral = (text: string): string => cleanText(text).replaceAll("@", "＠");
 
-function prTitle(key: string, title: string, fork: boolean): string {
-  const plain = neutral(title).replaceAll("`", "");
-  const oneLine = (fork ? plain.replaceAll("#", "＃") : plain).replace(/\s+/g, " ").trim().slice(0, 60);
-  return `fix: ${key} ${oneLine}`.trim();
+function prTitle(key: string, title: string, fork: { readonly issue: number | undefined } | undefined): string {
+  const oneLine = neutral(title).replaceAll("`", "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (fork === undefined) {
+    return `fix: ${key} ${oneLine}`.trim();
+  }
+  const tag = fork.issue === undefined ? `\`${key.replaceAll("`", "")}\`` : `issue ${fork.issue}`;
+  return `fix: ${oneLine} (${tag})`;
+}
+
+export interface PublishTextsInput extends Omit<PrBodyInput, "budget" | "fork" | "title" | "marker"> {
+  readonly key: string;
+  readonly nightId: string;
+  readonly marker: string;
+  /** The issue title as the reporter wrote it. */
+  readonly title: string;
+  /** A fork night: the project the issue belongs to. */
+  readonly fork?: { readonly targetRepo: string };
+  readonly redact: (text: string) => string;
+}
+
+/**
+ * The commit message, the PR title and the PR body. In a fork night each is passed whole through `defuseReferences`, so no text
+ * GitHub reads as a reference reaches the upstream project, whatever its origin. The commit message holds nothing from outside.
+ */
+export function publishTexts(input: PublishTextsInput): { readonly message: string; readonly title: string; readonly body: string } {
+  const issue = githubIssueNumber(input.key);
+  const { key, nightId, redact, title, fork, ...rest } = input;
+  if (fork === undefined) {
+    return {
+      message: `fix: ${key}\n\nProof by Morning draft fix for ${key} (night ${nightId}). The bug report is linked in the pull request.`,
+      title: redact(prTitle(key, redact(title), undefined)),
+      body: boundedPrBody({ ...rest, title: redact(title) }, redact),
+    };
+  }
+  const defused = (text: string): string => defuseReferences(redact(text));
+  const what = issue === undefined ? key : `issue ${issue} of ${fork.targetRepo}`;
+  const message = defuseReferences(`fix: ${issue === undefined ? key : `issue ${issue}`}\n\nProof by Morning draft fix for ${what} (night ${nightId}). The bug report is linked in the pull request.`, { markdown: false });
+  return {
+    message,
+    title: defuseReferences(redact(prTitle(key, redact(title), { issue }))),
+    body: boundedPrBody({ ...rest, title: redact(title), fork: { targetRepo: fork.targetRepo, issue } }, defused),
+  };
 }
 
 /** The number of a GitHub issue from the key `gh-<number>`; undefined for any other key. */
@@ -323,8 +362,23 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
   await ctx.git.applyPatch(worktree, ctx.layout.fixPatch(proven.attempt));
   // The commit message holds nothing that comes from outside (no issue title): the same night builds the same sha after a
   // restart whatever secrets the environment holds then, and nothing can be redacted out of a commit once it is made.
-  const message = `fix: ${ctx.key}\n\nProof by Morning draft fix for ${ctx.key} (night ${ctx.nightId}). The bug report is linked in the pull request.`;
-  const sha = await ctx.git.commit(worktree, message, ledger.startedAt);
+  const fork = ctx.config.publish.github;
+  const marker = `<!-- pbm:key=${ctx.key} night=${ctx.nightId} -->`;
+  const texts = publishTexts({
+    key: ctx.key,
+    nightId: ctx.nightId,
+    marker,
+    url: report.url,
+    rules: proven.record.check.verdict.rules,
+    redOutput: proven.record.check.verdict.redOutput,
+    title: bug.title.text,
+    files: fixFiles(readFileSync(ctx.layout.fixPatch(proven.attempt), "utf8")),
+    attempt: proven.attempt,
+    maxAttempts: ctx.config.night.maxFixAttempts,
+    ...(fork === undefined ? {} : { fork: { targetRepo: `${base.github.owner}/${base.github.repo}` } }),
+    redact,
+  });
+  const sha = await ctx.git.commit(worktree, texts.message, ledger.startedAt);
   // The commit was built from the files read a moment ago; they must still be the ones the proof was made for.
   if (patchSha(ctx.layout.testPatch) !== proven.testSha || patchSha(ctx.layout.fixPatch(proven.attempt)) !== proven.fixSha) {
     throw new PublishRefusedError("a patch file changed while the commit was being built");
@@ -332,7 +386,6 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
   if (ctx.config.publish.mode === "dry-run") {
     return skip("publish.mode is dry-run: the commit was built, nothing was pushed");
   }
-  const fork = ctx.config.publish.github;
   if (fork !== undefined) {
     // The pull request must hold only the fix: the fork's base branch has to be where this night started. Nothing is pushed to it, ever.
     const forkBase = await ctx.git.remoteBranchSha(base.baseBranch);
@@ -341,7 +394,6 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
     }
   }
 
-  const marker = `<!-- pbm:key=${ctx.key} night=${ctx.nightId} -->`;
   const existing = await ctx.github.findOpenPrByHead(branch);
   let pr: { number: number; url: string; headSha: string } | undefined;
   if (existing !== undefined) {
@@ -365,22 +417,8 @@ export async function publishStep(ctx: StepContext): Promise<TerminalOutput> {
     const opened = await ctx.github.openDraftPr({
       branch,
       base: base.baseBranch,
-      // Redacted before it is cut and before `@` is changed, and once more after: a key is never cut in two first.
-      title: redact(prTitle(ctx.key, redact(bug.title.text), fork !== undefined)),
-      body: boundedPrBody(
-        {
-          marker,
-          url: report.url,
-          rules: proven.record.check.verdict.rules,
-          redOutput: proven.record.check.verdict.redOutput,
-          title: redact(bug.title.text),
-          files: fixFiles(readFileSync(ctx.layout.fixPatch(proven.attempt), "utf8")),
-          attempt: proven.attempt,
-          maxAttempts: ctx.config.night.maxFixAttempts,
-          ...(fork === undefined ? {} : { fork: { targetRepo: `${base.github.owner}/${base.github.repo}`, issue: githubIssueNumber(ctx.key) } }),
-        },
-        redact,
-      ),
+      title: texts.title,
+      body: texts.body,
       labels: [ctx.config.publish.label],
       headSha: sha,
     });
