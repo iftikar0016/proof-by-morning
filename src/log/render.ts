@@ -1,6 +1,12 @@
 // The human log (SPEC 10.1): one line per event, for a person reading `run.log` at 7 in the morning. Pure; never throws.
 
-import { leftOutText } from "../roles/drafts.js";
+/**
+ * "2 bug(s) left out: a draft pull request from an earlier night is still open". It lives here, not in roles/, because this file is
+ * also served to the city page, which can load only itself, city/state.js and types.js: this file must import nothing at run time.
+ */
+export function leftOutText(count: number): string {
+  return `${count} bug(s) left out: a draft pull request from an earlier night is still open`;
+}
 
 export interface RenderOptions {
   /** IANA time zone of the time column; the machine's own when absent (tests give one). */

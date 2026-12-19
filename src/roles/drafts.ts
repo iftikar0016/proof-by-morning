@@ -8,11 +8,6 @@ export interface LeftOut {
   readonly url: string;
 }
 
-/** "2 bug(s) left out: a draft pull request from an earlier night is still open". */
-export function leftOutText(count: number): string {
-  return `${count} bug(s) left out: a draft pull request from an earlier night is still open`;
-}
-
 /** The marker `publish` writes first in the body of a pull request, up to the space before `night=`. */
 function markerFor(key: string): string {
   return `<!-- pbm:key=${key} `;

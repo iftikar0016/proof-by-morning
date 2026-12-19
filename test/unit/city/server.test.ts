@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -344,5 +344,25 @@ describe("city server: replay", () => {
     const w = world();
     await expect(startCityServer({ runsDir: w.runs, port: 0, night: "absent", replay: 2 })).rejects.toThrow(/no events\.jsonl to replay/);
     await expect(startCityServer({ runsDir: w.runs, stateDir: w.state, port: 0, replay: 2 })).rejects.toThrow(/no events\.jsonl to replay/);
+  });
+});
+
+describe("the modules the city page loads", () => {
+  // The page can fetch only the files the server routes: city/state.js, types.js and log/render.js. A run-time import of
+  // anything else in one of them leaves the page blank (seen once: log/render.ts imported from roles/).
+  it("import at run time only each other", () => {
+    const served = new Map([["src/city/state.ts", "city"], ["src/types.ts", "."], ["src/log/render.ts", "log"]]);
+    const allowed = new Set(["src/city/state", "src/types", "src/log/render"]);
+    for (const [file, dir] of served) {
+      const text = readFileSync(join(process.cwd(), file), "utf8");
+      for (const line of text.split("\n")) {
+        if (!line.startsWith("import ") || line.startsWith("import type ")) {
+          continue;
+        }
+        const from = line.slice(line.lastIndexOf(" from ") + 7, line.lastIndexOf('"'));
+        const target = join("src", dir, from).replace(".js", "");
+        expect(allowed.has(target), `${file} imports ${from} at run time, which the city server does not serve`).toBe(true);
+      }
+    }
   });
 });

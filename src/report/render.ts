@@ -3,7 +3,7 @@
 // wrote is shown only in two ways: inside a code span or fence (nothing in it is rendered as markup, a link, a heading or a
 // mention), or not at all.
 import { reservedAgentUsd, reservedTirionUsd } from "../agents/provider.js";
-import { leftOutText } from "../roles/drafts.js";
+import { leftOutText } from "../log/render.js";
 import type { LeftOut } from "../roles/drafts.js";
 import { P5_DISABLED_DETAIL } from "../proof/rules.js";
 import { cleanText } from "../proof/vitest-json.js";
