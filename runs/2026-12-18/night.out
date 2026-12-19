@@ -1,0 +1,6 @@
+app/scripts/night.sh: line 223: 10487 Killed: 9               node --env-file="$ENVFILE" "$CLI" "$@" > "$OUT" 2>&1
+night.sh: pbm run ended with exit code 137; starting it again in 60 s (a restart is a resume)
+night 2026-12-18: phase done
+27 bug(s): 8 given up, 9 could not reproduce, 5 proven and published, 4 proven, not published, 1 fix disputed
+Second pass: 17 bugs, 0 newly proven.
+report: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/morning-report.md

@@ -45,6 +45,18 @@ node dist/cli/pbm.js city --config pbm.config.example.json --night demo --replay
 
 Open the address it prints. The page says at the top that it is a replay of a made-up night.
 
+## A real night
+
+[`runs/2026-12-18/`](runs/2026-12-18/) is an unedited night on [cheerio](https://github.com/cheeriojs/cheerio)'s open issues, run unattended on a laptop with this repository at commit `b6cffee`.
+
+- **Length:** 21:55 to 04:05 IST, 6 h 09 min.
+- **Result:** 10 of 27 bugs proven fixed. 5 were opened as draft pull requests in a fork ([iftikar0016/cheerio](https://github.com/iftikar0016/cheerio/pulls)), 4 were held back by the cap of 5 per night, and 1 passed the checks but was disputed by the reviewer. 8 were given up and 9 got no failing test. Nothing was sent to cheerio itself.
+- **Kill:** at 22:45 a timer script killed the program with `kill -9` ([`kill.log`](runs/2026-12-18/kill.log)). `scripts/night.sh` started it again and it resumed after 1 min 08 s without redoing the 22 finished bugs.
+- **Cost:** $0.58, with Claude Haiku 5.5 for Tirion and the agents.
+- **What it did not do:** the SonarQube check (P5) was off, because cheerio is not a project in our SonarQube organization. The second pass went over 17 bugs and proved none of them. From 23:04 the night was on watch and found no new reports.
+
+Read [`morning-report.md`](runs/2026-12-18/morning-report.md) first, then [`run.log`](runs/2026-12-18/run.log). To watch the night as a city: `npm run build`, then `node dist/cli/pbm.js city --config pbm.config.example.json --night 2026-12-18 --replay 120`.
+
 ## Run it on your repository
 
 The real services (GitHub, SonarQube Cloud, Docker, Tirion and the Anthropic API) are connected. [`docs/running.md`](docs/running.md) has every detail: the exact rights of each key, the images to pull, the exit codes, launchd and cron.

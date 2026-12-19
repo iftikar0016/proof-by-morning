@@ -1,0 +1,9 @@
+waiting for 21:54 (now 21:53)
+start Fri Dec 18 21:54:02 IST 2026
+upstream 1cc073f4 fork 1cc073f
+made   /private/tmp/claude-501/s/621614777022/scratchpad/final/state/tirion-home (mode 0700)
+made   /private/tmp/claude-501/s/621614777022/scratchpad/final/state/tirion-home/config (mode 0700)
+made   /private/tmp/claude-501/s/621614777022/scratchpad/final/state/tirion-home/home (mode 0700)
+wrote  /private/tmp/claude-501/s/621614777022/scratchpad/final/state/tirion-home/config/user-settings.toml (mode 0600): model claude-haiku-5-5, effort high
+Tirion reads its provider key from the environment variable PBM_TIRION_PROVIDER_KEY; nothing was read from or copied out of ~/.tirion.
+night.sh exit 0 at Sat Dec 19 04:05:13 IST 2026

@@ -1,0 +1,2332 @@
+21:55:25  -         night           night started (real run), deadline 04:05:00, at most 40 bugs
+21:55:40  -         night           still running
+21:55:41  -         triage-agent    triage-agent answered (1 request, $0.0025)
+21:55:41  -         triage          triage ranked 27 bugs, 14 reports put last (8 elsewhere, 3 feature, 2 question, 1 spam); 10 bug(s) left out: a draft pull request from an earlier night is still open
+21:55:55  -         night           still running
+21:56:10  -         night           still running
+21:56:25  -         night           still running
+21:56:40  -         night           still running
+21:56:55  -         night           still running
+21:57:04  gh-5636   reproduce       reproduce started
+21:57:04  gh-5636   bug             waiting its turn -> looking for the bug
+21:57:04  gh-5636   reproducer      Tirion started
+21:57:10  -         night           still running, on gh-5636, at reproduce
+21:57:25  -         night           still running, on gh-5636, at reproduce
+21:57:40  -         night           still running, on gh-5636, at reproduce
+21:57:44  gh-5636   reproducer      Tirion finished ($0.0077, exit 1)
+21:57:47  gh-5636   bug             looking for the bug -> bug shown by a test
+21:57:47  gh-5636   reproduce       tests fail as the report says: bug reproduced
+21:57:47  gh-5636   fix a1          fix started
+21:57:47  gh-5636   bug a1          bug shown by a test -> being fixed
+21:57:47  gh-5636   fixer a1        Tirion started
+21:57:55  -         night           still running, on gh-5636, at fix
+21:58:10  -         night           still running, on gh-5636, at fix
+21:58:25  -         night           still running, on gh-5636, at fix
+21:58:40  -         night           still running, on gh-5636, at fix
+21:58:55  -         night           still running, on gh-5636, at fix
+21:59:10  -         night           still running, on gh-5636, at fix
+21:59:15  gh-5636   fixer a1        Tirion finished ($0.0129, exit 1)
+21:59:15  gh-5636   fix a1          fix ready: 1 file changed
+21:59:15  gh-5636   skeptic a1      skeptic started
+21:59:15  gh-5636   bug a1          being fixed -> fix being checked
+21:59:25  -         night           still running, on gh-5636, at skeptic
+21:59:26  gh-5636   skeptic a1      REJECTED at P3: P3: something else broke: 1 test(s) fail after the fix, for example src/api/forms.spec.ts > $(...) .serializeArray () : should leave out controls that name another form
+21:59:26  gh-5636   skeptic a1      skeptic finished
+21:59:26  gh-5636   verdict a1      verdict started
+21:59:26  gh-5636   bug a1          fix being checked -> fix rejected: P3: something else broke: 1 test(s) fail after the fix, for example src/api/forms.spec.ts > $(...) .serializeArray () : should leave out controls that name another form
+21:59:26  gh-5636   verdict a1      verdict: not accepted
+21:59:26  gh-5636   fix a2          fix started
+21:59:26  gh-5636   bug a2          fix rejected -> being fixed
+21:59:26  gh-5636   fixer a2        Tirion started
+21:59:40  -         night           still running, on gh-5636, at fix
+21:59:55  -         night           still running, on gh-5636, at fix
+22:00:10  -         night           still running, on gh-5636, at fix
+22:00:25  -         night           still running, on gh-5636, at fix
+22:00:40  -         night           still running, on gh-5636, at fix
+22:00:55  -         night           still running, on gh-5636, at fix
+22:01:10  -         night           still running, on gh-5636, at fix
+22:01:11  gh-5636   fixer a2        Tirion finished ($0.0164, exit 1)
+22:01:11  gh-5636   fix a2          fix ready: 1 file changed
+22:01:11  gh-5636   skeptic a2      skeptic started
+22:01:11  gh-5636   bug a2          being fixed -> fix being checked
+22:01:21  gh-5636   skeptic a2      REJECTED at P3: P3: something else broke: 1 test(s) fail after the fix, for example src/api/forms.spec.ts > $(...) .serializeArray () : should leave out controls that name another form
+22:01:21  gh-5636   skeptic a2      skeptic finished
+22:01:21  gh-5636   verdict a2      verdict started
+22:01:21  gh-5636   bug a2          fix being checked -> fix rejected: P3: something else broke: 1 test(s) fail after the fix, for example src/api/forms.spec.ts > $(...) .serializeArray () : should leave out controls that name another form
+22:01:21  gh-5636   verdict a2      verdict: not accepted
+22:01:21  gh-5636   giveup          giveup started
+22:01:21  gh-5636   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P3: something else broke: 1 test(s) fail after the fix, for example src/api/forms.spec.ts > $(...) .serializeArray () : should leave out controls that name another form
+22:01:21  gh-5636   giveup          giveup finished: given up
+22:01:21  gh-5709   reproduce       reproduce started
+22:01:21  gh-5709   bug             waiting its turn -> looking for the bug
+22:01:21  gh-5709   reproducer      Tirion started
+22:01:25  -         night           still running, on gh-5709, at reproduce
+22:01:40  -         night           still running, on gh-5709, at reproduce
+22:01:54  gh-5709   reproducer      Tirion finished ($0.0055, exit 1)
+22:01:55  -         night           still running, on gh-5709, at reproduce
+22:01:56  gh-5709   bug             looking for the bug -> bug shown by a test
+22:01:56  gh-5709   reproduce       tests fail as the report says: bug reproduced
+22:01:56  gh-5709   fix a1          fix started
+22:01:56  gh-5709   bug a1          bug shown by a test -> being fixed
+22:01:56  gh-5709   fixer a1        Tirion started
+22:02:10  -         night           still running, on gh-5709, at fix
+22:02:25  -         night           still running, on gh-5709, at fix
+22:02:40  -         night           still running, on gh-5709, at fix
+22:02:55  -         night           still running, on gh-5709, at fix
+22:03:06  gh-5709   fixer a1        Tirion finished ($0.0114, exit 1)
+22:03:07  gh-5709   fix a1          fix ready: 0 files changed
+22:03:07  gh-5709   skeptic a1      skeptic started
+22:03:07  gh-5709   bug a1          being fixed -> fix being checked
+22:03:07  gh-5709   skeptic a1      REJECTED at P4: P4: fix is empty
+22:03:07  gh-5709   skeptic a1      skeptic finished
+22:03:07  gh-5709   verdict a1      verdict started
+22:03:07  gh-5709   bug a1          fix being checked -> fix rejected: P4: fix is empty
+22:03:07  gh-5709   verdict a1      verdict: not accepted
+22:03:07  gh-5709   fix a2          fix started
+22:03:07  gh-5709   bug a2          fix rejected -> being fixed
+22:03:07  gh-5709   fixer a2        Tirion started
+22:03:10  -         night           still running, on gh-5709, at fix
+22:03:25  -         night           still running, on gh-5709, at fix
+22:03:40  -         night           still running, on gh-5709, at fix
+22:03:55  -         night           still running, on gh-5709, at fix
+22:04:10  -         night           still running, on gh-5709, at fix
+22:04:25  -         night           still running, on gh-5709, at fix
+22:04:40  -         night           still running, on gh-5709, at fix
+22:04:55  -         night           still running, on gh-5709, at fix
+22:05:10  -         night           still running, on gh-5709, at fix
+22:05:25  -         night           still running, on gh-5709, at fix
+22:05:40  -         night           still running, on gh-5709, at fix
+22:05:45  gh-5709   fixer a2        Tirion finished ($0.0136, exit 1)
+22:05:45  gh-5709   fix a2          fix ready: 1 file changed
+22:05:45  gh-5709   skeptic a2      skeptic started
+22:05:45  gh-5709   bug a2          being fixed -> fix being checked
+22:05:55  -         night           still running, on gh-5709, at skeptic
+22:05:56  gh-5709   skeptic a2      REJECTED at P2: P2: not green after the fix: src/api/manipulation-leaf-targets.spec.ts > before and after with text and comment targets before() calls the callback for text nodes with the node as this, the index, and undefined html is failed
+22:05:56  gh-5709   skeptic a2      skeptic finished
+22:05:56  gh-5709   verdict a2      verdict started
+22:05:56  gh-5709   bug a2          fix being checked -> fix rejected: P2: not green after the fix: src/api/manipulation-leaf-targets.spec.ts > before and after with text and comment targets before() calls the callback for text nodes with the node as this, the index, and undefined html is failed
+22:05:56  gh-5709   verdict a2      verdict: not accepted
+22:05:56  gh-5709   giveup          giveup started
+22:05:56  gh-5709   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P2: not green after the fix: src/api/manipulation-leaf-targets.spec.ts > before and after with text and comment targets before() calls the callback for text nodes with the node as this, the index, and undefined html is failed
+22:05:56  gh-5709   giveup          giveup finished: given up
+22:05:56  gh-5676   reproduce       reproduce started
+22:05:56  gh-5676   bug             waiting its turn -> looking for the bug
+22:05:56  gh-5676   reproducer      Tirion started
+22:06:10  -         night           still running, on gh-5676, at reproduce
+22:06:25  -         night           still running, on gh-5676, at reproduce
+22:06:33  gh-5676   reproducer      Tirion finished ($0.0071, exit 1)
+22:06:36  gh-5676   bug             looking for the bug -> bug shown by a test
+22:06:36  gh-5676   reproduce       tests fail as the report says: bug reproduced
+22:06:36  gh-5676   fix a1          fix started
+22:06:36  gh-5676   bug a1          bug shown by a test -> being fixed
+22:06:36  gh-5676   fixer a1        Tirion started
+22:06:40  -         night           still running, on gh-5676, at fix
+22:06:55  -         night           still running, on gh-5676, at fix
+22:07:10  -         night           still running, on gh-5676, at fix
+22:07:25  -         night           still running, on gh-5676, at fix
+22:07:40  -         night           still running, on gh-5676, at fix
+22:07:55  -         night           still running, on gh-5676, at fix
+22:08:10  gh-5676   fixer a1        Tirion finished ($0.0158, exit 1)
+22:08:10  gh-5676   fix a1          fix ready: 1 file changed
+22:08:10  gh-5676   skeptic a1      skeptic started
+22:08:10  gh-5676   bug a1          being fixed -> fix being checked
+22:08:10  -         night           still running, on gh-5676, at skeptic
+22:08:21  gh-5676   skeptic a1      REJECTED at P3: P3: something else broke: 1 test(s) fail after the fix, for example src/api/traversing.spec.ts > $(...) .prevUntil (function) : should reset the index for each starting element
+22:08:21  gh-5676   skeptic a1      skeptic finished
+22:08:21  gh-5676   verdict a1      verdict started
+22:08:21  gh-5676   bug a1          fix being checked -> fix rejected: P3: something else broke: 1 test(s) fail after the fix, for example src/api/traversing.spec.ts > $(...) .prevUntil (function) : should reset the index for each starting element
+22:08:21  gh-5676   verdict a1      verdict: not accepted
+22:08:21  gh-5676   fix a2          fix started
+22:08:21  gh-5676   bug a2          fix rejected -> being fixed
+22:08:21  gh-5676   fixer a2        Tirion started
+22:08:25  -         night           still running, on gh-5676, at fix
+22:08:40  -         night           still running, on gh-5676, at fix
+22:08:55  -         night           still running, on gh-5676, at fix
+22:09:10  -         night           still running, on gh-5676, at fix
+22:09:25  -         night           still running, on gh-5676, at fix
+22:09:40  -         night           still running, on gh-5676, at fix
+22:09:55  -         night           still running, on gh-5676, at fix
+22:10:10  -         night           still running, on gh-5676, at fix
+22:10:19  gh-5676   fixer a2        Tirion finished ($0.0212, exit 1)
+22:10:19  gh-5676   fix a2          fix ready: 1 file changed
+22:10:20  gh-5676   skeptic a2      skeptic started
+22:10:20  gh-5676   bug a2          being fixed -> fix being checked
+22:10:25  -         night           still running, on gh-5676, at skeptic
+22:10:30  gh-5676   skeptic a2      REJECTED at P2: P2: not green after the fix: the run after the fix is not usable: the test command exited 1 but the report says it passed
+22:10:30  gh-5676   skeptic a2      skeptic finished
+22:10:30  gh-5676   verdict a2      verdict started
+22:10:30  gh-5676   bug a2          fix being checked -> fix rejected: P2: not green after the fix: the run after the fix is not usable: the test command exited 1 but the report says it passed
+22:10:30  gh-5676   verdict a2      verdict: not accepted
+22:10:30  gh-5676   giveup          giveup started
+22:10:30  gh-5676   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P2: not green after the fix: the run after the fix is not usable: the test command exited 1 but the report says it passed
+22:10:30  gh-5676   giveup          giveup finished: given up
+22:10:30  gh-5368   reproduce       reproduce started
+22:10:30  gh-5368   bug             waiting its turn -> looking for the bug
+22:10:30  gh-5368   reproducer      Tirion started
+22:10:40  -         night           still running, on gh-5368, at reproduce
+22:10:55  -         night           still running, on gh-5368, at reproduce
+22:11:10  gh-5368   reproducer      Tirion finished ($0.0068, exit 0)
+22:11:10  -         night           still running, on gh-5368, at reproduce
+22:11:10  gh-5368   reproduce       could not reproduce the bug
+22:11:10  gh-5368   question        question started
+22:11:10  gh-5368   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:11:10  gh-5368   question        question finished: could not reproduce
+22:11:10  gh-5610   reproduce       reproduce started
+22:11:10  gh-5610   bug             waiting its turn -> looking for the bug
+22:11:11  gh-5610   reproducer      Tirion started
+22:11:25  -         night           still running, on gh-5610, at reproduce
+22:11:40  -         night           still running, on gh-5610, at reproduce
+22:11:41  gh-5610   reproducer      Tirion finished ($0.0049, exit 1)
+22:11:44  gh-5610   bug             looking for the bug -> bug shown by a test
+22:11:44  gh-5610   reproduce       tests fail as the report says: bug reproduced
+22:11:44  gh-5610   fix a1          fix started
+22:11:44  gh-5610   bug a1          bug shown by a test -> being fixed
+22:11:44  gh-5610   fixer a1        Tirion started
+22:11:55  -         night           still running, on gh-5610, at fix
+22:12:10  -         night           still running, on gh-5610, at fix
+22:12:25  -         night           still running, on gh-5610, at fix
+22:12:38  gh-5610   fixer a1        Tirion ended: failed (exit 1, $0.0095): stopped: it asked for a permission (tool: shell)
+22:12:38  gh-5610   fix a1          fix ready: 1 file changed
+22:12:38  gh-5610   skeptic a1      skeptic started
+22:12:38  gh-5610   bug a1          being fixed -> fix being checked
+22:12:40  -         night           still running, on gh-5610, at skeptic
+22:12:48  gh-5610   skeptic a1      REJECTED at P2: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:12:48  gh-5610   skeptic a1      skeptic finished
+22:12:48  gh-5610   verdict a1      verdict started
+22:12:48  gh-5610   bug a1          fix being checked -> fix rejected: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:12:48  gh-5610   verdict a1      verdict: not accepted
+22:12:48  gh-5610   fix a2          fix started
+22:12:48  gh-5610   bug a2          fix rejected -> being fixed
+22:12:48  gh-5610   fixer a2        Tirion started
+22:12:55  -         night           still running, on gh-5610, at fix
+22:13:10  -         night           still running, on gh-5610, at fix
+22:13:25  -         night           still running, on gh-5610, at fix
+22:13:40  -         night           still running, on gh-5610, at fix
+22:13:47  gh-5610   fixer a2        Tirion finished ($0.0091, exit 1)
+22:13:47  gh-5610   fix a2          fix ready: 1 file changed
+22:13:47  gh-5610   skeptic a2      skeptic started
+22:13:47  gh-5610   bug a2          being fixed -> fix being checked
+22:13:55  -         night           still running, on gh-5610, at skeptic
+22:13:57  gh-5610   skeptic a2      REJECTED at P2: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:13:57  gh-5610   skeptic a2      skeptic finished
+22:13:57  gh-5610   verdict a2      verdict started
+22:13:57  gh-5610   bug a2          fix being checked -> fix rejected: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:13:57  gh-5610   verdict a2      verdict: not accepted
+22:13:57  gh-5610   giveup          giveup started
+22:13:57  gh-5610   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:13:57  gh-5610   giveup          giveup finished: given up
+22:13:57  gh-5622   reproduce       reproduce started
+22:13:57  gh-5622   bug             waiting its turn -> looking for the bug
+22:13:58  gh-5622   reproducer      Tirion started
+22:14:10  -         night           still running, on gh-5622, at reproduce
+22:14:25  -         night           still running, on gh-5622, at reproduce
+22:14:37  gh-5622   reproducer      Tirion finished ($0.0071, exit 1)
+22:14:40  gh-5622   bug             looking for the bug -> bug shown by a test
+22:14:40  gh-5622   reproduce       tests fail as the report says: bug reproduced
+22:14:40  gh-5622   fix a1          fix started
+22:14:40  gh-5622   bug a1          bug shown by a test -> being fixed
+22:14:40  gh-5622   fixer a1        Tirion started
+22:14:40  -         night           still running, on gh-5622, at fix
+22:14:55  -         night           still running, on gh-5622, at fix
+22:15:10  -         night           still running, on gh-5622, at fix
+22:15:22  gh-5622   fixer a1        Tirion finished ($0.0066, exit 0)
+22:15:22  gh-5622   fix a1          fix ready: 1 file changed
+22:15:22  gh-5622   skeptic a1      skeptic started
+22:15:22  gh-5622   bug a1          being fixed -> fix being checked
+22:15:25  -         night           still running, on gh-5622, at skeptic
+22:15:39  gh-5622   skeptic a1      PROVEN: all six checks passed
+22:15:39  gh-5622   skeptic a1      skeptic finished
+22:15:40  -         night           still running, on gh-5622
+22:15:44  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0007)
+22:15:44  gh-5622   verdict a1      verdict started
+22:15:44  gh-5622   reviewer a1     reviewer found nothing against the fix
+22:15:45  gh-5622   bug a1          fix being checked -> proven
+22:15:45  gh-5622   verdict a1      verdict: accepted
+22:15:45  gh-5622   publish         publish started
+22:15:55  gh-5622   publish a1      draft PR #11 opened: https://github.com/iftikar0016/cheerio/pull/11
+22:15:55  gh-5622   bug a1          proven -> proven and published
+22:15:55  gh-5622   publish         publish finished: proven and published
+22:15:55  gh-5867   reproduce       reproduce started
+22:15:55  gh-5867   bug             waiting its turn -> looking for the bug
+22:15:55  gh-5867   reproducer      Tirion started
+22:15:55  -         night           still running, on gh-5867, at reproduce
+22:16:10  -         night           still running, on gh-5867, at reproduce
+22:16:25  -         night           still running, on gh-5867, at reproduce
+22:16:26  gh-5867   reproducer      Tirion finished ($0.0054, exit 1)
+22:16:28  gh-5867   bug             looking for the bug -> bug shown by a test
+22:16:28  gh-5867   reproduce       tests fail as the report says: bug reproduced
+22:16:28  gh-5867   fix a1          fix started
+22:16:28  gh-5867   bug a1          bug shown by a test -> being fixed
+22:16:29  gh-5867   fixer a1        Tirion started
+22:16:40  -         night           still running, on gh-5867, at fix
+22:16:55  -         night           still running, on gh-5867, at fix
+22:17:07  gh-5867   fixer a1        Tirion finished ($0.0054, exit 0)
+22:17:08  gh-5867   fix a1          fix ready: 1 file changed
+22:17:08  gh-5867   skeptic a1      skeptic started
+22:17:08  gh-5867   bug a1          being fixed -> fix being checked
+22:17:10  -         night           still running, on gh-5867, at skeptic
+22:17:25  gh-5867   skeptic a1      PROVEN: all six checks passed
+22:17:25  gh-5867   skeptic a1      skeptic finished
+22:17:25  -         night           still running, on gh-5867
+22:17:28  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0006)
+22:17:28  gh-5867   verdict a1      verdict started
+22:17:28  gh-5867   reviewer a1     reviewer found nothing against the fix
+22:17:28  gh-5867   bug a1          fix being checked -> proven
+22:17:28  gh-5867   verdict a1      verdict: accepted
+22:17:28  gh-5867   publish         publish started
+22:17:38  gh-5867   publish a1      draft PR #12 opened: https://github.com/iftikar0016/cheerio/pull/12
+22:17:38  gh-5867   bug a1          proven -> proven and published
+22:17:38  gh-5867   publish         publish finished: proven and published
+22:17:39  gh-5759   reproduce       reproduce started
+22:17:39  gh-5759   bug             waiting its turn -> looking for the bug
+22:17:39  gh-5759   reproducer      Tirion started
+22:17:40  -         night           still running, on gh-5759, at reproduce
+22:17:55  -         night           still running, on gh-5759, at reproduce
+22:18:10  -         night           still running, on gh-5759, at reproduce
+22:18:13  gh-5759   reproducer      Tirion finished ($0.0065, exit 1)
+22:18:17  gh-5759   bug             looking for the bug -> bug shown by a test
+22:18:17  gh-5759   reproduce       tests fail as the report says: bug reproduced
+22:18:17  gh-5759   fix a1          fix started
+22:18:17  gh-5759   bug a1          bug shown by a test -> being fixed
+22:18:17  gh-5759   fixer a1        Tirion started
+22:18:25  -         night           still running, on gh-5759, at fix
+22:18:40  -         night           still running, on gh-5759, at fix
+22:18:55  -         night           still running, on gh-5759, at fix
+22:19:09  gh-5759   fixer a1        Tirion finished ($0.0081, exit 0)
+22:19:09  gh-5759   fix a1          fix ready: 1 file changed
+22:19:09  gh-5759   skeptic a1      skeptic started
+22:19:09  gh-5759   bug a1          being fixed -> fix being checked
+22:19:10  -         night           still running, on gh-5759, at skeptic
+22:19:25  -         night           still running, on gh-5759, at skeptic
+22:19:27  gh-5759   skeptic a1      PROVEN: all six checks passed
+22:19:27  gh-5759   skeptic a1      skeptic finished
+22:19:32  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0007)
+22:19:32  gh-5759   verdict a1      verdict started
+22:19:32  gh-5759   reviewer a1     reviewer found nothing against the fix
+22:19:32  gh-5759   bug a1          fix being checked -> proven
+22:19:32  gh-5759   verdict a1      verdict: accepted
+22:19:32  gh-5759   publish         publish started
+22:19:40  -         night           still running, on gh-5759, at publish
+22:19:41  gh-5759   publish a1      draft PR #13 opened: https://github.com/iftikar0016/cheerio/pull/13
+22:19:41  gh-5759   bug a1          proven -> proven and published
+22:19:41  gh-5759   publish         publish finished: proven and published
+22:19:41  gh-4395   reproduce       reproduce started
+22:19:41  gh-4395   bug             waiting its turn -> looking for the bug
+22:19:41  gh-4395   reproducer      Tirion started
+22:19:55  -         night           still running, on gh-4395, at reproduce
+22:20:10  -         night           still running, on gh-4395, at reproduce
+22:20:14  gh-4395   reproducer      Tirion finished ($0.0063, exit 1)
+22:20:17  gh-4395   bug             looking for the bug -> bug shown by a test
+22:20:17  gh-4395   reproduce       tests fail as the report says: bug reproduced
+22:20:18  gh-4395   fix a1          fix started
+22:20:18  gh-4395   bug a1          bug shown by a test -> being fixed
+22:20:18  gh-4395   fixer a1        Tirion started
+22:20:25  -         night           still running, on gh-4395, at fix
+22:20:40  -         night           still running, on gh-4395, at fix
+22:20:55  -         night           still running, on gh-4395, at fix
+22:21:10  -         night           still running, on gh-4395, at fix
+22:21:25  -         night           still running, on gh-4395, at fix
+22:21:40  -         night           still running, on gh-4395, at fix
+22:21:55  -         night           still running, on gh-4395, at fix
+22:22:02  gh-4395   fixer a1        Tirion finished ($0.0178, exit 0)
+22:22:02  gh-4395   fix a1          fix ready: 2 files changed
+22:22:02  gh-4395   skeptic a1      skeptic started
+22:22:02  gh-4395   bug a1          being fixed -> fix being checked
+22:22:10  -         night           still running, on gh-4395, at skeptic
+22:22:19  gh-4395   skeptic a1      PROVEN: all six checks passed
+22:22:19  gh-4395   skeptic a1      skeptic finished
+22:22:24  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0009)
+22:22:25  gh-4395   verdict a1      verdict started
+22:22:25  gh-4395   reviewer a1     reviewer found nothing against the fix
+22:22:25  gh-4395   bug a1          fix being checked -> proven
+22:22:25  gh-4395   verdict a1      verdict: accepted
+22:22:25  gh-4395   publish         publish started
+22:22:25  -         night           still running, on gh-4395, at publish
+22:22:34  gh-4395   publish a1      draft PR #14 opened: https://github.com/iftikar0016/cheerio/pull/14
+22:22:34  gh-4395   bug a1          proven -> proven and published
+22:22:34  gh-4395   publish         publish finished: proven and published
+22:22:34  gh-5624   reproduce       reproduce started
+22:22:34  gh-5624   bug             waiting its turn -> looking for the bug
+22:22:34  gh-5624   reproducer      Tirion started
+22:22:40  -         night           still running, on gh-5624, at reproduce
+22:22:55  -         night           still running, on gh-5624, at reproduce
+22:23:10  -         night           still running, on gh-5624, at reproduce
+22:23:14  gh-5624   reproducer      Tirion finished ($0.0069, exit 1)
+22:23:18  gh-5624   bug             looking for the bug -> bug shown by a test
+22:23:18  gh-5624   reproduce       tests fail as the report says: bug reproduced
+22:23:18  gh-5624   fix a1          fix started
+22:23:18  gh-5624   bug a1          bug shown by a test -> being fixed
+22:23:18  gh-5624   fixer a1        Tirion started
+22:23:25  -         night           still running, on gh-5624, at fix
+22:23:40  -         night           still running, on gh-5624, at fix
+22:23:55  -         night           still running, on gh-5624, at fix
+22:24:10  -         night           still running, on gh-5624, at fix
+22:24:18  gh-5624   fixer a1        Tirion finished ($0.0102, exit 0)
+22:24:18  gh-5624   fix a1          fix ready: 1 file changed
+22:24:18  gh-5624   skeptic a1      skeptic started
+22:24:18  gh-5624   bug a1          being fixed -> fix being checked
+22:24:25  -         night           still running, on gh-5624, at skeptic
+22:24:35  gh-5624   skeptic a1      PROVEN: all six checks passed
+22:24:35  gh-5624   skeptic a1      skeptic finished
+22:24:39  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0006)
+22:24:39  gh-5624   verdict a1      verdict started
+22:24:39  gh-5624   reviewer a1     reviewer found nothing against the fix
+22:24:39  gh-5624   bug a1          fix being checked -> proven
+22:24:39  gh-5624   verdict a1      verdict: accepted
+22:24:39  gh-5624   publish         publish started
+22:24:40  -         night           still running, on gh-5624, at publish
+22:24:49  gh-5624   publish a1      draft PR #15 opened: https://github.com/iftikar0016/cheerio/pull/15
+22:24:49  gh-5624   bug a1          proven -> proven and published
+22:24:49  gh-5624   publish         publish finished: proven and published
+22:24:49  gh-581    reproduce       reproduce started
+22:24:49  gh-581    bug             waiting its turn -> looking for the bug
+22:24:49  gh-581    reproducer      Tirion started
+22:24:55  -         night           still running, on gh-581, at reproduce
+22:25:11  gh-581    reproducer      Tirion finished ($0.0040, exit 1)
+22:25:11  -         night           still running, on gh-581, at reproduce
+22:25:13  gh-581    bug             looking for the bug -> bug shown by a test
+22:25:13  gh-581    reproduce       tests fail as the report says: bug reproduced
+22:25:13  gh-581    fix a1          fix started
+22:25:13  gh-581    bug a1          bug shown by a test -> being fixed
+22:25:13  gh-581    fixer a1        Tirion started
+22:25:26  -         night           still running, on gh-581, at fix
+22:25:41  -         night           still running, on gh-581, at fix
+22:25:56  -         night           still running, on gh-581, at fix
+22:26:03  gh-581    fixer a1        Tirion finished ($0.0066, exit 0)
+22:26:03  gh-581    fix a1          fix ready: 1 file changed
+22:26:03  gh-581    skeptic a1      skeptic started
+22:26:03  gh-581    bug a1          being fixed -> fix being checked
+22:26:11  -         night           still running, on gh-581, at skeptic
+22:26:20  gh-581    skeptic a1      PROVEN: all six checks passed
+22:26:20  gh-581    skeptic a1      skeptic finished
+22:26:23  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0004)
+22:26:23  gh-581    verdict a1      verdict started
+22:26:23  gh-581    reviewer a1     reviewer found nothing against the fix
+22:26:23  gh-581    bug a1          fix being checked -> proven
+22:26:23  gh-581    verdict a1      verdict: accepted
+22:26:23  gh-581    publish         publish started
+22:26:25  gh-581    night           cap reached: night.maxDraftPrs: the night already opened 5 draft PRs
+22:26:25  gh-581    bug a1          proven -> proven, not published: the night already opened 5 draft PRs
+22:26:25  gh-581    publish         publish finished: proven, not published
+22:26:25  gh-5257   reproduce       reproduce started
+22:26:25  gh-5257   bug             waiting its turn -> looking for the bug
+22:26:25  gh-5257   reproducer      Tirion started
+22:26:26  -         night           still running, on gh-5257, at reproduce
+22:26:41  -         night           still running, on gh-5257, at reproduce
+22:26:53  gh-5257   reproducer      Tirion finished ($0.0047, exit 1)
+22:26:55  gh-5257   bug             looking for the bug -> bug shown by a test
+22:26:55  gh-5257   reproduce       tests fail as the report says: bug reproduced
+22:26:55  gh-5257   fix a1          fix started
+22:26:55  gh-5257   bug a1          bug shown by a test -> being fixed
+22:26:56  gh-5257   fixer a1        Tirion started
+22:26:56  -         night           still running, on gh-5257, at fix
+22:27:11  -         night           still running, on gh-5257, at fix
+22:27:20  gh-5257   fixer a1        Tirion finished ($0.0039, exit 0)
+22:27:20  gh-5257   fix a1          fix ready: 1 file changed
+22:27:20  gh-5257   skeptic a1      skeptic started
+22:27:20  gh-5257   bug a1          being fixed -> fix being checked
+22:27:26  -         night           still running, on gh-5257, at skeptic
+22:27:37  gh-5257   skeptic a1      PROVEN: all six checks passed
+22:27:37  gh-5257   skeptic a1      skeptic finished
+22:27:40  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0005)
+22:27:40  gh-5257   verdict a1      verdict started
+22:27:40  gh-5257   reviewer a1     reviewer found nothing against the fix
+22:27:40  gh-5257   bug a1          fix being checked -> proven
+22:27:40  gh-5257   verdict a1      verdict: accepted
+22:27:40  gh-5257   publish         publish started
+22:27:41  -         night           still running, on gh-5257, at publish
+22:27:42  gh-5257   bug a1          proven -> proven, not published: the night already opened 5 draft PRs
+22:27:42  gh-5257   publish         publish finished: proven, not published
+22:27:42  gh-5742   reproduce       reproduce started
+22:27:42  gh-5742   bug             waiting its turn -> looking for the bug
+22:27:42  gh-5742   reproducer      Tirion started
+22:27:56  -         night           still running, on gh-5742, at reproduce
+22:28:11  -         night           still running, on gh-5742, at reproduce
+22:28:26  -         night           still running, on gh-5742, at reproduce
+22:28:41  -         night           still running, on gh-5742, at reproduce
+22:28:56  -         night           still running, on gh-5742, at reproduce
+22:28:59  gh-5742   reproducer      Tirion finished ($0.0118, exit 1)
+22:29:02  gh-5742   bug             looking for the bug -> bug shown by a test
+22:29:02  gh-5742   reproduce       tests fail as the report says: bug reproduced
+22:29:02  gh-5742   fix a1          fix started
+22:29:02  gh-5742   bug a1          bug shown by a test -> being fixed
+22:29:02  gh-5742   fixer a1        Tirion started
+22:29:11  -         night           still running, on gh-5742, at fix
+22:29:26  -         night           still running, on gh-5742, at fix
+22:29:41  -         night           still running, on gh-5742, at fix
+22:29:56  -         night           still running, on gh-5742, at fix
+22:30:03  gh-5742   fixer a1        Tirion finished ($0.0082, exit 0)
+22:30:03  gh-5742   fix a1          fix ready: 1 file changed
+22:30:03  gh-5742   skeptic a1      skeptic started
+22:30:03  gh-5742   bug a1          being fixed -> fix being checked
+22:30:11  -         night           still running, on gh-5742, at skeptic
+22:30:19  gh-5742   skeptic a1      PROVEN: all six checks passed
+22:30:19  gh-5742   skeptic a1      skeptic finished
+22:30:24  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0008)
+22:30:24  gh-5742   verdict a1      verdict started
+22:30:25  gh-5742   reviewer a1     reviewer found nothing against the fix
+22:30:25  gh-5742   bug a1          fix being checked -> proven
+22:30:25  gh-5742   verdict a1      verdict: accepted
+22:30:25  gh-5742   publish         publish started
+22:30:26  -         night           still running, on gh-5742, at publish
+22:30:27  gh-5742   bug a1          proven -> proven, not published: the night already opened 5 draft PRs
+22:30:27  gh-5742   publish         publish finished: proven, not published
+22:30:27  gh-4005   reproduce       reproduce started
+22:30:27  gh-4005   bug             waiting its turn -> looking for the bug
+22:30:27  gh-4005   reproducer      Tirion started
+22:30:41  -         night           still running, on gh-4005, at reproduce
+22:30:56  -         night           still running, on gh-4005, at reproduce
+22:31:11  -         night           still running, on gh-4005, at reproduce
+22:31:26  -         night           still running, on gh-4005, at reproduce
+22:31:41  -         night           still running, on gh-4005, at reproduce
+22:31:52  gh-4005   reproducer      Tirion finished ($0.0136, exit 1)
+22:31:55  gh-4005   bug             looking for the bug -> bug shown by a test
+22:31:55  gh-4005   reproduce       tests fail as the report says: bug reproduced
+22:31:55  gh-4005   fix a1          fix started
+22:31:55  gh-4005   bug a1          bug shown by a test -> being fixed
+22:31:55  gh-4005   fixer a1        Tirion started
+22:31:56  -         night           still running, on gh-4005, at fix
+22:32:11  -         night           still running, on gh-4005, at fix
+22:32:26  -         night           still running, on gh-4005, at fix
+22:32:41  -         night           still running, on gh-4005, at fix
+22:32:46  gh-4005   fixer a1        Tirion finished ($0.0089, exit 1)
+22:32:46  gh-4005   fix a1          fix ready: 0 files changed
+22:32:46  gh-4005   skeptic a1      skeptic started
+22:32:46  gh-4005   bug a1          being fixed -> fix being checked
+22:32:46  gh-4005   skeptic a1      REJECTED at P4: P4: fix is empty
+22:32:46  gh-4005   skeptic a1      skeptic finished
+22:32:46  gh-4005   verdict a1      verdict started
+22:32:46  gh-4005   bug a1          fix being checked -> fix rejected: P4: fix is empty
+22:32:46  gh-4005   verdict a1      verdict: not accepted
+22:32:46  gh-4005   fix a2          fix started
+22:32:46  gh-4005   bug a2          fix rejected -> being fixed
+22:32:46  gh-4005   fixer a2        Tirion started
+22:32:56  -         night           still running, on gh-4005, at fix
+22:33:11  -         night           still running, on gh-4005, at fix
+22:33:26  -         night           still running, on gh-4005, at fix
+22:33:40  gh-4005   fixer a2        Tirion finished ($0.0088, exit 1)
+22:33:40  gh-4005   fix a2          fix ready: 0 files changed
+22:33:40  gh-4005   skeptic a2      skeptic started
+22:33:40  gh-4005   bug a2          being fixed -> fix being checked
+22:33:40  gh-4005   skeptic a2      REJECTED at P4: P4: fix is empty
+22:33:40  gh-4005   skeptic a2      skeptic finished
+22:33:40  gh-4005   verdict a2      verdict started
+22:33:40  gh-4005   bug a2          fix being checked -> fix rejected: P4: fix is empty
+22:33:40  gh-4005   verdict a2      verdict: not accepted
+22:33:40  gh-4005   giveup          giveup started
+22:33:40  gh-4005   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P4: fix is empty
+22:33:40  gh-4005   giveup          giveup finished: given up
+22:33:40  gh-4459   reproduce       reproduce started
+22:33:40  gh-4459   bug             waiting its turn -> looking for the bug
+22:33:40  gh-4459   reproducer      Tirion started
+22:33:41  -         night           still running, on gh-4459, at reproduce
+22:33:56  -         night           still running, on gh-4459, at reproduce
+22:34:11  -         night           still running, on gh-4459, at reproduce
+22:34:26  -         night           still running, on gh-4459, at reproduce
+22:34:38  gh-4459   reproducer      Tirion finished ($0.0089, exit 1)
+22:34:40  gh-4459   bug             looking for the bug -> bug shown by a test
+22:34:40  gh-4459   reproduce       tests fail as the report says: bug reproduced
+22:34:40  gh-4459   fix a1          fix started
+22:34:40  gh-4459   bug a1          bug shown by a test -> being fixed
+22:34:40  gh-4459   fixer a1        Tirion started
+22:34:41  -         night           still running, on gh-4459, at fix
+22:34:56  -         night           still running, on gh-4459, at fix
+22:35:11  -         night           still running, on gh-4459, at fix
+22:35:26  -         night           still running, on gh-4459, at fix
+22:35:41  -         night           still running, on gh-4459, at fix
+22:35:56  -         night           still running, on gh-4459, at fix
+22:36:11  -         night           still running, on gh-4459, at fix
+22:36:26  -         night           still running, on gh-4459, at fix
+22:36:41  -         night           still running, on gh-4459, at fix
+22:36:56  -         night           still running, on gh-4459, at fix
+22:37:11  -         night           still running, on gh-4459, at fix
+22:37:18  gh-4459   fixer a1        Tirion finished ($0.0240, exit 0)
+22:37:18  gh-4459   fix a1          fix ready: 1 file changed
+22:37:18  gh-4459   skeptic a1      skeptic started
+22:37:18  gh-4459   bug a1          being fixed -> fix being checked
+22:37:26  -         night           still running, on gh-4459, at skeptic
+22:37:35  gh-4459   skeptic a1      PROVEN: all six checks passed
+22:37:35  gh-4459   skeptic a1      skeptic finished
+22:37:39  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0008)
+22:37:39  gh-4459   verdict a1      verdict started
+22:37:39  gh-4459   reviewer a1     reviewer VETOED the fix: it is disputed
+22:37:39  gh-4459   bug a1          fix being checked -> fix rejected: rules passed, but the reviewer vetoed attempt 1
+22:37:39  gh-4459   verdict a1      verdict: not accepted
+22:37:39  gh-4459   fix a2          fix started
+22:37:39  gh-4459   bug a2          fix rejected -> being fixed
+22:37:39  gh-4459   fixer a2        Tirion started
+22:37:41  -         night           still running, on gh-4459, at fix
+22:37:56  -         night           still running, on gh-4459, at fix
+22:38:11  -         night           still running, on gh-4459, at fix
+22:38:15  gh-4459   fixer a2        Tirion finished ($0.0062, exit 1)
+22:38:15  gh-4459   fix a2          fix ready: 0 files changed
+22:38:15  gh-4459   skeptic a2      skeptic started
+22:38:15  gh-4459   bug a2          being fixed -> fix being checked
+22:38:15  gh-4459   skeptic a2      REJECTED at P4: P4: fix is empty
+22:38:15  gh-4459   skeptic a2      skeptic finished
+22:38:15  gh-4459   verdict a2      verdict started
+22:38:15  gh-4459   bug a2          fix being checked -> fix rejected: P4: fix is empty
+22:38:15  gh-4459   verdict a2      verdict: not accepted
+22:38:15  gh-4459   giveup          giveup started
+22:38:15  gh-4459   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P4: fix is empty
+22:38:15  gh-4459   giveup          giveup finished: given up
+22:38:15  gh-4059   reproduce       reproduce started
+22:38:15  gh-4059   bug             waiting its turn -> looking for the bug
+22:38:15  gh-4059   reproducer      Tirion started
+22:38:26  -         night           still running, on gh-4059, at reproduce
+22:38:26  gh-4059   reproducer      Tirion finished ($0.0022, exit 0)
+22:38:26  gh-4059   reproduce       could not reproduce the bug
+22:38:27  gh-4059   question        question started
+22:38:27  gh-4059   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:38:27  gh-4059   question        question finished: could not reproduce
+22:38:27  gh-4012   reproduce       reproduce started
+22:38:27  gh-4012   bug             waiting its turn -> looking for the bug
+22:38:27  gh-4012   reproducer      Tirion started
+22:38:41  -         night           still running, on gh-4012, at reproduce
+22:38:56  -         night           still running, on gh-4012, at reproduce
+22:39:11  -         night           still running, on gh-4012, at reproduce
+22:39:14  gh-4012   reproducer      Tirion finished ($0.0078, exit 1)
+22:39:16  gh-4012   bug             looking for the bug -> bug shown by a test
+22:39:16  gh-4012   reproduce       tests fail as the report says: bug reproduced
+22:39:16  gh-4012   fix a1          fix started
+22:39:16  gh-4012   bug a1          bug shown by a test -> being fixed
+22:39:16  gh-4012   fixer a1        Tirion started
+22:39:26  -         night           still running, on gh-4012, at fix
+22:39:41  -         night           still running, on gh-4012, at fix
+22:39:56  -         night           still running, on gh-4012, at fix
+22:39:59  gh-4012   fixer a1        Tirion finished ($0.0062, exit 0)
+22:39:59  gh-4012   fix a1          fix ready: 1 file changed
+22:39:59  gh-4012   skeptic a1      skeptic started
+22:39:59  gh-4012   bug a1          being fixed -> fix being checked
+22:40:11  -         night           still running, on gh-4012, at skeptic
+22:40:16  gh-4012   skeptic a1      PROVEN: all six checks passed
+22:40:16  gh-4012   skeptic a1      skeptic finished
+22:40:22  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0008)
+22:40:22  gh-4012   verdict a1      verdict started
+22:40:22  gh-4012   reviewer a1     reviewer VETOED the fix: it is disputed
+22:40:22  gh-4012   bug a1          fix being checked -> fix rejected: rules passed, but the reviewer vetoed attempt 1
+22:40:22  gh-4012   verdict a1      verdict: not accepted
+22:40:22  gh-4012   fix a2          fix started
+22:40:22  gh-4012   bug a2          fix rejected -> being fixed
+22:40:22  gh-4012   fixer a2        Tirion started
+22:40:26  -         night           still running, on gh-4012, at fix
+22:40:41  -         night           still running, on gh-4012, at fix
+22:40:56  -         night           still running, on gh-4012, at fix
+22:41:11  -         night           still running, on gh-4012, at fix
+22:41:26  -         night           still running, on gh-4012, at fix
+22:41:41  -         night           still running, on gh-4012, at fix
+22:41:56  -         night           still running, on gh-4012, at fix
+22:41:59  gh-4012   fixer a2        Tirion finished ($0.0141, exit 1)
+22:41:59  gh-4012   fix a2          fix ready: 1 file changed
+22:41:59  gh-4012   skeptic a2      skeptic started
+22:41:59  gh-4012   bug a2          being fixed -> fix being checked
+22:42:11  -         night           still running, on gh-4012, at skeptic
+22:42:16  gh-4012   skeptic a2      PROVEN: all six checks passed
+22:42:16  gh-4012   skeptic a2      skeptic finished
+22:42:23  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0009)
+22:42:23  gh-4012   verdict a2      verdict started
+22:42:23  gh-4012   reviewer a2     reviewer VETOED the fix: it is disputed
+22:42:23  gh-4012   verdict a2      verdict: not accepted
+22:42:23  gh-4012   dispute         dispute started
+22:42:23  gh-4012   bug a2          fix being checked -> fix disputed: rules passed, but the reviewer vetoed attempt 2
+22:42:23  gh-4012   dispute         dispute finished: fix disputed
+22:42:24  gh-1343   reproduce       reproduce started
+22:42:24  gh-1343   bug             waiting its turn -> looking for the bug
+22:42:24  gh-1343   reproducer      Tirion started
+22:42:26  -         night           still running, on gh-1343, at reproduce
+22:42:41  -         night           still running, on gh-1343, at reproduce
+22:42:50  gh-1343   reproducer      Tirion finished ($0.0047, exit 0)
+22:42:51  gh-1343   reproduce       could not reproduce the bug
+22:42:51  gh-1343   question        question started
+22:42:51  gh-1343   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:42:51  gh-1343   question        question finished: could not reproduce
+22:42:51  gh-3457   reproduce       reproduce started
+22:42:51  gh-3457   bug             waiting its turn -> looking for the bug
+22:42:51  gh-3457   reproducer      Tirion started
+22:42:56  -         night           still running, on gh-3457, at reproduce
+22:43:11  -         night           still running, on gh-3457, at reproduce
+22:43:26  -         night           still running, on gh-3457, at reproduce
+22:43:38  gh-3457   reproducer      Tirion finished ($0.0078, exit 0)
+22:43:38  gh-3457   reproduce       could not reproduce the bug
+22:43:38  gh-3457   question        question started
+22:43:38  gh-3457   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:43:38  gh-3457   question        question finished: could not reproduce
+22:43:38  gh-3819   reproduce       reproduce started
+22:43:38  gh-3819   bug             waiting its turn -> looking for the bug
+22:43:38  gh-3819   reproducer      Tirion started
+22:43:41  -         night           still running, on gh-3819, at reproduce
+22:43:56  -         night           still running, on gh-3819, at reproduce
+22:44:01  gh-3819   reproducer      Tirion ended: failed (exit 1, $0.0043): stopped: it asked for a permission (tool: shell)
+22:44:01  gh-3819   reproducer      Tirion started
+22:44:11  -         night           still running, on gh-3819, at reproduce
+22:44:26  -         night           still running, on gh-3819, at reproduce
+22:44:41  -         night           still running, on gh-3819, at reproduce
+22:44:45  gh-3819   reproducer      Tirion finished ($0.0071, exit 0)
+22:44:45  gh-3819   reproduce       could not reproduce the bug
+22:44:45  gh-3819   question        question started
+22:44:45  gh-3819   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:44:45  gh-3819   question        question finished: could not reproduce
+22:44:45  gh-4977   reproduce       reproduce started
+22:44:45  gh-4977   bug             waiting its turn -> looking for the bug
+22:44:46  gh-4977   reproducer      Tirion started
+22:44:56  -         night           still running, on gh-4977, at reproduce
+22:45:06  gh-4977   reproducer      Tirion finished ($0.0038, exit 0)
+22:45:06  gh-4977   reproduce       could not reproduce the bug
+22:45:06  gh-4977   question        question started
+22:45:06  gh-4977   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:45:06  gh-4977   question        question finished: could not reproduce
+22:45:06  gh-1261   reproduce       reproduce started
+22:45:06  gh-1261   bug             waiting its turn -> looking for the bug
+22:45:06  gh-1261   reproducer      Tirion started
+22:45:11  -         night           still running, on gh-1261, at reproduce
+22:45:19  gh-1261   reproducer      Tirion finished ($0.0027, exit 0)
+22:45:19  gh-1261   reproduce       could not reproduce the bug
+22:45:19  gh-1261   question        question started
+22:45:19  gh-1261   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:45:19  gh-1261   question        question finished: could not reproduce
+22:45:19  gh-4962   reproduce       reproduce started
+22:45:19  gh-4962   bug             waiting its turn -> looking for the bug
+22:45:19  gh-4962   reproducer      Tirion started
+22:46:27  -         night           night resumed after 1m08s in the dark; 22 bugs already finished, gh-4962 was in progress
+22:46:28  gh-4962   reproduce       reproduce started
+22:46:28  gh-4962   reproducer      Tirion started
+22:46:42  -         night           still running, on gh-4962, at reproduce
+22:46:57  -         night           still running, on gh-4962, at reproduce
+22:47:11  gh-4962   reproducer      Tirion finished ($0.0063, exit 1)
+22:47:12  -         night           still running, on gh-4962, at reproduce
+22:47:14  gh-4962   bug             looking for the bug -> bug shown by a test
+22:47:14  gh-4962   reproduce       tests fail as the report says: bug reproduced
+22:47:14  gh-4962   fix a1          fix started
+22:47:14  gh-4962   bug a1          bug shown by a test -> being fixed
+22:47:14  gh-4962   fixer a1        Tirion started
+22:47:27  -         night           still running, on gh-4962, at fix
+22:47:34  gh-4962   fixer a1        Tirion finished ($0.0031, exit 0)
+22:47:34  gh-4962   fix a1          fix ready: 1 file changed
+22:47:34  gh-4962   skeptic a1      skeptic started
+22:47:34  gh-4962   bug a1          being fixed -> fix being checked
+22:47:42  -         night           still running, on gh-4962, at skeptic
+22:47:51  gh-4962   skeptic a1      PROVEN: all six checks passed
+22:47:51  gh-4962   skeptic a1      skeptic finished
+22:47:55  -         skeptic-reviewer  skeptic-reviewer answered (1 request, $0.0005)
+22:47:55  gh-4962   verdict a1      verdict started
+22:47:55  gh-4962   reviewer a1     reviewer found nothing against the fix
+22:47:55  gh-4962   bug a1          fix being checked -> proven
+22:47:55  gh-4962   verdict a1      verdict: accepted
+22:47:55  gh-4962   publish         publish started
+22:47:57  gh-4962   bug a1          proven -> proven, not published: the night already opened 5 draft PRs
+22:47:57  gh-4962   publish         publish finished: proven, not published
+22:47:57  gh-5175   reproduce       reproduce started
+22:47:57  gh-5175   bug             waiting its turn -> looking for the bug
+22:47:57  gh-5175   reproducer      Tirion started
+22:47:57  -         night           still running, on gh-5175, at reproduce
+22:48:12  -         night           still running, on gh-5175, at reproduce
+22:48:13  gh-5175   reproducer      Tirion finished ($0.0028, exit 0)
+22:48:13  gh-5175   reproduce       could not reproduce the bug
+22:48:13  gh-5175   question        question started
+22:48:13  gh-5175   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:48:13  gh-5175   question        question finished: could not reproduce
+22:48:14  gh-5372   reproduce       reproduce started
+22:48:14  gh-5372   bug             waiting its turn -> looking for the bug
+22:48:14  gh-5372   reproducer      Tirion started
+22:48:22  gh-5372   reproducer      Tirion finished ($0.0014, exit 0)
+22:48:22  gh-5372   reproduce       could not reproduce the bug
+22:48:22  gh-5372   question        question started
+22:48:22  gh-5372   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:48:22  gh-5372   question        question finished: could not reproduce
+22:48:22  gh-5650   reproduce       reproduce started
+22:48:22  gh-5650   bug             waiting its turn -> looking for the bug
+22:48:22  gh-5650   reproducer      Tirion started
+22:48:27  -         night           still running, on gh-5650, at reproduce
+22:48:42  -         night           still running, on gh-5650, at reproduce
+22:48:57  -         night           still running, on gh-5650, at reproduce
+22:49:04  gh-5650   reproducer      Tirion finished ($0.0073, exit 1)
+22:49:06  gh-5650   bug             looking for the bug -> bug shown by a test
+22:49:06  gh-5650   reproduce       tests fail as the report says: bug reproduced
+22:49:06  gh-5650   fix a1          fix started
+22:49:06  gh-5650   bug a1          bug shown by a test -> being fixed
+22:49:06  gh-5650   fixer a1        Tirion started
+22:49:12  -         night           still running, on gh-5650, at fix
+22:49:27  -         night           still running, on gh-5650, at fix
+22:49:37  gh-5650   fixer a1        Tirion finished ($0.0056, exit 1)
+22:49:37  gh-5650   fix a1          fix ready: 0 files changed
+22:49:37  gh-5650   skeptic a1      skeptic started
+22:49:37  gh-5650   bug a1          being fixed -> fix being checked
+22:49:37  gh-5650   skeptic a1      REJECTED at P4: P4: fix is empty
+22:49:37  gh-5650   skeptic a1      skeptic finished
+22:49:37  gh-5650   verdict a1      verdict started
+22:49:38  gh-5650   bug a1          fix being checked -> fix rejected: P4: fix is empty
+22:49:38  gh-5650   verdict a1      verdict: not accepted
+22:49:38  gh-5650   fix a2          fix started
+22:49:38  gh-5650   bug a2          fix rejected -> being fixed
+22:49:38  gh-5650   fixer a2        Tirion started
+22:49:43  -         night           still running, on gh-5650, at fix
+22:49:58  -         night           still running, on gh-5650, at fix
+22:50:13  -         night           still running, on gh-5650, at fix
+22:50:16  gh-5650   fixer a2        Tirion finished ($0.0063, exit 1)
+22:50:16  gh-5650   fix a2          fix ready: 0 files changed
+22:50:16  gh-5650   skeptic a2      skeptic started
+22:50:16  gh-5650   bug a2          being fixed -> fix being checked
+22:50:16  gh-5650   skeptic a2      REJECTED at P4: P4: fix is empty
+22:50:16  gh-5650   skeptic a2      skeptic finished
+22:50:16  gh-5650   verdict a2      verdict started
+22:50:16  gh-5650   bug a2          fix being checked -> fix rejected: P4: fix is empty
+22:50:16  gh-5650   verdict a2      verdict: not accepted
+22:50:16  gh-5650   giveup          giveup started
+22:50:16  gh-5650   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P4: fix is empty
+22:50:16  gh-5650   giveup          giveup finished: given up
+22:50:16  gh-5852   reproduce       reproduce started
+22:50:16  gh-5852   bug             waiting its turn -> looking for the bug
+22:50:16  gh-5852   reproducer      Tirion started
+22:50:28  -         night           still running, on gh-5852, at reproduce
+22:50:43  -         night           still running, on gh-5852, at reproduce
+22:50:56  gh-5852   reproducer      Tirion finished ($0.0060, exit 1)
+22:50:58  -         night           still running, on gh-5852, at reproduce
+22:50:59  gh-5852   bug             looking for the bug -> bug shown by a test
+22:50:59  gh-5852   reproduce       tests fail as the report says: bug reproduced
+22:50:59  gh-5852   fix a1          fix started
+22:50:59  gh-5852   bug a1          bug shown by a test -> being fixed
+22:51:00  gh-5852   fixer a1        Tirion started
+22:51:13  -         night           still running, on gh-5852, at fix
+22:51:28  -         night           still running, on gh-5852, at fix
+22:51:39  gh-5852   fixer a1        Tirion finished ($0.0062, exit 1)
+22:51:39  gh-5852   fix a1          fix ready: 0 files changed
+22:51:39  gh-5852   skeptic a1      skeptic started
+22:51:39  gh-5852   bug a1          being fixed -> fix being checked
+22:51:39  gh-5852   skeptic a1      REJECTED at P4: P4: fix is empty
+22:51:39  gh-5852   skeptic a1      skeptic finished
+22:51:39  gh-5852   verdict a1      verdict started
+22:51:40  gh-5852   bug a1          fix being checked -> fix rejected: P4: fix is empty
+22:51:40  gh-5852   verdict a1      verdict: not accepted
+22:51:40  gh-5852   fix a2          fix started
+22:51:40  gh-5852   bug a2          fix rejected -> being fixed
+22:51:40  gh-5852   fixer a2        Tirion started
+22:51:43  -         night           still running, on gh-5852, at fix
+22:51:58  -         night           still running, on gh-5852, at fix
+22:52:03  gh-5852   fixer a2        Tirion finished ($0.0038, exit 1)
+22:52:03  gh-5852   fix a2          fix ready: 0 files changed
+22:52:03  gh-5852   skeptic a2      skeptic started
+22:52:03  gh-5852   bug a2          being fixed -> fix being checked
+22:52:03  gh-5852   skeptic a2      REJECTED at P4: P4: fix is empty
+22:52:03  gh-5852   skeptic a2      skeptic finished
+22:52:03  gh-5852   verdict a2      verdict started
+22:52:03  gh-5852   bug a2          fix being checked -> fix rejected: P4: fix is empty
+22:52:03  gh-5852   verdict a2      verdict: not accepted
+22:52:03  gh-5852   giveup          giveup started
+22:52:03  gh-5852   bug a2          fix rejected -> given up: 2 fix attempt(s) used; last: P4: fix is empty
+22:52:03  gh-5852   giveup          giveup finished: given up
+22:52:03  -         second pass     second pass: 17 bugs
+22:52:03  gh-5636   bug             given up -> fix rejected: second pass
+22:52:03  gh-5636   second pass     second pass started (was: given up)
+22:52:03  gh-5636   reproduce       reproduce started
+22:52:03  gh-5636   reproduce       reproduce already done before (memo)
+22:52:03  gh-5636   fix a3          fix started
+22:52:03  gh-5636   bug a3          fix rejected -> being fixed
+22:52:04  gh-5636   fixer a3        Tirion started
+22:52:13  -         night           still running, on gh-5636, at fix
+22:52:28  -         night           still running, on gh-5636, at fix
+22:52:32  gh-5636   fixer a3        Tirion finished ($0.0054, exit 0)
+22:52:32  gh-5636   fix a3          fix ready: 0 files changed
+22:52:32  gh-5636   skeptic a3      skeptic started
+22:52:32  gh-5636   bug a3          being fixed -> fix being checked
+22:52:32  gh-5636   skeptic a3      REJECTED at P4: P4: fix is empty
+22:52:33  gh-5636   skeptic a3      skeptic finished
+22:52:33  gh-5636   verdict a3      verdict started
+22:52:33  gh-5636   bug a3          fix being checked -> fix rejected: P4: fix is empty
+22:52:33  gh-5636   verdict a3      verdict: not accepted
+22:52:33  gh-5636   giveup          giveup started
+22:52:33  gh-5636   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P4: fix is empty
+22:52:33  gh-5636   giveup          giveup finished: given up
+22:52:33  gh-5709   bug             given up -> fix rejected: second pass
+22:52:33  gh-5709   second pass     second pass started (was: given up)
+22:52:33  gh-5709   reproduce       reproduce started
+22:52:33  gh-5709   reproduce       reproduce already done before (memo)
+22:52:33  gh-5709   fix a3          fix started
+22:52:33  gh-5709   bug a3          fix rejected -> being fixed
+22:52:33  gh-5709   fixer a3        Tirion started
+22:52:43  -         night           still running, on gh-5709, at fix
+22:52:58  -         night           still running, on gh-5709, at fix
+22:53:13  -         night           still running, on gh-5709, at fix
+22:53:28  -         night           still running, on gh-5709, at fix
+22:53:43  -         night           still running, on gh-5709, at fix
+22:53:58  -         night           still running, on gh-5709, at fix
+22:54:13  -         night           still running, on gh-5709, at fix
+22:54:28  -         night           still running, on gh-5709, at fix
+22:54:31  gh-5709   fixer a3        Tirion finished ($0.0190, exit 1)
+22:54:31  gh-5709   fix a3          fix ready: 1 file changed
+22:54:31  gh-5709   skeptic a3      skeptic started
+22:54:31  gh-5709   bug a3          being fixed -> fix being checked
+22:54:41  gh-5709   skeptic a3      REJECTED at P2: P2: not green after the fix: src/api/manipulation-leaf-targets.spec.ts > before and after with text and comment targets before() calls the callback for text nodes with the node as this, the index, and undefined html is failed
+22:54:41  gh-5709   skeptic a3      skeptic finished
+22:54:41  gh-5709   verdict a3      verdict started
+22:54:41  gh-5709   bug a3          fix being checked -> fix rejected: P2: not green after the fix: src/api/manipulation-leaf-targets.spec.ts > before and after with text and comment targets before() calls the callback for text nodes with the node as this, the index, and undefined html is failed
+22:54:41  gh-5709   verdict a3      verdict: not accepted
+22:54:41  gh-5709   giveup          giveup started
+22:54:41  gh-5709   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P2: not green after the fix: src/api/manipulation-leaf-targets.spec.ts > before and after with text and comment targets before() calls the callback for text nodes with the node as this, the index, and undefined html is failed
+22:54:41  gh-5709   giveup          giveup finished: given up
+22:54:41  gh-5676   bug             given up -> fix rejected: second pass
+22:54:41  gh-5676   second pass     second pass started (was: given up)
+22:54:41  gh-5676   reproduce       reproduce started
+22:54:41  gh-5676   reproduce       reproduce already done before (memo)
+22:54:41  gh-5676   fix a3          fix started
+22:54:41  gh-5676   bug a3          fix rejected -> being fixed
+22:54:42  gh-5676   fixer a3        Tirion started
+22:54:43  -         night           still running, on gh-5676, at fix
+22:54:58  -         night           still running, on gh-5676, at fix
+22:55:13  -         night           still running, on gh-5676, at fix
+22:55:28  -         night           still running, on gh-5676, at fix
+22:55:43  -         night           still running, on gh-5676, at fix
+22:55:58  -         night           still running, on gh-5676, at fix
+22:56:13  -         night           still running, on gh-5676, at fix
+22:56:28  -         night           still running, on gh-5676, at fix
+22:56:32  gh-5676   fixer a3        Tirion ended: failed (exit 1, $0.0193): stopped: it asked for a permission (tool: read_slice)
+22:56:32  gh-5676   fix a3          fix ready: 1 file changed
+22:56:32  gh-5676   skeptic a3      skeptic started
+22:56:32  gh-5676   bug a3          being fixed -> fix being checked
+22:56:32  gh-5676   skeptic a3      REJECTED at P4: P4: fix adds @ts-nocheck, eslint-disable or NOSONAR to src/api/traversing.ts
+22:56:32  gh-5676   skeptic a3      skeptic finished
+22:56:32  gh-5676   verdict a3      verdict started
+22:56:32  gh-5676   bug a3          fix being checked -> fix rejected: P4: fix adds @ts-nocheck, eslint-disable or NOSONAR to src/api/traversing.ts
+22:56:32  gh-5676   verdict a3      verdict: not accepted
+22:56:32  gh-5676   giveup          giveup started
+22:56:32  gh-5676   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P4: fix adds @ts-nocheck, eslint-disable or NOSONAR to src/api/traversing.ts
+22:56:32  gh-5676   giveup          giveup finished: given up
+22:56:32  gh-5368   bug             could not reproduce -> looking for the bug: second pass
+22:56:32  gh-5368   second pass     second pass started (was: could not reproduce)
+22:56:32  gh-5368   reproduce       reproduce started
+22:56:32  gh-5368   reproducer      Tirion started
+22:56:43  -         night           still running, on gh-5368, at reproduce
+22:56:58  -         night           still running, on gh-5368, at reproduce
+22:57:13  -         night           still running, on gh-5368, at reproduce
+22:57:27  gh-5368   reproducer      Tirion finished ($0.0104, exit 0)
+22:57:27  gh-5368   reproduce       could not reproduce the bug
+22:57:27  gh-5368   question        question started
+22:57:27  gh-5368   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+22:57:27  gh-5368   question        question finished: could not reproduce
+22:57:28  gh-5610   bug             given up -> fix rejected: second pass
+22:57:28  gh-5610   second pass     second pass started (was: given up)
+22:57:28  gh-5610   reproduce       reproduce started
+22:57:28  -         night           still running, on gh-5610, at reproduce
+22:57:28  gh-5610   reproduce       reproduce already done before (memo)
+22:57:28  gh-5610   fix a3          fix started
+22:57:28  gh-5610   bug a3          fix rejected -> being fixed
+22:57:28  gh-5610   fixer a3        Tirion started
+22:57:43  -         night           still running, on gh-5610, at fix
+22:57:58  -         night           still running, on gh-5610, at fix
+22:58:13  -         night           still running, on gh-5610, at fix
+22:58:24  gh-5610   fixer a3        Tirion ended: failed (exit 1, $0.0094): stopped: it asked for a permission (tool: shell)
+22:58:24  gh-5610   fix a3          fix ready: 1 file changed
+22:58:24  gh-5610   skeptic a3      skeptic started
+22:58:24  gh-5610   bug a3          being fixed -> fix being checked
+22:58:28  -         night           still running, on gh-5610, at skeptic
+22:58:35  gh-5610   skeptic a3      REJECTED at P2: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:58:35  gh-5610   skeptic a3      skeptic finished
+22:58:35  gh-5610   verdict a3      verdict started
+22:58:35  gh-5610   bug a3          fix being checked -> fix rejected: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:58:35  gh-5610   verdict a3      verdict: not accepted
+22:58:35  gh-5610   giveup          giveup started
+22:58:35  gh-5610   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P2: not green after the fix: src/api/val-mixed-selection.spec.ts > .val (setter) on a mixed selection should set controls even when the selection starts with a text node is failed
+22:58:35  gh-5610   giveup          giveup finished: given up
+22:58:35  gh-4005   bug             given up -> fix rejected: second pass
+22:58:35  gh-4005   second pass     second pass started (was: given up)
+22:58:35  gh-4005   reproduce       reproduce started
+22:58:35  gh-4005   reproduce       reproduce already done before (memo)
+22:58:35  gh-4005   fix a3          fix started
+22:58:35  gh-4005   bug a3          fix rejected -> being fixed
+22:58:35  gh-4005   fixer a3        Tirion started
+22:58:43  -         night           still running, on gh-4005, at fix
+22:58:58  -         night           still running, on gh-4005, at fix
+22:59:13  -         night           still running, on gh-4005, at fix
+22:59:28  -         night           still running, on gh-4005, at fix
+22:59:36  gh-4005   fixer a3        Tirion finished ($0.0104, exit 1)
+22:59:36  gh-4005   fix a3          fix ready: 0 files changed
+22:59:36  gh-4005   skeptic a3      skeptic started
+22:59:36  gh-4005   bug a3          being fixed -> fix being checked
+22:59:36  gh-4005   skeptic a3      REJECTED at P4: P4: fix is empty
+22:59:36  gh-4005   skeptic a3      skeptic finished
+22:59:36  gh-4005   verdict a3      verdict started
+22:59:36  gh-4005   bug a3          fix being checked -> fix rejected: P4: fix is empty
+22:59:36  gh-4005   verdict a3      verdict: not accepted
+22:59:36  gh-4005   giveup          giveup started
+22:59:37  gh-4005   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P4: fix is empty
+22:59:37  gh-4005   giveup          giveup finished: given up
+22:59:37  gh-4459   bug             given up -> fix rejected: second pass
+22:59:37  gh-4459   second pass     second pass started (was: given up)
+22:59:37  gh-4459   reproduce       reproduce started
+22:59:37  gh-4459   reproduce       reproduce already done before (memo)
+22:59:37  gh-4459   fix a3          fix started
+22:59:37  gh-4459   bug a3          fix rejected -> being fixed
+22:59:37  gh-4459   fixer a3        Tirion started
+22:59:43  -         night           still running, on gh-4459, at fix
+22:59:58  -         night           still running, on gh-4459, at fix
+23:00:13  -         night           still running, on gh-4459, at fix
+23:00:25  gh-4459   fixer a3        Tirion finished ($0.0078, exit 0)
+23:00:25  gh-4459   fix a3          fix ready: 0 files changed
+23:00:25  gh-4459   skeptic a3      skeptic started
+23:00:25  gh-4459   bug a3          being fixed -> fix being checked
+23:00:25  gh-4459   skeptic a3      REJECTED at P4: P4: fix is empty
+23:00:25  gh-4459   skeptic a3      skeptic finished
+23:00:25  gh-4459   verdict a3      verdict started
+23:00:25  gh-4459   bug a3          fix being checked -> fix rejected: P4: fix is empty
+23:00:25  gh-4459   verdict a3      verdict: not accepted
+23:00:25  gh-4459   giveup          giveup started
+23:00:25  gh-4459   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P4: fix is empty
+23:00:25  gh-4459   giveup          giveup finished: given up
+23:00:25  gh-4059   bug             could not reproduce -> looking for the bug: second pass
+23:00:25  gh-4059   second pass     second pass started (was: could not reproduce)
+23:00:25  gh-4059   reproduce       reproduce started
+23:00:25  gh-4059   reproducer      Tirion started
+23:00:28  -         night           still running, on gh-4059, at reproduce
+23:00:35  gh-4059   reproducer      Tirion finished ($0.0020, exit 0)
+23:00:35  gh-4059   reproduce       could not reproduce the bug
+23:00:35  gh-4059   question        question started
+23:00:35  gh-4059   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:00:35  gh-4059   question        question finished: could not reproduce
+23:00:36  gh-1343   bug             could not reproduce -> looking for the bug: second pass
+23:00:36  gh-1343   second pass     second pass started (was: could not reproduce)
+23:00:36  gh-1343   reproduce       reproduce started
+23:00:36  gh-1343   reproducer      Tirion started
+23:00:43  -         night           still running, on gh-1343, at reproduce
+23:00:58  -         night           still running, on gh-1343, at reproduce
+23:01:01  gh-1343   reproducer      Tirion finished ($0.0051, exit 0)
+23:01:01  gh-1343   reproduce       could not reproduce the bug
+23:01:02  gh-1343   question        question started
+23:01:02  gh-1343   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:01:02  gh-1343   question        question finished: could not reproduce
+23:01:02  gh-3457   bug             could not reproduce -> looking for the bug: second pass
+23:01:02  gh-3457   second pass     second pass started (was: could not reproduce)
+23:01:02  gh-3457   reproduce       reproduce started
+23:01:02  gh-3457   reproducer      Tirion started
+23:01:13  -         night           still running, on gh-3457, at reproduce
+23:01:28  gh-3457   reproducer      Tirion finished ($0.0046, exit 0)
+23:01:28  -         night           still running, on gh-3457, at reproduce
+23:01:28  gh-3457   reproduce       could not reproduce the bug
+23:01:28  gh-3457   question        question started
+23:01:28  gh-3457   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:01:28  gh-3457   question        question finished: could not reproduce
+23:01:28  gh-3819   bug             could not reproduce -> looking for the bug: second pass
+23:01:28  gh-3819   second pass     second pass started (was: could not reproduce)
+23:01:28  gh-3819   reproduce       reproduce started
+23:01:28  gh-3819   reproducer      Tirion started
+23:01:43  -         night           still running, on gh-3819, at reproduce
+23:01:58  -         night           still running, on gh-3819, at reproduce
+23:02:13  -         night           still running, on gh-3819, at reproduce
+23:02:25  gh-3819   reproducer      Tirion finished ($0.0100, exit 0)
+23:02:25  gh-3819   reproduce       could not reproduce the bug
+23:02:25  gh-3819   question        question started
+23:02:25  gh-3819   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:02:25  gh-3819   question        question finished: could not reproduce
+23:02:25  gh-4977   bug             could not reproduce -> looking for the bug: second pass
+23:02:25  gh-4977   second pass     second pass started (was: could not reproduce)
+23:02:25  gh-4977   reproduce       reproduce started
+23:02:25  gh-4977   reproducer      Tirion started
+23:02:28  -         night           still running, on gh-4977, at reproduce
+23:02:40  gh-4977   reproducer      Tirion finished ($0.0024, exit 0)
+23:02:40  gh-4977   reproduce       could not reproduce the bug
+23:02:40  gh-4977   question        question started
+23:02:40  gh-4977   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:02:40  gh-4977   question        question finished: could not reproduce
+23:02:40  gh-1261   bug             could not reproduce -> looking for the bug: second pass
+23:02:40  gh-1261   second pass     second pass started (was: could not reproduce)
+23:02:40  gh-1261   reproduce       reproduce started
+23:02:40  gh-1261   reproducer      Tirion started
+23:02:43  -         night           still running, on gh-1261, at reproduce
+23:02:50  gh-1261   reproducer      Tirion finished ($0.0019, exit 0)
+23:02:50  gh-1261   reproduce       could not reproduce the bug
+23:02:50  gh-1261   question        question started
+23:02:50  gh-1261   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:02:50  gh-1261   question        question finished: could not reproduce
+23:02:50  gh-5175   bug             could not reproduce -> looking for the bug: second pass
+23:02:50  gh-5175   second pass     second pass started (was: could not reproduce)
+23:02:50  gh-5175   reproduce       reproduce started
+23:02:50  gh-5175   reproducer      Tirion started
+23:02:58  -         night           still running, on gh-5175, at reproduce
+23:03:01  gh-5175   reproducer      Tirion ended: failed (exit 1, $0.0019): stopped: it asked for a permission (tool: shell)
+23:03:01  gh-5175   reproducer      Tirion started
+23:03:13  -         night           still running, on gh-5175, at reproduce
+23:03:14  gh-5175   reproducer      Tirion finished ($0.0023, exit 0)
+23:03:15  gh-5175   reproduce       could not reproduce the bug
+23:03:15  gh-5175   question        question started
+23:03:15  gh-5175   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:03:15  gh-5175   question        question finished: could not reproduce
+23:03:15  gh-5372   bug             could not reproduce -> looking for the bug: second pass
+23:03:15  gh-5372   second pass     second pass started (was: could not reproduce)
+23:03:15  gh-5372   reproduce       reproduce started
+23:03:15  gh-5372   reproducer      Tirion started
+23:03:24  gh-5372   reproducer      Tirion finished ($0.0015, exit 0)
+23:03:24  gh-5372   reproduce       could not reproduce the bug
+23:03:24  gh-5372   question        question started
+23:03:24  gh-5372   bug             looking for the bug -> could not reproduce: the reproducer wrote no test: the worktree has no change
+23:03:24  gh-5372   question        question finished: could not reproduce
+23:03:24  gh-5650   bug             given up -> fix rejected: second pass
+23:03:24  gh-5650   second pass     second pass started (was: given up)
+23:03:24  gh-5650   reproduce       reproduce started
+23:03:24  gh-5650   reproduce       reproduce already done before (memo)
+23:03:24  gh-5650   fix a3          fix started
+23:03:24  gh-5650   bug a3          fix rejected -> being fixed
+23:03:24  gh-5650   fixer a3        Tirion started
+23:03:28  -         night           still running, on gh-5650, at fix
+23:03:43  -         night           still running, on gh-5650, at fix
+23:03:57  gh-5650   fixer a3        Tirion finished ($0.0055, exit 1)
+23:03:57  gh-5650   fix a3          fix ready: 0 files changed
+23:03:57  gh-5650   skeptic a3      skeptic started
+23:03:57  gh-5650   bug a3          being fixed -> fix being checked
+23:03:57  gh-5650   skeptic a3      REJECTED at P4: P4: fix is empty
+23:03:57  gh-5650   skeptic a3      skeptic finished
+23:03:57  gh-5650   verdict a3      verdict started
+23:03:57  gh-5650   bug a3          fix being checked -> fix rejected: P4: fix is empty
+23:03:57  gh-5650   verdict a3      verdict: not accepted
+23:03:57  gh-5650   giveup          giveup started
+23:03:57  gh-5650   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P4: fix is empty
+23:03:57  gh-5650   giveup          giveup finished: given up
+23:03:57  gh-5852   bug             given up -> fix rejected: second pass
+23:03:57  gh-5852   second pass     second pass started (was: given up)
+23:03:57  gh-5852   reproduce       reproduce started
+23:03:57  gh-5852   reproduce       reproduce already done before (memo)
+23:03:57  gh-5852   fix a3          fix started
+23:03:57  gh-5852   bug a3          fix rejected -> being fixed
+23:03:57  gh-5852   fixer a3        Tirion started
+23:03:58  -         night           still running, on gh-5852, at fix
+23:04:13  -         night           still running, on gh-5852, at fix
+23:04:18  gh-5852   fixer a3        Tirion finished ($0.0035, exit 1)
+23:04:18  gh-5852   fix a3          fix ready: 0 files changed
+23:04:18  gh-5852   skeptic a3      skeptic started
+23:04:18  gh-5852   bug a3          being fixed -> fix being checked
+23:04:18  gh-5852   skeptic a3      REJECTED at P4: P4: fix is empty
+23:04:18  gh-5852   skeptic a3      skeptic finished
+23:04:18  gh-5852   verdict a3      verdict started
+23:04:18  gh-5852   bug a3          fix being checked -> fix rejected: P4: fix is empty
+23:04:18  gh-5852   verdict a3      verdict: not accepted
+23:04:18  gh-5852   giveup          giveup started
+23:04:18  gh-5852   bug a3          fix rejected -> given up: 3 fix attempt(s) used; last: P4: fix is empty
+23:04:18  gh-5852   giveup          giveup finished: given up
+23:04:18  -         second pass     second pass finished: 8 given up, 9 could not reproduce
+23:04:18  -         watch           On watch. Next look for new bugs at 23:24 (look 1)
+23:04:28  -         night           still running
+23:04:43  -         night           still running
+23:04:58  -         night           still running
+23:05:13  -         night           still running
+23:05:28  -         night           still running
+23:05:43  -         night           still running
+23:05:58  -         night           still running
+23:06:13  -         night           still running
+23:06:28  -         night           still running
+23:06:43  -         night           still running
+23:06:58  -         night           still running
+23:07:13  -         night           still running
+23:07:28  -         night           still running
+23:07:43  -         night           still running
+23:07:58  -         night           still running
+23:08:13  -         night           still running
+23:08:28  -         night           still running
+23:08:43  -         night           still running
+23:08:58  -         night           still running
+23:09:13  -         night           still running
+23:09:28  -         night           still running
+23:09:43  -         night           still running
+23:09:58  -         night           still running
+23:10:13  -         night           still running
+23:10:28  -         night           still running
+23:10:43  -         night           still running
+23:10:58  -         night           still running
+23:11:13  -         night           still running
+23:11:28  -         night           still running
+23:11:43  -         night           still running
+23:11:58  -         night           still running
+23:12:13  -         night           still running
+23:12:28  -         night           still running
+23:12:43  -         night           still running
+23:12:58  -         night           still running
+23:13:13  -         night           still running
+23:13:28  -         night           still running
+23:13:43  -         night           still running
+23:13:58  -         night           still running
+23:14:13  -         night           still running
+23:14:28  -         night           still running
+23:14:43  -         night           still running
+23:14:58  -         night           still running
+23:15:13  -         night           still running
+23:15:28  -         night           still running
+23:15:43  -         night           still running
+23:15:58  -         night           still running
+23:16:13  -         night           still running
+23:16:28  -         night           still running
+23:16:43  -         night           still running
+23:16:58  -         night           still running
+23:17:13  -         night           still running
+23:17:28  -         night           still running
+23:17:43  -         night           still running
+23:17:58  -         night           still running
+23:18:13  -         night           still running
+23:18:28  -         night           still running
+23:18:43  -         night           still running
+23:18:58  -         night           still running
+23:19:13  -         night           still running
+23:19:28  -         night           still running
+23:19:43  -         night           still running
+23:19:58  -         night           still running
+23:20:13  -         night           still running
+23:20:28  -         night           still running
+23:20:43  -         night           still running
+23:20:58  -         night           still running
+23:21:13  -         night           still running
+23:21:28  -         night           still running
+23:21:43  -         night           still running
+23:21:58  -         night           still running
+23:22:13  -         night           still running
+23:22:28  -         night           still running
+23:22:43  -         night           still running
+23:22:58  -         night           still running
+23:23:13  -         night           still running
+23:23:28  -         night           still running
+23:23:43  -         night           still running
+23:23:58  -         night           still running
+23:24:13  -         night           still running
+23:24:21  -         watch           On watch. Next look for new bugs at 23:44 (look 2)
+23:24:28  -         night           still running
+23:24:43  -         night           still running
+23:24:58  -         night           still running
+23:25:13  -         night           still running
+23:25:28  -         night           still running
+23:25:43  -         night           still running
+23:25:58  -         night           still running
+23:26:13  -         night           still running
+23:26:28  -         night           still running
+23:26:43  -         night           still running
+23:26:58  -         night           still running
+23:27:13  -         night           still running
+23:27:28  -         night           still running
+23:27:43  -         night           still running
+23:27:58  -         night           still running
+23:28:13  -         night           still running
+23:28:28  -         night           still running
+23:28:43  -         night           still running
+23:28:58  -         night           still running
+23:29:13  -         night           still running
+23:29:28  -         night           still running
+23:29:43  -         night           still running
+23:29:58  -         night           still running
+23:30:13  -         night           still running
+23:30:28  -         night           still running
+23:30:43  -         night           still running
+23:30:58  -         night           still running
+23:31:13  -         night           still running
+23:31:28  -         night           still running
+23:31:43  -         night           still running
+23:31:58  -         night           still running
+23:32:13  -         night           still running
+23:32:28  -         night           still running
+23:32:43  -         night           still running
+23:32:58  -         night           still running
+23:33:13  -         night           still running
+23:33:28  -         night           still running
+23:33:43  -         night           still running
+23:33:58  -         night           still running
+23:34:13  -         night           still running
+23:34:28  -         night           still running
+23:34:43  -         night           still running
+23:34:58  -         night           still running
+23:35:13  -         night           still running
+23:35:28  -         night           still running
+23:35:43  -         night           still running
+23:35:58  -         night           still running
+23:36:13  -         night           still running
+23:36:28  -         night           still running
+23:36:43  -         night           still running
+23:36:58  -         night           still running
+23:37:13  -         night           still running
+23:37:28  -         night           still running
+23:37:43  -         night           still running
+23:37:58  -         night           still running
+23:38:13  -         night           still running
+23:38:28  -         night           still running
+23:38:43  -         night           still running
+23:38:58  -         night           still running
+23:39:13  -         night           still running
+23:39:28  -         night           still running
+23:39:43  -         night           still running
+23:39:58  -         night           still running
+23:40:13  -         night           still running
+23:40:28  -         night           still running
+23:40:43  -         night           still running
+23:40:58  -         night           still running
+23:41:13  -         night           still running
+23:41:28  -         night           still running
+23:41:43  -         night           still running
+23:41:58  -         night           still running
+23:42:13  -         night           still running
+23:42:28  -         night           still running
+23:42:43  -         night           still running
+23:42:58  -         night           still running
+23:43:13  -         night           still running
+23:43:28  -         night           still running
+23:43:43  -         night           still running
+23:43:58  -         night           still running
+23:44:13  -         night           still running
+23:44:23  -         watch           On watch. Next look for new bugs at 00:04 (look 3)
+23:44:28  -         night           still running
+23:44:43  -         night           still running
+23:44:58  -         night           still running
+23:45:13  -         night           still running
+23:45:28  -         night           still running
+23:45:43  -         night           still running
+23:45:58  -         night           still running
+23:46:13  -         night           still running
+23:46:28  -         night           still running
+23:46:43  -         night           still running
+23:46:58  -         night           still running
+23:47:13  -         night           still running
+23:47:28  -         night           still running
+23:47:43  -         night           still running
+23:47:58  -         night           still running
+23:48:13  -         night           still running
+23:48:28  -         night           still running
+23:48:43  -         night           still running
+23:48:58  -         night           still running
+23:49:13  -         night           still running
+23:49:28  -         night           still running
+23:49:43  -         night           still running
+23:49:58  -         night           still running
+23:50:13  -         night           still running
+23:50:28  -         night           still running
+23:50:43  -         night           still running
+23:50:58  -         night           still running
+23:51:13  -         night           still running
+23:51:28  -         night           still running
+23:51:43  -         night           still running
+23:51:58  -         night           still running
+23:52:13  -         night           still running
+23:52:28  -         night           still running
+23:52:43  -         night           still running
+23:52:58  -         night           still running
+23:53:13  -         night           still running
+23:53:28  -         night           still running
+23:53:43  -         night           still running
+23:53:58  -         night           still running
+23:54:13  -         night           still running
+23:54:28  -         night           still running
+23:54:43  -         night           still running
+23:54:58  -         night           still running
+23:55:13  -         night           still running
+23:55:28  -         night           still running
+23:55:43  -         night           still running
+23:55:58  -         night           still running
+23:56:13  -         night           still running
+23:56:28  -         night           still running
+23:56:43  -         night           still running
+23:56:58  -         night           still running
+23:57:13  -         night           still running
+23:57:28  -         night           still running
+23:57:43  -         night           still running
+23:57:58  -         night           still running
+23:58:13  -         night           still running
+23:58:28  -         night           still running
+23:58:43  -         night           still running
+23:58:58  -         night           still running
+23:59:13  -         night           still running
+23:59:28  -         night           still running
+23:59:43  -         night           still running
+23:59:58  -         night           still running
+00:00:13  -         night           still running
+00:00:28  -         night           still running
+00:00:43  -         night           still running
+00:00:58  -         night           still running
+00:01:13  -         night           still running
+00:01:28  -         night           still running
+00:01:43  -         night           still running
+00:01:58  -         night           still running
+00:02:13  -         night           still running
+00:02:28  -         night           still running
+00:02:43  -         night           still running
+00:02:58  -         night           still running
+00:03:13  -         night           still running
+00:03:28  -         night           still running
+00:03:43  -         night           still running
+00:03:58  -         night           still running
+00:04:13  -         night           still running
+00:04:26  -         watch           On watch. Next look for new bugs at 00:24 (look 4)
+00:04:28  -         night           still running
+00:04:43  -         night           still running
+00:04:58  -         night           still running
+00:05:13  -         night           still running
+00:05:28  -         night           still running
+00:05:43  -         night           still running
+00:05:58  -         night           still running
+00:06:13  -         night           still running
+00:06:28  -         night           still running
+00:06:43  -         night           still running
+00:06:58  -         night           still running
+00:07:13  -         night           still running
+00:07:28  -         night           still running
+00:07:43  -         night           still running
+00:07:58  -         night           still running
+00:08:13  -         night           still running
+00:08:28  -         night           still running
+00:08:43  -         night           still running
+00:08:58  -         night           still running
+00:09:13  -         night           still running
+00:09:28  -         night           still running
+00:09:43  -         night           still running
+00:09:58  -         night           still running
+00:10:13  -         night           still running
+00:10:28  -         night           still running
+00:10:43  -         night           still running
+00:10:58  -         night           still running
+00:11:13  -         night           still running
+00:11:28  -         night           still running
+00:11:43  -         night           still running
+00:11:58  -         night           still running
+00:12:13  -         night           still running
+00:12:28  -         night           still running
+00:12:43  -         night           still running
+00:12:58  -         night           still running
+00:13:13  -         night           still running
+00:13:28  -         night           still running
+00:13:43  -         night           still running
+00:13:58  -         night           still running
+00:14:13  -         night           still running
+00:14:28  -         night           still running
+00:14:44  -         night           still running
+00:14:59  -         night           still running
+00:15:14  -         night           still running
+00:15:29  -         night           still running
+00:15:44  -         night           still running
+00:15:59  -         night           still running
+00:16:14  -         night           still running
+00:16:29  -         night           still running
+00:16:44  -         night           still running
+00:16:59  -         night           still running
+00:17:14  -         night           still running
+00:17:29  -         night           still running
+00:17:44  -         night           still running
+00:17:59  -         night           still running
+00:18:14  -         night           still running
+00:18:29  -         night           still running
+00:18:44  -         night           still running
+00:18:59  -         night           still running
+00:19:14  -         night           still running
+00:19:29  -         night           still running
+00:19:44  -         night           still running
+00:19:59  -         night           still running
+00:20:14  -         night           still running
+00:20:29  -         night           still running
+00:20:44  -         night           still running
+00:20:59  -         night           still running
+00:21:14  -         night           still running
+00:21:29  -         night           still running
+00:21:44  -         night           still running
+00:21:59  -         night           still running
+00:22:14  -         night           still running
+00:22:29  -         night           still running
+00:22:44  -         night           still running
+00:22:59  -         night           still running
+00:23:14  -         night           still running
+00:23:29  -         night           still running
+00:23:44  -         night           still running
+00:23:59  -         night           still running
+00:24:14  -         night           still running
+00:24:29  -         night           still running
+00:24:30  -         watch           On watch. Next look for new bugs at 00:44 (look 5)
+00:24:44  -         night           still running
+00:24:59  -         night           still running
+00:25:14  -         night           still running
+00:25:29  -         night           still running
+00:25:44  -         night           still running
+00:25:59  -         night           still running
+00:26:14  -         night           still running
+00:26:29  -         night           still running
+00:26:44  -         night           still running
+00:26:59  -         night           still running
+00:27:14  -         night           still running
+00:27:29  -         night           still running
+00:27:44  -         night           still running
+00:27:59  -         night           still running
+00:28:14  -         night           still running
+00:28:29  -         night           still running
+00:28:44  -         night           still running
+00:28:59  -         night           still running
+00:29:14  -         night           still running
+00:29:29  -         night           still running
+00:29:44  -         night           still running
+00:29:59  -         night           still running
+00:30:14  -         night           still running
+00:30:29  -         night           still running
+00:30:44  -         night           still running
+00:30:59  -         night           still running
+00:31:14  -         night           still running
+00:31:29  -         night           still running
+00:31:44  -         night           still running
+00:31:59  -         night           still running
+00:32:14  -         night           still running
+00:32:29  -         night           still running
+00:32:44  -         night           still running
+00:32:59  -         night           still running
+00:33:14  -         night           still running
+00:33:29  -         night           still running
+00:33:44  -         night           still running
+00:33:59  -         night           still running
+00:34:14  -         night           still running
+00:34:29  -         night           still running
+00:34:44  -         night           still running
+00:34:59  -         night           still running
+00:35:14  -         night           still running
+00:35:29  -         night           still running
+00:35:44  -         night           still running
+00:35:59  -         night           still running
+00:36:14  -         night           still running
+00:36:29  -         night           still running
+00:36:44  -         night           still running
+00:36:59  -         night           still running
+00:37:14  -         night           still running
+00:37:29  -         night           still running
+00:37:44  -         night           still running
+00:37:59  -         night           still running
+00:38:14  -         night           still running
+00:38:29  -         night           still running
+00:38:44  -         night           still running
+00:38:59  -         night           still running
+00:39:14  -         night           still running
+00:39:29  -         night           still running
+00:39:44  -         night           still running
+00:39:59  -         night           still running
+00:40:14  -         night           still running
+00:40:29  -         night           still running
+00:40:44  -         night           still running
+00:40:59  -         night           still running
+00:41:14  -         night           still running
+00:41:29  -         night           still running
+00:41:44  -         night           still running
+00:41:59  -         night           still running
+00:42:14  -         night           still running
+00:42:29  -         night           still running
+00:42:44  -         night           still running
+00:42:59  -         night           still running
+00:43:14  -         night           still running
+00:43:29  -         night           still running
+00:43:44  -         night           still running
+00:43:59  -         night           still running
+00:44:14  -         night           still running
+00:44:29  -         night           still running
+00:44:32  -         watch           On watch. Next look for new bugs at 01:04 (look 6)
+00:44:44  -         night           still running
+00:44:59  -         night           still running
+00:45:14  -         night           still running
+00:45:29  -         night           still running
+00:45:44  -         night           still running
+00:45:59  -         night           still running
+00:46:14  -         night           still running
+00:46:29  -         night           still running
+00:46:44  -         night           still running
+00:46:59  -         night           still running
+00:47:14  -         night           still running
+00:47:29  -         night           still running
+00:47:44  -         night           still running
+00:47:59  -         night           still running
+00:48:14  -         night           still running
+00:48:29  -         night           still running
+00:48:44  -         night           still running
+00:48:59  -         night           still running
+00:49:14  -         night           still running
+00:49:29  -         night           still running
+00:49:44  -         night           still running
+00:49:59  -         night           still running
+00:50:14  -         night           still running
+00:50:29  -         night           still running
+00:50:44  -         night           still running
+00:50:59  -         night           still running
+00:51:14  -         night           still running
+00:51:29  -         night           still running
+00:51:44  -         night           still running
+00:51:59  -         night           still running
+00:52:14  -         night           still running
+00:52:29  -         night           still running
+00:52:44  -         night           still running
+00:52:59  -         night           still running
+00:53:14  -         night           still running
+00:53:29  -         night           still running
+00:53:44  -         night           still running
+00:53:59  -         night           still running
+00:54:14  -         night           still running
+00:54:29  -         night           still running
+00:54:44  -         night           still running
+00:54:59  -         night           still running
+00:55:14  -         night           still running
+00:55:29  -         night           still running
+00:55:44  -         night           still running
+00:55:59  -         night           still running
+00:56:14  -         night           still running
+00:56:29  -         night           still running
+00:56:44  -         night           still running
+00:56:59  -         night           still running
+00:57:14  -         night           still running
+00:57:29  -         night           still running
+00:57:44  -         night           still running
+00:57:59  -         night           still running
+00:58:14  -         night           still running
+00:58:29  -         night           still running
+00:58:44  -         night           still running
+00:58:59  -         night           still running
+00:59:14  -         night           still running
+00:59:29  -         night           still running
+00:59:44  -         night           still running
+00:59:59  -         night           still running
+01:00:14  -         night           still running
+01:00:29  -         night           still running
+01:00:44  -         night           still running
+01:00:59  -         night           still running
+01:01:14  -         night           still running
+01:01:29  -         night           still running
+01:01:44  -         night           still running
+01:01:59  -         night           still running
+01:02:14  -         night           still running
+01:02:29  -         night           still running
+01:02:44  -         night           still running
+01:02:59  -         night           still running
+01:03:14  -         night           still running
+01:03:29  -         night           still running
+01:03:44  -         night           still running
+01:03:59  -         night           still running
+01:04:14  -         night           still running
+01:04:29  -         night           still running
+01:04:34  -         watch           On watch. Next look for new bugs at 01:24 (look 7)
+01:04:44  -         night           still running
+01:04:59  -         night           still running
+01:05:14  -         night           still running
+01:05:29  -         night           still running
+01:05:44  -         night           still running
+01:05:59  -         night           still running
+01:06:14  -         night           still running
+01:06:29  -         night           still running
+01:06:44  -         night           still running
+01:06:59  -         night           still running
+01:07:14  -         night           still running
+01:07:29  -         night           still running
+01:07:44  -         night           still running
+01:07:59  -         night           still running
+01:08:14  -         night           still running
+01:08:29  -         night           still running
+01:08:44  -         night           still running
+01:08:59  -         night           still running
+01:09:14  -         night           still running
+01:09:29  -         night           still running
+01:09:44  -         night           still running
+01:09:59  -         night           still running
+01:10:14  -         night           still running
+01:10:29  -         night           still running
+01:10:44  -         night           still running
+01:10:59  -         night           still running
+01:11:14  -         night           still running
+01:11:29  -         night           still running
+01:11:44  -         night           still running
+01:11:59  -         night           still running
+01:12:14  -         night           still running
+01:12:29  -         night           still running
+01:12:44  -         night           still running
+01:12:59  -         night           still running
+01:13:14  -         night           still running
+01:13:29  -         night           still running
+01:13:44  -         night           still running
+01:13:59  -         night           still running
+01:14:14  -         night           still running
+01:14:29  -         night           still running
+01:14:44  -         night           still running
+01:14:59  -         night           still running
+01:15:14  -         night           still running
+01:15:29  -         night           still running
+01:15:44  -         night           still running
+01:15:59  -         night           still running
+01:16:14  -         night           still running
+01:16:29  -         night           still running
+01:16:44  -         night           still running
+01:16:59  -         night           still running
+01:17:14  -         night           still running
+01:17:29  -         night           still running
+01:17:44  -         night           still running
+01:17:59  -         night           still running
+01:18:14  -         night           still running
+01:18:29  -         night           still running
+01:18:44  -         night           still running
+01:18:59  -         night           still running
+01:19:14  -         night           still running
+01:19:29  -         night           still running
+01:19:44  -         night           still running
+01:19:59  -         night           still running
+01:20:14  -         night           still running
+01:20:29  -         night           still running
+01:20:44  -         night           still running
+01:20:59  -         night           still running
+01:21:14  -         night           still running
+01:21:29  -         night           still running
+01:21:44  -         night           still running
+01:21:59  -         night           still running
+01:22:14  -         night           still running
+01:22:29  -         night           still running
+01:22:44  -         night           still running
+01:22:59  -         night           still running
+01:23:14  -         night           still running
+01:23:29  -         night           still running
+01:23:44  -         night           still running
+01:23:59  -         night           still running
+01:24:14  -         night           still running
+01:24:29  -         night           still running
+01:24:37  -         watch           On watch. Next look for new bugs at 01:44 (look 8)
+01:24:44  -         night           still running
+01:24:59  -         night           still running
+01:25:14  -         night           still running
+01:25:29  -         night           still running
+01:25:44  -         night           still running
+01:25:59  -         night           still running
+01:26:14  -         night           still running
+01:26:29  -         night           still running
+01:26:44  -         night           still running
+01:26:59  -         night           still running
+01:27:14  -         night           still running
+01:27:29  -         night           still running
+01:27:44  -         night           still running
+01:27:59  -         night           still running
+01:28:14  -         night           still running
+01:28:29  -         night           still running
+01:28:44  -         night           still running
+01:28:59  -         night           still running
+01:29:14  -         night           still running
+01:29:29  -         night           still running
+01:29:44  -         night           still running
+01:29:59  -         night           still running
+01:30:14  -         night           still running
+01:30:29  -         night           still running
+01:30:44  -         night           still running
+01:30:59  -         night           still running
+01:31:14  -         night           still running
+01:31:29  -         night           still running
+01:31:44  -         night           still running
+01:31:59  -         night           still running
+01:32:14  -         night           still running
+01:32:29  -         night           still running
+01:32:44  -         night           still running
+01:32:59  -         night           still running
+01:33:14  -         night           still running
+01:33:29  -         night           still running
+01:33:44  -         night           still running
+01:33:59  -         night           still running
+01:34:14  -         night           still running
+01:34:29  -         night           still running
+01:34:44  -         night           still running
+01:34:59  -         night           still running
+01:35:14  -         night           still running
+01:35:29  -         night           still running
+01:35:44  -         night           still running
+01:35:59  -         night           still running
+01:36:14  -         night           still running
+01:36:29  -         night           still running
+01:36:44  -         night           still running
+01:36:59  -         night           still running
+01:37:14  -         night           still running
+01:37:29  -         night           still running
+01:37:44  -         night           still running
+01:37:59  -         night           still running
+01:38:14  -         night           still running
+01:38:29  -         night           still running
+01:38:44  -         night           still running
+01:38:59  -         night           still running
+01:39:14  -         night           still running
+01:39:29  -         night           still running
+01:39:44  -         night           still running
+01:39:59  -         night           still running
+01:40:14  -         night           still running
+01:40:29  -         night           still running
+01:40:44  -         night           still running
+01:40:59  -         night           still running
+01:41:14  -         night           still running
+01:41:29  -         night           still running
+01:41:44  -         night           still running
+01:41:59  -         night           still running
+01:42:14  -         night           still running
+01:42:29  -         night           still running
+01:42:44  -         night           still running
+01:42:59  -         night           still running
+01:43:14  -         night           still running
+01:43:29  -         night           still running
+01:43:44  -         night           still running
+01:43:59  -         night           still running
+01:44:14  -         night           still running
+01:44:29  -         night           still running
+01:44:40  -         watch           On watch. Next look for new bugs at 02:04 (look 9)
+01:44:44  -         night           still running
+01:44:59  -         night           still running
+01:45:14  -         night           still running
+01:45:29  -         night           still running
+01:45:44  -         night           still running
+01:45:59  -         night           still running
+01:46:14  -         night           still running
+01:46:29  -         night           still running
+01:46:44  -         night           still running
+01:46:59  -         night           still running
+01:47:14  -         night           still running
+01:47:29  -         night           still running
+01:47:44  -         night           still running
+01:47:59  -         night           still running
+01:48:14  -         night           still running
+01:48:29  -         night           still running
+01:48:44  -         night           still running
+01:48:59  -         night           still running
+01:49:14  -         night           still running
+01:49:29  -         night           still running
+01:49:44  -         night           still running
+01:49:59  -         night           still running
+01:50:14  -         night           still running
+01:50:29  -         night           still running
+01:50:44  -         night           still running
+01:50:59  -         night           still running
+01:51:14  -         night           still running
+01:51:29  -         night           still running
+01:51:44  -         night           still running
+01:51:59  -         night           still running
+01:52:14  -         night           still running
+01:52:29  -         night           still running
+01:52:44  -         night           still running
+01:52:59  -         night           still running
+01:53:14  -         night           still running
+01:53:29  -         night           still running
+01:53:44  -         night           still running
+01:53:59  -         night           still running
+01:54:14  -         night           still running
+01:54:29  -         night           still running
+01:54:44  -         night           still running
+01:54:59  -         night           still running
+01:55:14  -         night           still running
+01:55:29  -         night           still running
+01:55:44  -         night           still running
+01:55:59  -         night           still running
+01:56:14  -         night           still running
+01:56:29  -         night           still running
+01:56:44  -         night           still running
+01:56:59  -         night           still running
+01:57:14  -         night           still running
+01:57:29  -         night           still running
+01:57:44  -         night           still running
+01:57:59  -         night           still running
+01:58:14  -         night           still running
+01:58:29  -         night           still running
+01:58:44  -         night           still running
+01:58:59  -         night           still running
+01:59:14  -         night           still running
+01:59:29  -         night           still running
+01:59:44  -         night           still running
+01:59:59  -         night           still running
+02:00:14  -         night           still running
+02:00:29  -         night           still running
+02:00:44  -         night           still running
+02:00:59  -         night           still running
+02:01:14  -         night           still running
+02:01:29  -         night           still running
+02:01:44  -         night           still running
+02:01:59  -         night           still running
+02:02:14  -         night           still running
+02:02:29  -         night           still running
+02:02:44  -         night           still running
+02:02:59  -         night           still running
+02:03:14  -         night           still running
+02:03:29  -         night           still running
+02:03:44  -         night           still running
+02:03:59  -         night           still running
+02:04:14  -         night           still running
+02:04:29  -         night           still running
+02:04:42  -         watch           On watch. Next look for new bugs at 02:24 (look 10)
+02:04:44  -         night           still running
+02:04:59  -         night           still running
+02:05:14  -         night           still running
+02:05:29  -         night           still running
+02:05:44  -         night           still running
+02:05:59  -         night           still running
+02:06:14  -         night           still running
+02:06:29  -         night           still running
+02:06:44  -         night           still running
+02:06:59  -         night           still running
+02:07:14  -         night           still running
+02:07:29  -         night           still running
+02:07:44  -         night           still running
+02:07:59  -         night           still running
+02:08:14  -         night           still running
+02:08:29  -         night           still running
+02:08:44  -         night           still running
+02:08:59  -         night           still running
+02:09:14  -         night           still running
+02:09:29  -         night           still running
+02:09:44  -         night           still running
+02:09:59  -         night           still running
+02:10:14  -         night           still running
+02:10:29  -         night           still running
+02:10:44  -         night           still running
+02:10:59  -         night           still running
+02:11:14  -         night           still running
+02:11:29  -         night           still running
+02:11:44  -         night           still running
+02:11:59  -         night           still running
+02:12:14  -         night           still running
+02:12:29  -         night           still running
+02:12:44  -         night           still running
+02:12:59  -         night           still running
+02:13:14  -         night           still running
+02:13:29  -         night           still running
+02:13:44  -         night           still running
+02:13:59  -         night           still running
+02:14:14  -         night           still running
+02:14:29  -         night           still running
+02:14:44  -         night           still running
+02:14:59  -         night           still running
+02:15:14  -         night           still running
+02:15:29  -         night           still running
+02:15:44  -         night           still running
+02:15:59  -         night           still running
+02:16:14  -         night           still running
+02:16:29  -         night           still running
+02:16:44  -         night           still running
+02:16:59  -         night           still running
+02:17:14  -         night           still running
+02:17:29  -         night           still running
+02:17:44  -         night           still running
+02:17:59  -         night           still running
+02:18:14  -         night           still running
+02:18:29  -         night           still running
+02:18:44  -         night           still running
+02:18:59  -         night           still running
+02:19:14  -         night           still running
+02:19:29  -         night           still running
+02:19:44  -         night           still running
+02:19:59  -         night           still running
+02:20:14  -         night           still running
+02:20:29  -         night           still running
+02:20:44  -         night           still running
+02:20:59  -         night           still running
+02:21:14  -         night           still running
+02:21:29  -         night           still running
+02:21:44  -         night           still running
+02:21:59  -         night           still running
+02:22:14  -         night           still running
+02:22:29  -         night           still running
+02:22:44  -         night           still running
+02:22:59  -         night           still running
+02:23:14  -         night           still running
+02:23:29  -         night           still running
+02:23:44  -         night           still running
+02:23:59  -         night           still running
+02:24:14  -         night           still running
+02:24:29  -         night           still running
+02:24:44  -         night           still running
+02:24:45  -         watch           On watch. Next look for new bugs at 02:44 (look 11)
+02:24:59  -         night           still running
+02:25:14  -         night           still running
+02:25:29  -         night           still running
+02:25:44  -         night           still running
+02:25:59  -         night           still running
+02:26:14  -         night           still running
+02:26:29  -         night           still running
+02:26:44  -         night           still running
+02:26:59  -         night           still running
+02:27:14  -         night           still running
+02:27:29  -         night           still running
+02:27:44  -         night           still running
+02:27:59  -         night           still running
+02:28:14  -         night           still running
+02:28:29  -         night           still running
+02:28:44  -         night           still running
+02:28:59  -         night           still running
+02:29:14  -         night           still running
+02:29:29  -         night           still running
+02:29:44  -         night           still running
+02:29:59  -         night           still running
+02:30:14  -         night           still running
+02:30:29  -         night           still running
+02:30:44  -         night           still running
+02:30:59  -         night           still running
+02:31:14  -         night           still running
+02:31:29  -         night           still running
+02:31:44  -         night           still running
+02:31:59  -         night           still running
+02:32:14  -         night           still running
+02:32:29  -         night           still running
+02:32:44  -         night           still running
+02:32:59  -         night           still running
+02:33:14  -         night           still running
+02:33:29  -         night           still running
+02:33:44  -         night           still running
+02:33:59  -         night           still running
+02:34:15  -         night           still running
+02:34:30  -         night           still running
+02:34:45  -         night           still running
+02:35:00  -         night           still running
+02:35:15  -         night           still running
+02:35:30  -         night           still running
+02:35:45  -         night           still running
+02:36:00  -         night           still running
+02:36:15  -         night           still running
+02:36:30  -         night           still running
+02:36:45  -         night           still running
+02:37:00  -         night           still running
+02:37:15  -         night           still running
+02:37:30  -         night           still running
+02:37:45  -         night           still running
+02:38:00  -         night           still running
+02:38:15  -         night           still running
+02:38:30  -         night           still running
+02:38:45  -         night           still running
+02:39:00  -         night           still running
+02:39:15  -         night           still running
+02:39:30  -         night           still running
+02:39:45  -         night           still running
+02:40:00  -         night           still running
+02:40:15  -         night           still running
+02:40:30  -         night           still running
+02:40:45  -         night           still running
+02:41:00  -         night           still running
+02:41:15  -         night           still running
+02:41:30  -         night           still running
+02:41:45  -         night           still running
+02:42:00  -         night           still running
+02:42:15  -         night           still running
+02:42:30  -         night           still running
+02:42:45  -         night           still running
+02:43:00  -         night           still running
+02:43:15  -         night           still running
+02:43:30  -         night           still running
+02:43:45  -         night           still running
+02:44:00  -         night           still running
+02:44:15  -         night           still running
+02:44:30  -         night           still running
+02:44:45  -         night           still running
+02:44:47  -         watch           On watch. Next look for new bugs at 03:04 (look 12)
+02:45:00  -         night           still running
+02:45:15  -         night           still running
+02:45:30  -         night           still running
+02:45:45  -         night           still running
+02:46:00  -         night           still running
+02:46:15  -         night           still running
+02:46:30  -         night           still running
+02:46:45  -         night           still running
+02:47:00  -         night           still running
+02:47:15  -         night           still running
+02:47:30  -         night           still running
+02:47:45  -         night           still running
+02:48:00  -         night           still running
+02:48:15  -         night           still running
+02:48:30  -         night           still running
+02:48:45  -         night           still running
+02:49:00  -         night           still running
+02:49:15  -         night           still running
+02:49:30  -         night           still running
+02:49:45  -         night           still running
+02:50:00  -         night           still running
+02:50:15  -         night           still running
+02:50:30  -         night           still running
+02:50:45  -         night           still running
+02:51:00  -         night           still running
+02:51:15  -         night           still running
+02:51:30  -         night           still running
+02:51:45  -         night           still running
+02:52:00  -         night           still running
+02:52:15  -         night           still running
+02:52:30  -         night           still running
+02:52:45  -         night           still running
+02:53:00  -         night           still running
+02:53:15  -         night           still running
+02:53:30  -         night           still running
+02:53:45  -         night           still running
+02:54:00  -         night           still running
+02:54:15  -         night           still running
+02:54:30  -         night           still running
+02:54:45  -         night           still running
+02:55:00  -         night           still running
+02:55:15  -         night           still running
+02:55:30  -         night           still running
+02:55:45  -         night           still running
+02:56:00  -         night           still running
+02:56:15  -         night           still running
+02:56:30  -         night           still running
+02:56:45  -         night           still running
+02:57:00  -         night           still running
+02:57:15  -         night           still running
+02:57:30  -         night           still running
+02:57:45  -         night           still running
+02:58:00  -         night           still running
+02:58:15  -         night           still running
+02:58:30  -         night           still running
+02:58:45  -         night           still running
+02:59:00  -         night           still running
+02:59:15  -         night           still running
+02:59:30  -         night           still running
+02:59:45  -         night           still running
+03:00:00  -         night           still running
+03:00:15  -         night           still running
+03:00:30  -         night           still running
+03:00:45  -         night           still running
+03:01:00  -         night           still running
+03:01:15  -         night           still running
+03:01:30  -         night           still running
+03:01:45  -         night           still running
+03:02:00  -         night           still running
+03:02:15  -         night           still running
+03:02:30  -         night           still running
+03:02:45  -         night           still running
+03:03:00  -         night           still running
+03:03:15  -         night           still running
+03:03:30  -         night           still running
+03:03:45  -         night           still running
+03:04:00  -         night           still running
+03:04:15  -         night           still running
+03:04:30  -         night           still running
+03:04:45  -         night           still running
+03:04:50  -         watch           On watch. Next look for new bugs at 03:24 (look 13)
+03:05:00  -         night           still running
+03:05:15  -         night           still running
+03:05:30  -         night           still running
+03:05:45  -         night           still running
+03:06:00  -         night           still running
+03:06:15  -         night           still running
+03:06:30  -         night           still running
+03:06:45  -         night           still running
+03:07:00  -         night           still running
+03:07:15  -         night           still running
+03:07:30  -         night           still running
+03:07:45  -         night           still running
+03:08:00  -         night           still running
+03:08:15  -         night           still running
+03:08:30  -         night           still running
+03:08:45  -         night           still running
+03:09:00  -         night           still running
+03:09:15  -         night           still running
+03:09:30  -         night           still running
+03:09:45  -         night           still running
+03:10:00  -         night           still running
+03:10:15  -         night           still running
+03:10:30  -         night           still running
+03:10:45  -         night           still running
+03:11:00  -         night           still running
+03:11:15  -         night           still running
+03:11:30  -         night           still running
+03:11:45  -         night           still running
+03:12:00  -         night           still running
+03:12:15  -         night           still running
+03:12:30  -         night           still running
+03:12:45  -         night           still running
+03:13:00  -         night           still running
+03:13:15  -         night           still running
+03:13:30  -         night           still running
+03:13:45  -         night           still running
+03:14:00  -         night           still running
+03:14:15  -         night           still running
+03:14:30  -         night           still running
+03:14:45  -         night           still running
+03:15:00  -         night           still running
+03:15:15  -         night           still running
+03:15:30  -         night           still running
+03:15:45  -         night           still running
+03:16:00  -         night           still running
+03:16:15  -         night           still running
+03:16:30  -         night           still running
+03:16:45  -         night           still running
+03:17:00  -         night           still running
+03:17:15  -         night           still running
+03:17:30  -         night           still running
+03:17:45  -         night           still running
+03:18:00  -         night           still running
+03:18:15  -         night           still running
+03:18:30  -         night           still running
+03:18:45  -         night           still running
+03:19:00  -         night           still running
+03:19:15  -         night           still running
+03:19:30  -         night           still running
+03:19:45  -         night           still running
+03:20:00  -         night           still running
+03:20:15  -         night           still running
+03:20:30  -         night           still running
+03:20:45  -         night           still running
+03:21:00  -         night           still running
+03:21:15  -         night           still running
+03:21:30  -         night           still running
+03:21:45  -         night           still running
+03:22:00  -         night           still running
+03:22:15  -         night           still running
+03:22:30  -         night           still running
+03:22:45  -         night           still running
+03:23:00  -         night           still running
+03:23:15  -         night           still running
+03:23:30  -         night           still running
+03:23:45  -         night           still running
+03:24:00  -         night           still running
+03:24:15  -         night           still running
+03:24:30  -         night           still running
+03:24:45  -         night           still running
+03:24:53  -         watch           On watch. Next look for new bugs at 03:44 (look 14)
+03:25:00  -         night           still running
+03:25:15  -         night           still running
+03:25:30  -         night           still running
+03:25:45  -         night           still running
+03:26:00  -         night           still running
+03:26:15  -         night           still running
+03:26:30  -         night           still running
+03:26:45  -         night           still running
+03:27:00  -         night           still running
+03:27:15  -         night           still running
+03:27:30  -         night           still running
+03:27:45  -         night           still running
+03:28:00  -         night           still running
+03:28:15  -         night           still running
+03:28:30  -         night           still running
+03:28:45  -         night           still running
+03:29:00  -         night           still running
+03:29:15  -         night           still running
+03:29:30  -         night           still running
+03:29:45  -         night           still running
+03:30:00  -         night           still running
+03:30:15  -         night           still running
+03:30:30  -         night           still running
+03:30:45  -         night           still running
+03:31:00  -         night           still running
+03:31:15  -         night           still running
+03:31:30  -         night           still running
+03:31:45  -         night           still running
+03:32:00  -         night           still running
+03:32:15  -         night           still running
+03:32:30  -         night           still running
+03:32:45  -         night           still running
+03:33:00  -         night           still running
+03:33:15  -         night           still running
+03:33:30  -         night           still running
+03:33:45  -         night           still running
+03:34:00  -         night           still running
+03:34:15  -         night           still running
+03:34:30  -         night           still running
+03:34:45  -         night           still running
+03:35:00  -         night           still running
+03:35:15  -         night           still running
+03:35:30  -         night           still running
+03:35:45  -         night           still running
+03:36:00  -         night           still running
+03:36:15  -         night           still running
+03:36:30  -         night           still running
+03:36:45  -         night           still running
+03:37:00  -         night           still running
+03:37:15  -         night           still running
+03:37:30  -         night           still running
+03:37:45  -         night           still running
+03:38:00  -         night           still running
+03:38:15  -         night           still running
+03:38:30  -         night           still running
+03:38:45  -         night           still running
+03:39:00  -         night           still running
+03:39:15  -         night           still running
+03:39:30  -         night           still running
+03:39:45  -         night           still running
+03:40:00  -         night           still running
+03:40:15  -         night           still running
+03:40:30  -         night           still running
+03:40:45  -         night           still running
+03:41:00  -         night           still running
+03:41:15  -         night           still running
+03:41:30  -         night           still running
+03:41:45  -         night           still running
+03:42:00  -         night           still running
+03:42:15  -         night           still running
+03:42:30  -         night           still running
+03:42:45  -         night           still running
+03:43:00  -         night           still running
+03:43:15  -         night           still running
+03:43:30  -         night           still running
+03:43:45  -         night           still running
+03:44:00  -         night           still running
+03:44:15  -         night           still running
+03:44:30  -         night           still running
+03:44:45  -         night           still running
+03:44:55  -         watch           On watch. Next look for new bugs at 04:04 (look 15)
+03:45:00  -         night           still running
+03:45:15  -         night           still running
+03:45:30  -         night           still running
+03:45:45  -         night           still running
+03:46:00  -         night           still running
+03:46:15  -         night           still running
+03:46:30  -         night           still running
+03:46:45  -         night           still running
+03:47:00  -         night           still running
+03:47:15  -         night           still running
+03:47:30  -         night           still running
+03:47:45  -         night           still running
+03:48:00  -         night           still running
+03:48:15  -         night           still running
+03:48:30  -         night           still running
+03:48:45  -         night           still running
+03:49:00  -         night           still running
+03:49:15  -         night           still running
+03:49:30  -         night           still running
+03:49:45  -         night           still running
+03:50:00  -         night           still running
+03:50:15  -         night           still running
+03:50:30  -         night           still running
+03:50:45  -         night           still running
+03:51:00  -         night           still running
+03:51:15  -         night           still running
+03:51:30  -         night           still running
+03:51:45  -         night           still running
+03:52:00  -         night           still running
+03:52:15  -         night           still running
+03:52:30  -         night           still running
+03:52:45  -         night           still running
+03:53:00  -         night           still running
+03:53:15  -         night           still running
+03:53:30  -         night           still running
+03:53:45  -         night           still running
+03:54:00  -         night           still running
+03:54:15  -         night           still running
+03:54:30  -         night           still running
+03:54:45  -         night           still running
+03:55:00  -         night           still running
+03:55:15  -         night           still running
+03:55:30  -         night           still running
+03:55:45  -         night           still running
+03:56:00  -         night           still running
+03:56:15  -         night           still running
+03:56:30  -         night           still running
+03:56:45  -         night           still running
+03:57:00  -         night           still running
+03:57:15  -         night           still running
+03:57:30  -         night           still running
+03:57:45  -         night           still running
+03:58:00  -         night           still running
+03:58:15  -         night           still running
+03:58:30  -         night           still running
+03:58:45  -         night           still running
+03:59:00  -         night           still running
+03:59:15  -         night           still running
+03:59:30  -         night           still running
+03:59:45  -         night           still running
+04:00:00  -         night           still running
+04:00:15  -         night           still running
+04:00:30  -         night           still running
+04:00:45  -         night           still running
+04:01:00  -         night           still running
+04:01:15  -         night           still running
+04:01:30  -         night           still running
+04:01:45  -         night           still running
+04:02:00  -         night           still running
+04:02:15  -         night           still running
+04:02:30  -         night           still running
+04:02:45  -         night           still running
+04:03:00  -         night           still running
+04:03:15  -         night           still running
+04:03:30  -         night           still running
+04:03:45  -         night           still running
+04:04:00  -         night           still running
+04:04:15  -         night           still running
+04:04:30  -         night           still running
+04:04:45  -         night           still running
+04:04:57  -         watch           On watch. Next look for new bugs at 04:05 (look 16)
+04:05:00  -         night           still running
+04:05:12  -         reporter-agent  reporter-agent answered (1 request, $0.0020)
+04:05:12  gh-5368   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-5368.md
+04:05:12  gh-4059   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-4059.md
+04:05:12  gh-1343   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-1343.md
+04:05:12  gh-3457   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-3457.md
+04:05:12  gh-3819   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-3819.md
+04:05:12  gh-4977   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-4977.md
+04:05:12  gh-1261   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-1261.md
+04:05:12  gh-5175   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-5175.md
+04:05:12  gh-5372   night           question for the maintainer drafted: /private/tmp/claude-501/s/621614777022/scratchpad/final/runs/2026-12-18/questions/gh-5372.md
+04:05:12  -         night           night finished after 6h09m: 5 PRs, 74 Tirion calls; 9 could not reproduce, 5 proven and published, 4 proven, not published, 1 fix disputed, 8 given up
